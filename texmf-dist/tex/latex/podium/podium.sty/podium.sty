@@ -1,0 +1,56 @@
+%% podium.sty -- speaker notes hidden inside the PDF, for the Podium presenter
+%% Copyright (c) 2026 Laszlo Akos Kun
+%% Released under the MIT License. See README.md.
+%% https://github.com/Laxi03/podium
+%%
+%% Notes are stored in the PDF as hidden, zero-size annotations that
+%% no PDF viewer draws, so one PDF can be both handed in and presented.
+%% Works with pdfLaTeX, LuaLaTeX and XeLaTeX.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{podium}[2026/12/11 v1.0 Speaker notes hidden inside the PDF]
+\RequirePackage{iftex}
+\newif\ifpodium@hide
+\DeclareOption{hide}{\podium@hidetrue}
+\ProcessOptions\relax
+\ExplSyntaxOn
+\str_new:N \l__podium_str
+\cs_new_protected:Npn \podium@hexify #1
+  {
+    \sys_if_engine_pdftex:TF
+      { \str_set_convert:Nnnn \l__podium_str {#1} { } { iso88591/hex } }
+      { \str_set_convert:Nnnn \l__podium_str {#1} { } { utf8/hex } }
+  }
+\cs_new:Npn \podium@hex { \l__podium_str }
+\ExplSyntaxOff
+\def\podium@spec{/Subtype/Link/Border[0 0 0]/F 2/Contents(podium:\podium@hex)}
+\newcommand\podium@annot[1]{%
+  \podium@hexify{#1}%
+  \ifXeTeX
+    \special{pdf: ann width 0pt height 0pt depth 0pt <<\podium@spec>>}%
+  \else\ifLuaTeX
+    \pdfextension annot width 0pt height 0pt depth 0pt {\podium@spec}%
+  \else
+    \pdfannot width 0pt height 0pt depth 0pt {\podium@spec}%
+  \fi\fi}
+\@ifclassloaded{beamer}{%
+  \ifpodium@hide
+    \newcommand<>\podiumnote[1]{}
+  \else
+    \newcommand<>\podiumnote[1]{\only#2{\podium@annot{#1}}}
+  \fi
+}{%
+  % Outside Beamer there are no overlays: \podiumnote{...} takes one argument.
+  \ifpodium@hide
+    \newcommand\podiumnote[1]{}
+  \else
+    \newcommand\podiumnote[1]{\podium@annot{#1}}
+  \fi
+}
+%% Keep writing \note{...} as usual: it goes into the hidden notes.
+\AtBeginDocument{%
+  \@ifclassloaded{beamer}{%
+    \renewcommand<>{\note}[2][]{%
+      \def\podium@opt{#1}\def\podium@item{item}%
+      \ifx\podium@opt\podium@item\podiumnote#3{- #2}\else\podiumnote#3{#2}\fi}%
+  }{}}
+\endinput
