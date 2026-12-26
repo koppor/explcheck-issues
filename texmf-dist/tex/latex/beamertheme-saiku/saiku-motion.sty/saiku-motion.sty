@@ -1,0 +1,210 @@
+%% Additional page and object metadata. Released under the MIT License.
+%% saiku v0.1.0 (2026-12-18)
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesExplPackage{saiku-motion}{2026-12-18}{0.1.0}{Motion editor and animation controls}
+%% Store text as short hex PDF names. No raw user data in a PDF operator.
+\str_new:N \l__saiku_encoded_str
+\cs_new_protected:Npn \__saiku_payload:nn #1#2
+  {
+    \group_begin:
+    \str_set_convert:Nnnn \l__saiku_encoded_str {#2} {} { utf8/hex }
+    \int_step_inline:nnnn {1}{96}{\str_count:N \l__saiku_encoded_str}
+      {
+        \__saiku_anim_tag:e
+          { data:#1:\str_range:Nnn \l__saiku_encoded_str {##1}{##1+95} }
+      }
+    \__saiku_anim_tag:n { done:#1 }
+    \group_end:
+  }
+\prop_new:N \g__saiku_edits_prop
+\NewDocumentCommand \saikuEdit { m m m }
+  {
+    \regex_match:nnTF { \A [1-9][0-9]* \Z } {#1}
+      {
+        \prop_get:NnNF \g__saiku_edits_prop {#1} \l_tmpa_tl { \tl_clear:N \l_tmpa_tl }
+        \tl_put_right:Nn \l_tmpa_tl { \__saiku_payload:nn {edit}{#2|#3} }
+        \prop_gput:NnV \g__saiku_edits_prop {#1} \l_tmpa_tl
+      }
+      { \msg_error:nnnn {saiku}{bad-animation-value}{#1}{Expected~a~positive~page~number.} }
+  }
+\mode<beamer>{
+  \AddToHook { env/beamer@framepauses/begin } [saiku-motion]
+    {
+      \bool_if:NT \l__saiku_anim_enabled_bool
+        {
+          \prop_if_empty:NF \g__saiku_edits_prop
+            {
+              \AddToHookNext { shipout/foreground }
+                {
+                  \group_begin:
+                  \exp_args:NNe \prop_get:NnNT \g__saiku_edits_prop
+                    { \int_eval:n { \ReadonlyShipoutCounter } } \l_tmpa_tl { \l_tmpa_tl }
+                  \group_end:
+                }
+            }
+        }
+    }
+}
+
+%% Only animation options are serialized. A nested box starts a fresh set of
+%% options so that its own entry and timing are independent of the parent.
+\tl_new:N \l__saiku_custom_tl
+
+\cs_new_protected:Npn \__saiku_custom:nn #1#2
+  { \tl_put_right:Nn \l__saiku_custom_tl { \__saiku_payload:nn {#1}{#2} } }
+\clist_map_inline:nn {parent,pivot,bezier,keyframes,finish,contour,jump,exclusive,draggable}
+  { \keys_define:nn { saiku / fx } { #1 .code:n = \__saiku_custom:nn {#1}{##1} } }
+\keys_define:nn { saiku / fx } { draggable .default:n = true }
+\cs_new_protected:Npn \__saiku_child_reset:
+  {
+    \tl_clear:N \l__saiku_custom_tl
+    \clist_map_inline:nn {id,to,trigger,route}
+      { \tl_clear:c { l__saiku_fx_##1_tl } }
+    \clist_map_inline:nn {camera,link,batch,rank,count_from,count_to}
+      { \tl_clear:c { l__saiku_##1_tl } }
+    \int_zero:N \l__saiku_fx_part_int
+    \keys_set:nn {saiku/fx}
+      {
+        in=none,out=none,path=none,emphasis=none,direction=right,
+        start=with,out-start=click,ease=smooth,delay=0,hold=0,
+        repeat=1,reverse=false,dx=160,dy=0,scale=1.3,angle=360,
+        color=F29B32,by=letter,stagger=.05,order=forward,
+        home=false,orient=false,smooth=false,trace=false,dim=false
+      }
+  }
+\NewDocumentCommand \saikugroup { D<>{1-} O{} m +m }
+  { \saikuanimate<#1>[id=#3,#2]{#4} }
+
+%% Shared scalar tracks. The expressions stay inert text in the PDF.
+\clist_map_inline:nn {variable,bind-x,bind-y,bind-scale,bind-angle,bind-opacity,bind-value,bind-color,segment,pen,follow}
+  { \keys_define:nn { saiku / fx } { #1 .code:n = \__saiku_custom:nn {#1}{##1} } }
+\NewDocumentCommand \saikuvar { D<>{1-} O{} m m m }
+  {
+    \regex_match:nnTF {\A [a-zA-Z][a-zA-Z0-9_]* \Z} {#3}
+      { \saikuplay<#1>{#3}{variable={#4,#5},start=with,duration=2,#2} }
+      { \msg_error:nnnn {saiku}{bad-animation-value}{#3}{Invalid~variable~name.} }
+    \ignorespaces
+  }
+
+%% Charts and hierarchical builds
+\lua_now:n { dofile(kpse.find_file("saiku-motion.lua","tex")~or~kpse.find_file("saiku-motion.lua","lua")) }
+\NewDocumentCommand \saikuserieschart { O{} m m }
+  {
+    \group_begin:
+    \int_gincr:N \g__saiku_batch_int
+    \lua_now:e
+      {
+        saiku.motion.chart(\int_use:N\g__saiku_batch_int,
+          "\lua_escape:e{\tl_to_str:n{#1}}","\lua_escape:e{\tl_to_str:n{#2}}",
+          "\lua_escape:e{\tl_to_str:n{#3}}")
+      }
+    \group_end:
+  }
+\NewDocumentEnvironment {saikuhierarchy} { O{} }
+  { \__saiku_batch:n {in=rise,start=click,#1} }
+  { }
+\NewDocumentCommand \saikulevel { m +m }
+  { \__saiku_cell:nn {#1}{#2} }
+
+
+%% Page-level clock and media references. A PDF can only refer to asset IDs.
+\cs_new_protected:Npn \__saiku_page_data:nn #1#2
+  {
+    \bool_if:NT \l__saiku_anim_slide_bool
+      { \AddToHookNext { shipout/foreground } { \__saiku_payload:nn {#1}{#2} } }
+    \ignorespaces
+  }
+\NewDocumentCommand \saikutiming { m } { \__saiku_page_data:nn {timing}{#1} }
+\NewDocumentCommand \saikumedia { O{} m } { \__saiku_page_data:nn {media}{#2|#1} }
+\NewDocumentCommand \saikumark { m m } { \__saiku_page_data:nn {mark}{#1|#2} }
+\clist_map_inline:nn {at,beat,bookmark,video}
+  { \keys_define:nn { saiku / fx } { #1 .code:n = \__saiku_custom:nn {#1}{##1} } }
+
+
+%% Content identities are allocated within this document. A positional suffix
+%% disambiguates repeated letters and words without putting them in PDF names.
+\tl_new:N \l__saiku_match_text_tl
+\prop_new:N \g__saiku_text_keys_prop
+\prop_new:N \g__saiku_text_seen_prop
+\cs_new_protected:Npn \__saiku_match_text:n #1
+  {
+    \prop_get:NnNF \g__saiku_text_keys_prop {#1} \l_tmpa_tl
+      {
+        \tl_set:Ne \l_tmpa_tl { \int_eval:n { \prop_count:N \g__saiku_text_keys_prop + 1 } }
+        \prop_gput:NnV \g__saiku_text_keys_prop {#1} \l_tmpa_tl
+      }
+    \prop_get:NnNF \g__saiku_text_seen_prop {#1} \l_tmpb_tl { \tl_set:Nn \l_tmpb_tl {0} }
+    \tl_set:Ne \l_tmpb_tl { \int_eval:n {\l_tmpb_tl+1} }
+    \prop_gput:NnV \g__saiku_text_seen_prop {#1} \l_tmpb_tl
+    \tl_set:Ne \l__saiku_fx_id_tl { text.\l__saiku_match_text_tl.\l_tmpa_tl.\l_tmpb_tl }
+  }
+\NewDocumentCommand \saikutextmorph { O{} m m }
+  {
+    \group_begin:
+    \__saiku_fx_name:Nn \l__saiku_match_text_tl {#2}
+    \prop_gclear:N \g__saiku_text_seen_prop
+    \saikuanimatetext[in=none,#1]{#3}
+    \group_end:
+  }
+\cs_new_protected:Npn \__saiku_phrases:nn #1#2
+  {
+    \tl_set:Nn \l_tmpa_tl {#2}
+    \tl_if_in:NnF \l_tmpa_tl {|}
+      { \regex_replace_all:nnN { (から|まで|より|では|には|[がはをにへとでの、。]) } { \1| } \l_tmpa_tl }
+    \seq_set_split:NnV \l_tmpa_seq {|} \l_tmpa_tl
+    \seq_remove_all:Nn \l_tmpa_seq {}
+    \int_set:Nn \l__saiku_parts_int {\seq_count:N \l_tmpa_seq}
+    \seq_map_inline:Nn \l_tmpa_seq { \__saiku_fx_piece:nn {#1}{##1} }
+  }
+\NewDocumentCommand \saikuterm { m m } {#2}
+\cs_new_protected:Npn \__saiku_named_term:w \saikuterm #1#2#3 \q_stop
+  {
+    \__saiku_fx_name:Nn \l_tmpa_tl {#1}
+    \tl_put_right:Ne \l__saiku_math_body_tl
+      {
+        \exp_not:N \__saiku_math_output:nn
+        { math.\l__saiku_formula_id_tl.named.\l_tmpa_tl.1 } { \exp_not:n {#2#3} }
+      }
+  }
+\int_new:N \l__saiku_paragraph_int
+\NewDocumentEnvironment {saikuparagraphs} { O{} }
+  {
+    \int_zero:N \l__saiku_paragraph_int
+    \__saiku_batch:n {in=rise,start=click,by=parent,#1}
+  } { }
+\NewDocumentCommand \saikuparagraph { m +m }
+  {
+    \par\noindent
+    \str_case:VnF \l__saiku_fx_by_tl
+      {
+        {level} { \int_set:Nn \l__saiku_paragraph_int {#1} }
+        {parent} { \int_compare:nNnT {#1} = {1} { \int_incr:N \l__saiku_paragraph_int } }
+      }
+      { \int_incr:N \l__saiku_paragraph_int }
+    \group_begin:
+    \dim_set:Nn \l_tmpa_dim { \int_eval:n {2*(#1-1)} em }
+    \hspace*{\l_tmpa_dim}
+    \tl_set:Ne \l__saiku_rank_tl { \int_max:nn {1}{\l__saiku_paragraph_int} }
+    \__saiku_fx_one:nn {1-}
+      { \begin{minipage}{\dim_eval:n{\linewidth-\l_tmpa_dim}}#2\end{minipage} }
+    \group_end:\par\smallskip
+  }
+
+
+%% Mesh vertices, one-based face indices, and a static TeX poster for PDF.
+\clist_map_inline:nn {vertices,faces,target-vertices,turn,view}
+  { \keys_define:nn { saiku / fx } { #1 .code:n = \__saiku_custom:nn {#1}{##1} } }
+\NewDocumentCommand \saikumodel { O{} m m m +m }
+  { \saikuanimate[id=#2,vertices={#3},faces={#4},duration=4,ease=linear,turn={0,360,0},#1]{#5} }
+\NewDocumentCommand \saikuobj { O{} m m +m }
+  {
+    \group_begin:
+    \lua_now:e { saiku.motion.obj("\lua_escape:e{\tl_to_str:n{#3}}") }
+    \use:e
+      {
+        \exp_not:N \saikumodel [\exp_not:n{#1}]{\exp_not:n{#2}}
+          {\saikuobjvertices}{\saikuobjfaces}{\exp_not:n{#4}}
+      }
+    \group_end:
+  }
+

@@ -1,0 +1,180 @@
+% Author        : C. Pierquet
+% licence       : Released under the LaTeX Project Public License v1.3c or later, see http://www.latex-project.org/lppl.txtf
+% licence icons : CC-BY-SA-4.0, see https://openmoji.org
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{openmoji}[2026/12/21 v17.0.0b LaTeX openmoji (source v17.0.0)]
+
+%====history
+% 17.0.0b: the list of the icons is now in openmoji-list.def + package option [nolist]
+% 17.0.0a: expl3 version
+% 17.0.0 : New version
+% 0.1.1  : New version
+% 0.1.0  : initial version
+
+%====packages
+%only graphicx is loaded (expl3 is part of the LaTeX kernel)
+\RequirePackage{graphicx}
+
+%====lengths (names kept for compatibility)
+\newlength{\openmojiDefaultTotalHeight}
+\newlength{\openmojiDefaultHeight}
+\newlength{\openmojiNormalHeight}
+\newlength{\openmojiDefaultDepth}
+\AtBeginDocument{%
+  \setlength{\openmojiDefaultHeight}{\fontcharht\font`X}%
+  \setlength{\openmojiNormalHeight}{\fontcharht\font`X}%
+  }
+
+%====suppress warnings
+\begingroup\expandafter\expandafter\expandafter\endgroup
+\expandafter\ifx\csname pdfsuppresswarningpagegroup\endcsname\relax
+\else
+  \pdfsuppresswarningpagegroup=1\relax
+\fi
+
+\ExplSyntaxOn
+
+%====variables
+\tl_new:N   \l__openmoji_name_tl
+\tl_new:N   \l__openmoji_page_tl
+\tl_new:N   \l__openmoji_height_tl
+\tl_new:N   \l__openmoji_strut_tl
+\tl_new:N   \l__openmoji_dstrut_tl
+\dim_new:N  \l__openmoji_height_dim
+\dim_new:N  \l__openmoji_depth_dim
+\box_new:N  \l__openmoji_box
+\seq_new:N  \l__openmoji_seq
+\bool_new:N \l__openmoji_black_bool
+\bool_new:N \l__openmoji_nolist_bool
+
+%====keys
+\keys_define:nn { openmoji }
+  {
+    height .tl_set:N  = \l__openmoji_height_tl ,
+    height .initial:n = dauto ,
+    strut  .tl_set:N  = \l__openmoji_strut_tl ,
+    strut  .initial:n = X ,
+    dstrut .tl_set:N  = \l__openmoji_dstrut_tl ,
+    dstrut .initial:n = qX ,
+    black .bool_set:N = \l__openmoji_black_bool ,
+    black .initial:n = false ,
+  }
+
+%====package option : [nolist]
+\DeclareOption { nolist } { \bool_set_true:N \l__openmoji_nolist_bool }
+\ProcessOptions\relax
+
+%====message
+\msg_new:nnn { openmoji } { unknown-icon }
+  { Unknown~icon~'#1'. }
+
+%====registration of the icons : \defineOpenmojiColor{page}{name} / \defineOpenmojiBlack{page}{name}
+%    the page is stored in a macro named after the icon
+\NewDocumentCommand \defineOpenmojiColor { m m }
+  { \cs_gset_nopar:cpn { __openmoji_page_color_ #2 } {#1} }
+\NewDocumentCommand \defineOpenmojiBlack { m m }
+  { \cs_gset_nopar:cpn { __openmoji_page_black_ #2 } {#1} }
+
+%====inclusion of an icon (#1 = variant, #2 = pdf file, #3 = includegraphics keys)
+\cs_new_protected:Npn \__openmoji_include:nnn #1#2#3
+  {
+    \cs_if_exist:cTF { __openmoji_page_ #1 _ \l__openmoji_name_tl }
+      {
+        \tl_set_eq:Nc \l__openmoji_page_tl { __openmoji_page_ #1 _ \l__openmoji_name_tl }
+        \includegraphics [ page = \l__openmoji_page_tl , #3 ] {#2}
+      }
+      { \msg_error:nnV { openmoji } { unknown-icon } \l__openmoji_name_tl }
+  }
+
+%====choice of the version (#1 = includegraphics keys)
+\cs_new_protected:Npn \__openmoji_variants:n #1
+  {
+    \bool_if:NTF \l__openmoji_black_bool
+      { \__openmoji_include:nnn { black } { openmoji-black-all.pdf } {#1} }
+      { \__openmoji_include:nnn { color } { openmoji-color-all.pdf } {#1} }
+  }
+
+\cs_new_protected:Npn \__openmoji_include:nn #1#2
+  { \__openmoji_variants:n { height = #1 , #2 } }
+
+%====height / depth (#1 = extra includegraphics keys)
+\cs_new_protected:Npn \__openmoji_typeset:n #1
+  {
+    \str_if_eq:VnTF \l__openmoji_height_tl { auto }
+      {
+        % height of the strut
+        \hbox_set:Nn \l__openmoji_box { \l__openmoji_strut_tl }
+        \dim_set:Nn \l__openmoji_height_dim { \box_ht:N \l__openmoji_box }
+        \__openmoji_include:nn { \l__openmoji_height_dim } {#1}
+      }
+      {
+        \str_if_eq:VnTF \l__openmoji_height_tl { dauto }
+          {
+            % total height and depth of the dstrut
+            \hbox_set:Nn \l__openmoji_box { \l__openmoji_dstrut_tl }
+            \dim_set:Nn \l__openmoji_depth_dim { \box_dp:N \l__openmoji_box }
+            \dim_set:Nn \l__openmoji_height_dim { \box_ht:N \l__openmoji_box + \box_dp:N \l__openmoji_box }
+            \raisebox { - \l__openmoji_depth_dim }
+              { \__openmoji_include:nn { \l__openmoji_height_dim } {#1} }
+          }
+          {
+            \seq_set_split:NnV \l__openmoji_seq { / } \l__openmoji_height_tl
+            \int_compare:nNnTF { \seq_count:N \l__openmoji_seq } > { 1 }
+              {
+                % height/depth given manually
+                \dim_set:Nn \l__openmoji_height_dim { \seq_item:Nn \l__openmoji_seq { 1 } }
+                \dim_set:Nn \l__openmoji_depth_dim  { \seq_item:Nn \l__openmoji_seq { 2 } }
+                \raisebox { \l__openmoji_depth_dim }
+                  { \__openmoji_include:nn { \l__openmoji_height_dim } {#1} }
+              }
+              {
+                \dim_set:Nn \l__openmoji_height_dim { \l__openmoji_height_tl }
+                \__openmoji_include:nn { \l__openmoji_height_dim } {#1}
+              }
+          }
+      }
+  }
+
+%====direct macros (\macro[includegraphics keys]{name})
+\NewDocumentCommand \openmojicolor { O{height=\openmojiDefaultHeight} m }
+  {
+    \group_begin:
+      \tl_set:Nn \l__openmoji_name_tl {#2}
+      \__openmoji_include:nnn { color } { openmoji-color-all.pdf } {#1}
+    \group_end:
+  }
+
+\NewDocumentCommand \openmojiblack { O{height=\openmojiDefaultHeight} m }
+  {
+    \group_begin:
+      \tl_set:Nn \l__openmoji_name_tl {#2}
+      \__openmoji_include:nnn { black } { openmoji-black-all.pdf } {#1}
+    \group_end:
+  }
+
+%====main macro
+\NewDocumentCommand \openmoji { O{} D<>{} m }
+  {
+    \group_begin:
+      \keys_set:nn { openmoji } {#1}
+      \tl_set:Nn \l__openmoji_name_tl {#3}
+      \__openmoji_typeset:n {#2}
+    \group_end:
+  }
+
+%====loading of the list of the icons (read with the normal catcodes, the names can contain spaces)
+\cs_new_protected:Npn \__openmoji_load_list:
+  {
+    \bool_if:NF \l__openmoji_nolist_bool
+      {
+        \ExplSyntaxOff
+        \input { openmoji-list.def }
+        \ExplSyntaxOn
+      }
+  }
+\__openmoji_load_list:
+
+\ExplSyntaxOff
+
+\endinput

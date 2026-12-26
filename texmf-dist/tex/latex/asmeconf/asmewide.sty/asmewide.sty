@@ -1,0 +1,515 @@
+%%
+%%  This file is `asmewide.sty'.
+%%
+%%  Copyright (c) 2026 John H. Lienhard.  Use under the MIT license: https://ctan.org/license/mit
+%%
+%%  Defines a widetext environment within ASME dimensions.
+%%  Use for material spanning both columns (i.e., for wide equations).
+%%
+%%  CREDITS:
+%%      The widetext environment and its leader style follow the widetext environment of revtex
+%%          (https://ctan.org/pkg/revtex); no revtex code is used.
+%%      The idea of building widetext on the strip environment of cuted.sty, with leaders, comes from
+%%          the widetext.sty package by Anjishnu Sarkar (https://blog.pnas.org/widetext.sty);
+%%          no code from that package is used.
+%%      Wide material is set with cuted's strip environment, which this package uses but does not modify.
+%%
+%%  REQUIREMENTS: 
+%%      Required packages: cuted.sty and flushend.sty (both are in TeX Live);
+%%      Backward tested to: cuted v2.0 [2021/10/04], flushend v4.0 [2021/10/04], LaTeX 2023-11-01, and L3 2024-03-14.
+%%
+%%  LIMITATIONS: Only one widetext per page. Widetext clashes with floats and footnotes on the same page.
+%%      The strip environment from cuted is incompatible with the [lineno] option to asmeconf and asmejour!
+%%
+%%  LEADERS: The top leader is a half-width rule on the left; the bottom leader is a half-width
+%%      rule on the right, of the same weight by default (for a heavier bottom leader, change the
+%%      weight ratio in the definition of \c__asmewide_bottom_rule_dim). Each ends in a tick at the
+%%      centre of the page. Leaders are discardable glue (\cleaders), so a leader that falls at a
+%%      page break vanishes.
+%%
+%%  AUTOMATIC LEADERS (two passes): Each strip records its position in the .aux file. On the next run:
+%%      the top leader is dropped if the strip starts at the top of the text block;
+%%      the bottom leader is dropped if no text follows the strip on its page.
+%%      A leader dropped this way leaves its space (except at a page break), so the choice cannot
+%%      move the strip or change what is recorded. Allow two runs; LaTeX's usual "Label(s) may
+%%      have changed" warning requests a rerun whenever a recorded position changes.
+%%      Deleting the .aux file resets all choices.
+%%
+%%  USAGE: \begin{widetext} ...wide material here... \end{widetext}
+%%  OPTIONAL ARGUMENTS:
+%%      \begin{widetext}[N] ...changes the space above and below the wide material from the default X pt
+%%                             to N (X = 5 for asmeconf.cls; X = 10 for asmejour.cls). N may be a
+%%                             bare number, taken as points (e.g., 8), or a dimension (e.g., 8pt,
+%%                             3mm, .5\baselineskip). The space can stretch by 5pt and shrink by N
+%%                             or 5pt, whichever is smaller.
+%%      \begin{widetext}[][tbn] ...t = top line only; b = bottom line only; n = no lines
+%%                             (case and surrounding spaces are ignored).
+%%                             BOTH arguments are REQUIRED, even if the first is left empty.
+%%                             An explicit [tbn] choice overrides the automatic choice; a line removed
+%%                             this way takes its space with it.
+%%
+%%  PACKAGE OPTIONS:  \usepackage[<options>]{asmewide}
+%%      raggedend     suppress balancing of the columns on the last page (flushend's \raggedend)
+%%      manual        turn off automatic leaders: always draw both unless [tbn] is given
+%%                    (leaders still vanish at page breaks)
+%%      showpos       write each automatic strip's measured position and leader choice to the log
+%%                    (for strips with [tbn] or under [manual], only the hand-set choice is logged)
+%%      toptol=<dim>  top-of-page tolerance: if the wide material starts within <dim> of the top of
+%%                    the text block, it counts as being at the top of the page and its top leader
+%%                    is dropped (default: \stripsep + .5\baselineskip). If a strip at the top of a
+%%                    page keeps its top leader, set toptol a few pt above the "top gap" that
+%%                    [showpos] reports.
+%%      topgap=<dim>  extra space between the top leader and the wide material below it
+%%                    (default: 0pt). Use if the material crowds the leader; about 3pt matches the
+%%                    space above the bottom leader. Ignored when the top leader is omitted with
+%%                    [][b] or [][n].
+%%      All options may also be set with \asmewidesetup{<options>}; settings are global.
+%%      Example: \usepackage[showpos,topgap=3pt]{asmewide}
+%%
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesExplPackage{asmewide}{2026/12/06}{2.0}{ASME wide equation environment (JHL)}
+
+%%%%%%%%%%%%%%%%%%%%  Fallbacks  %%%%%%%%%%%%%%%%%% 
+
+\cs_if_exist:NF \regex_if_match:NnTF % New: 2025-05-14
+    {
+     \cs_new_eq:NN  \regex_if_match:NnTF \regex_match:NnTF
+     \cs_new_eq:NN  \regex_if_match:NnF  \regex_match:NnF
+     \cs_new_eq:NN  \regex_if_match:NnT  \regex_match:NnT
+    }
+\cs_if_exist:NF \exp_after:w { \cs_new_eq:NN \exp_after:w \exp_after:wN  } % \exp_after:w added in l3kernel 2026-09-09
+
+%%%%%%%%%%%%%%%%%%%%  Messages  %%%%%%%%%%%%%%%%%%%%
+
+\msg_new:nnn { asmewide } { generic-class }
+  { asmewide~is~designed~for~the~asmeconf~and~asmejour~classes;~using~generic~settings. }
+\msg_new:nnn { asmewide } { unknown-option }
+  { Unknown~option~'#1'~ignored. }
+\msg_new:nnn { asmewide } { bad-line-option }
+  { Unknown~widetext~line~option~'#1';~use~t,~b,~or~n.~Drawing~both~lines. }
+\msg_new:nnn { asmewide } { split }
+  { widetext~#1~breaks~across~pages. }
+\msg_new:nnn { asmewide } { two-per-page }
+  { More~than~one~widetext~on~page~#1. }
+\msg_new:nnnn { asmewide } { format-too-old }
+  { LaTeX~2023-11-01~or~later~is~required;~widetext~material~will~be~set~in~one~column. }
+  { Your~LaTeX~format~is~dated~\fmtversion.~Update~your~TeX~distribution~to~use~widetext. }
+
+\IfFormatAtLeastTF { 2023-11-01 } { }
+    { % too old: make a simple widetext, then stop reading this file (the run continues)
+      \msg_error:nn { asmewide } { format-too-old }
+      \NewDocumentCommand \asmewidesetup { m } { }
+      \NewDocumentEnvironment { widetext } { O{} O{} } { } { \ignorespacesafterend }
+      \file_input_stop:
+  }
+
+%%%%%%%%%%%%%%%%%%%%  Variables  %%%%%%%%%%%%%%%%%%%%
+
+\bool_new:N \g__asmewide_auto_bool
+\bool_gset_true:N \g__asmewide_auto_bool
+\bool_new:N \g__asmewide_showpos_bool
+\bool_new:N \g__asmewide_first_display_bool % true until the first display in a strip
+\bool_new:N \l__asmewide_top_bool
+\bool_new:N \l__asmewide_bottom_bool
+\bool_new:N \l__asmewide_keep_space_bool % an auto-dropped leader (top or bottom) leaves its space
+
+\int_new:N \g__asmewide_id_int           % instance number (labels asmewide/<n>/top|bot|next)
+\int_new:N \g__asmewide_last_page_int    % last page of the previous recorded strip
+
+\dim_const:Nn \c__asmewide_top_rule_dim    { 0.5pt }
+\dim_const:Nn \c__asmewide_bottom_rule_dim { 1 \c__asmewide_top_rule_dim } % bottom/top weight
+                                         % ratio = 1; change 1 to, e.g., 2 for a heavier bottom leader
+\dim_new:N \l__asmewide_gap_dim
+\dim_new:N \l__asmewide_sep_dim
+\dim_new:N \l__asmewide_sep_default_dim  % default stripsep
+\dim_set:Nn \l__asmewide_sep_default_dim { 5pt }
+\dim_new:N \g__asmewide_text_top_dim     % top of text block, from bottom of page
+
+\skip_new:N \l__asmewide_parskip_skip
+\skip_new:N \l__asmewide_tmp_skip
+
+\box_new:N \l__asmewide_lead_box
+
+\clist_new:N \g__asmewide_next_clist     % "next" labels waiting for the next text paragraph
+
+\regex_const:Nn \c__asmewide_bare_number_regex
+  { \A \s* [+\-]? (?: \d+ (?: [.,] \d* )? | [.,] \d+ ) \s* \Z }
+
+% Settings (class-dependent defaults, set below)
+\tl_new:N \l__asmewide_top_space_tl
+\tl_new:N \l__asmewide_top_corr_tl
+\tl_new:N \l__asmewide_indent_tl
+\tl_new:N \l__asmewide_tick_tl
+\tl_set:Nn \l__asmewide_top_space_tl { 0ex }
+\tl_set:Nn \l__asmewide_top_corr_tl  { - \stripsep }        % net top correction when the top line is omitted by hand
+\tl_set:Nn \l__asmewide_indent_tl    { 3.5mm }
+\tl_set:Nn \l__asmewide_tick_tl      { 1.2 \baselineskip }  % ascender/descender length
+
+% Settings (package options)
+\tl_new:N \g__asmewide_top_tol_tl
+\tl_new:N \g__asmewide_top_gap_tl
+\tl_gset:Nn \g__asmewide_top_tol_tl { \stripsep + .5 \baselineskip }
+\tl_gset:Nn \g__asmewide_top_gap_tl { 0pt }
+
+% Scratch variables
+\tl_new:N \l__asmewide_lines_tl  % normalized [tbn] argument
+\tl_new:N \l__asmewide_geo_tl    % decision from this run's geometry
+\tl_new:N \l__asmewide_gtop_tl
+\tl_new:N \l__asmewide_gbot_tl
+\tl_new:N \l__asmewide_gap_tl
+\tl_new:N \l__asmewide_ptop_tl
+\tl_new:N \l__asmewide_pbot_tl
+\tl_new:N \l__asmewide_pnext_tl
+
+%%%%%%%%%%%%%%%%%%%%  Options  %%%%%%%%%%%%%%%%%%%%
+
+\keys_define:nn { asmewide }
+  {
+    raggedend .code:n =  % suppress flushend on last page
+      { \hook_gput_code:nnn { begindocument } { asmewide } { \raggedend } } ,
+    raggedend .value_forbidden:n = true ,
+    manual    .bool_gset_inverse:N = \g__asmewide_auto_bool ,
+    showpos   .bool_gset:N         = \g__asmewide_showpos_bool ,
+    topgap    .tl_gset:N           = \g__asmewide_top_gap_tl ,
+    topgap    .value_required:n    = true ,
+    toptol    .tl_gset:N           = \g__asmewide_top_tol_tl ,
+    toptol    .value_required:n    = true ,
+    unknown   .code:n =
+      { \msg_warning:nne { asmewide } { unknown-option } { \l_keys_key_str } }
+  }
+\ProcessKeyOptions [ asmewide ]
+
+\NewDocumentCommand \asmewidesetup { m } { \keys_set:nn { asmewide } {#1} }
+
+%%%%%%%%%%%%%%%%%%%%  Packages  %%%%%%%%%%%%%%%%%%%%
+
+\RequirePackage{cuted}
+\RequirePackage{flushend}
+
+%%%%%%%%%%%%%%%%%%%%  Class settings  %%%%%%%%%%%%%%%%%%%%
+
+\IfClassLoadedTF { asmeconf }
+  {
+    \iow_term:n { asmewide:~running~with~the~asmeconf~class. }
+    \tl_set:Nn \l__asmewide_top_space_tl { 1ex }   % space apparently lost with cuted.sty in asmeconf.cls
+    \tl_set:Nn \l__asmewide_top_corr_tl  { 0pt }   % no net correction when the top line is omitted
+    \tl_set:Nn \l__asmewide_indent_tl    { 0.25in }
+  }
+  {
+    \IfClassLoadedTF { asmejour }
+      {
+        \iow_term:n { asmewide:~running~with~the~asmejour~class. }
+        \dim_set:Nn \l__asmewide_sep_default_dim { 10pt }
+      }
+      { \msg_warning:nn { asmewide } { generic-class } }
+  }
+
+%%%%%%%%%%%%%%%%%%%%  Two-pass machinery  %%%%%%%%%%%%%%%%%%%%
+
+\cs_if_exist:NTF \pdfsavepos
+  { \cs_new_eq:NN \__asmewide_savepos: \pdfsavepos }  % pdfTeX
+  { \cs_new_eq:NN \__asmewide_savepos: \savepos }     % LuaTeX
+
+\cs_new:Npn \__asmewide_label:n #1 { asmewide/ \int_use:N \g__asmewide_id_int / #1 }
+\cs_new:Npn \__asmewide_ref:nn #1#2
+  { \property_ref:ee { \__asmewide_label:n {#1} } {#2} }
+\prg_new_conditional:Npnn \__asmewide_if_rec:nn #1#2 { T , TF }
+  {
+    \property_if_recorded:eeTF { \__asmewide_label:n {#1} } {#2}
+      { \prg_return_true: } { \prg_return_false: }
+  }
+
+% Top of the text block, measured (like ypos) up from the bottom of the PDF page.
+% The engine's page height must equal \paperheight (as set by the class, geometry, or hyperref).
+\hook_gput_code:nnn { begindocument/end } { asmewide }
+  {
+    \dim_gset:Nn \g__asmewide_text_top_dim
+      {
+        \cs_if_exist:NTF \pdfpageheight { \pdfpageheight } { \pageheight }
+        - 1in - \voffset - \topmargin - \headheight - \headsep
+      }
+  }
+
+% #1 = label suffix; #2 = clist of properties.
+% Bare whatsits: TeX skips them when discarding glue at a break, so they never shield a leader
+\cs_new_protected:Npn \__asmewide_record:nn #1#2
+  { \property_record:ee { \__asmewide_label:n {#1} } {#2} }
+
+% "next": the first text paragraph after a strip, skipping paragraphs inside float bodies
+\cs_new_protected:Npn \__asmewide_record_next:n #1
+  { \property_record:nn {#1} { abspage } }
+\hook_gput_code:nnn { para/begin } { asmewide }
+  {
+    \clist_if_empty:NF \g__asmewide_next_clist
+      {
+        \cs_if_exist:cF { @captype }
+          {
+            \clist_map_function:NN \g__asmewide_next_clist \__asmewide_record_next:n
+            \clist_gclear:N \g__asmewide_next_clist
+          }
+      }
+  }
+
+% One widetext per page: checked for every strip, automatic or not
+\cs_new_protected:Npn \__asmewide_check_page:
+  {
+    \__asmewide_if_rec:nnT { top } { abspage }
+      {
+        \int_compare:nNnT { \__asmewide_ref:nn { top } { abspage } } = { \g__asmewide_last_page_int }
+          { \msg_warning:nne { asmewide } { two-per-page } { \int_use:N \g__asmewide_last_page_int } }
+        \int_gset:Nn \g__asmewide_last_page_int { \__asmewide_ref:nn { bot } { abspage } }
+      }
+  }
+
+\cs_new_protected:Npn \__asmewide_auto_lines:
+  {
+    \tl_set:Nn \l__asmewide_geo_tl   { 11 } % until positions are recorded: draw both
+    \tl_set:Nn \l__asmewide_gap_tl   { ? }
+    \tl_set:Nn \l__asmewide_ptop_tl  { ? }
+    \tl_set:Nn \l__asmewide_pbot_tl  { 0 }
+    \tl_set:Nn \l__asmewide_pnext_tl { none }
+    \__asmewide_if_rec:nnT { top } { ypos } { \__asmewide_geometry: }
+    \__asmewide_set_lines:
+    \bool_if:NT \g__asmewide_showpos_bool { \__asmewide_show: }
+  }
+
+\cs_new_protected:Npn \__asmewide_geometry:
+  {
+    % (a) top leader: does the strip begin at the top of the text block?
+    \tl_set:Ne \l__asmewide_ptop_tl { \__asmewide_ref:nn { top } { abspage } }
+    \dim_set:Nn \l__asmewide_gap_dim
+      { \dim_abs:n { \g__asmewide_text_top_dim - \__asmewide_ref:nn { top } { ypos } sp } }
+    \tl_set:Ne \l__asmewide_gap_tl { \dim_use:N \l__asmewide_gap_dim }
+    \dim_compare:nNnTF { \l__asmewide_gap_dim } < { \g__asmewide_top_tol_tl }
+      { \tl_set:Nn \l__asmewide_gtop_tl { 0 } }
+      { \tl_set:Nn \l__asmewide_gtop_tl { 1 } }
+    % (b) bottom leader: does any text follow the strip on its (last) page?
+    \tl_set:Nn \l__asmewide_gbot_tl { 1 }
+    \__asmewide_if_rec:nnT { bot } { abspage }
+      {
+        \tl_set:Ne \l__asmewide_pbot_tl { \__asmewide_ref:nn { bot } { abspage } }
+        \__asmewide_if_rec:nnTF { next } { abspage }
+          {
+            \tl_set:Ne \l__asmewide_pnext_tl { \__asmewide_ref:nn { next } { abspage } }
+            \int_compare:nNnT { \l__asmewide_pnext_tl } > { \l__asmewide_pbot_tl }
+              { \tl_set:Nn \l__asmewide_gbot_tl { 0 } }
+          }
+          { \tl_set:Nn \l__asmewide_gbot_tl { 0 } }   % no text at all after the strip
+        \int_compare:nNnT { \l__asmewide_ptop_tl } < { \l__asmewide_pbot_tl }
+          { \msg_info:nne { asmewide } { split } { \int_use:N \g__asmewide_id_int } }
+      }
+    \tl_set:Ne \l__asmewide_geo_tl { \l__asmewide_gtop_tl \l__asmewide_gbot_tl }
+  }
+
+% Leader decision: two digits, top then bottom (1 = draw, 0 = drop)
+\cs_new_protected:Npn \__asmewide_set_lines:
+  {
+    \str_if_eq:eeF { \tl_item:Nn \l__asmewide_geo_tl { 1 } } { 1 }
+      {
+        \bool_set_false:N \l__asmewide_top_bool
+        \bool_set_true:N  \l__asmewide_keep_space_bool
+      }
+    \str_if_eq:eeF { \tl_item:Nn \l__asmewide_geo_tl { 2 } } { 1 }
+      {
+        \bool_set_false:N \l__asmewide_bottom_bool
+        \bool_set_true:N  \l__asmewide_keep_space_bool
+      }
+  }
+
+% Explicit [tbn] choice; #1 = raw argument
+\cs_new_protected:Npn \__asmewide_fixed_lines:n #1
+  {
+    \tl_set:Ne \l__asmewide_lines_tl { \str_lowercase:n {#1} }
+    \tl_trim_spaces:N \l__asmewide_lines_tl
+    \str_case:VnF \l__asmewide_lines_tl
+      {
+        { t } { \bool_set_false:N \l__asmewide_bottom_bool }
+        { b } { \bool_set_false:N \l__asmewide_top_bool }
+        { n }
+          {
+            \bool_set_false:N \l__asmewide_top_bool
+            \bool_set_false:N \l__asmewide_bottom_bool
+          }
+      }
+      { \msg_warning:nnn { asmewide } { bad-line-option } {#1} }
+    \__asmewide_show_fixed:n { [][#1] }
+  }
+
+\cs_new_protected:Npn \__asmewide_show:
+  {
+    \iow_log:e
+      {
+        asmewide:~widetext~\int_use:N \g__asmewide_id_int \c_colon_str \c_space_tl
+        top~page~\l__asmewide_ptop_tl ,
+        ~top~gap~\l__asmewide_gap_tl \c_space_tl
+        (tol~\dim_eval:n { \g__asmewide_top_tol_tl }),
+        ~last~page~\l__asmewide_pbot_tl ,
+        ~next~text~on~page~\l__asmewide_pnext_tl ,
+        ~leaders~\l__asmewide_geo_tl
+      }
+  }
+
+\cs_new_protected:Npn \__asmewide_show_fixed:n #1
+  {
+    \bool_if:NT \g__asmewide_showpos_bool
+      {
+        \iow_log:e
+          {
+            asmewide:~widetext~\int_use:N \g__asmewide_id_int \c_colon_str \c_space_tl
+            leaders~set~by~hand~(\tl_to_str:n {#1})
+          }
+      }
+  }
+
+%%%%%%%%%%%%%%%%%%%%  Strip settings  %%%%%%%%%%%%%%%%%%%%
+
+% #1 = optional [N]: blank (class default), a bare number (points), or a dimension
+\cs_new_protected:Npn \__asmewide_set_sep:n #1
+  {
+    \tl_if_blank:nTF {#1}
+      { \dim_set_eq:NN \l__asmewide_sep_dim \l__asmewide_sep_default_dim }
+      {
+        \regex_if_match:NnTF \c__asmewide_bare_number_regex {#1}
+          { \dim_set:Nn \l__asmewide_sep_dim { #1 pt } }
+          { \dim_set:Nn \l__asmewide_sep_dim {#1} }
+      }
+    \skip_set:Nn \stripsep
+      {
+        \l__asmewide_sep_dim plus 5pt
+        minus \dim_min:nn { \l__asmewide_sep_dim } { 5pt }
+      }
+  }
+
+% Placed in \everydisplay inside the strip. Only the first display is changed: it would
+% otherwise be "short" (it starts an empty paragraph after the top line). The change is local
+% to that display, and TeX reads the skip while the display group is still open.
+\cs_new_protected:Npn \__asmewide_first_display:
+  {
+    \bool_if:NT \g__asmewide_first_display_bool
+      {
+        \bool_gset_false:N \g__asmewide_first_display_bool
+        \skip_set_eq:NN \abovedisplayshortskip \abovedisplayskip
+      }
+  }
+
+%%%%%%%%%%%%%%%%%%%%  Leaders  %%%%%%%%%%%%%%%%%%%%
+
+% Each leader is vertical \cleaders glue, not a box. TeX discards glue at a break and at the
+% top of a page or split-off piece, so a leader that lands at a page break vanishes.
+% #1 = rule material, set in an \hbox of width \textwidth
+\cs_new_protected:Npn \__asmewide_leader:n #1
+  {
+    \hbox_set_to_wd:Nnn \l__asmewide_lead_box { \textwidth } {#1}
+    \cleaders \box_use:N \l__asmewide_lead_box
+      \skip_vertical:n { \box_ht:N \l__asmewide_lead_box + \box_dp:N \l__asmewide_lead_box }
+  }
+
+\cs_new_protected:Npn \__asmewide_top_line: % first item INSIDE the strip body
+  {
+    \mode_if_horizontal:T { \par }  % close cuted's \topskip strut line
+    \skip_vertical:N \c_zero_skip   % legal break after it: this is where cuted defers the strip
+    \__asmewide_savepos:            % after the break: moves with the strip
+    \__asmewide_record:nn { top } { abspage , ypos }
+    \nobreak
+    \bool_if:NTF \l__asmewide_top_bool
+      { % ---- top leader drawn ----
+        \skip_vertical:n { \l__asmewide_top_space_tl }
+        \skip_vertical:N \lineskip  % TeX put \lineskip before the old leader box (tick > \baselineskip)
+        \__asmewide_leader:n
+          {
+            \vrule height \c__asmewide_top_rule_dim depth \c_zero_dim
+              width \dim_eval:n { .5\textwidth - \c__asmewide_top_rule_dim / 2 }
+            \vrule height \dim_eval:n { \l__asmewide_tick_tl } depth \c_zero_dim
+              width \c__asmewide_top_rule_dim
+            \hfil
+          }
+        \skip_vertical:n { \g__asmewide_top_gap_tl } % extra space below the leader
+        \nointerlineskip
+      }
+      {
+        \bool_if:NTF \l__asmewide_keep_space_bool
+          { % ---- auto-dropped: keep the same height, so the decision can't move the strip ----
+            \skip_vertical:n
+              {
+                \l__asmewide_top_space_tl + \lineskip + \l__asmewide_tick_tl
+                + \g__asmewide_top_gap_tl                   % include the gap
+              }
+            \nointerlineskip
+          }
+          { \skip_vertical:n { \l__asmewide_top_corr_tl } } % ---- [][b] or [][n]: no gap ----
+      }
+    \nobreak % never split right after the top line
+  }
+
+\cs_new_protected:Npn \__asmewide_bottom_line: % last item INSIDE the strip body
+  {
+    \par
+    \skip_set:Nn \l__asmewide_tmp_skip { \lastskip }
+    \unskip     % remove \belowdisplayskip after the last line (or 0pt after text)...
+    \unpenalty  % ...and the \postdisplaypenalty break point in front of it
+    \nobreak
+    \skip_vertical:N \l__asmewide_tmp_skip       % restore the same space, now with no break point
+    \__asmewide_record:nn { bot } { abspage }    % must follow \lastskip/\unskip
+    \bool_if:NTF \l__asmewide_bottom_bool
+      { % ---- bottom leader drawn ----
+        \nobreak
+        \skip_vertical:n { 3pt }                 % space between low equation numbers and rule
+        \__asmewide_leader:n
+          {
+            \hfil
+            \vrule height \c__asmewide_bottom_rule_dim
+              depth \dim_eval:n { \l__asmewide_tick_tl }
+              width \c__asmewide_bottom_rule_dim
+            \vrule height \c__asmewide_bottom_rule_dim depth \c_zero_dim
+              width \dim_eval:n { .5\textwidth - \c__asmewide_bottom_rule_dim / 2 }
+          }
+        \skip_vertical:n { -1.5pt }
+      }
+      {
+        \bool_if:NT \l__asmewide_keep_space_bool
+          { % ---- auto-dropped: keep the leader's net height (3pt + leader - 1.5pt) ----
+            \nobreak
+            \skip_vertical:n
+              { 1.5pt + \c__asmewide_bottom_rule_dim + \l__asmewide_tick_tl }
+          }
+        % ---- [][t] or [][n]: no leader and no leader space ----
+      }
+  }
+
+%%%%%%%%%%%%%%%%%%%%  Environment  %%%%%%%%%%%%%%%%%%%%
+
+\NewDocumentEnvironment { widetext } { O{} O{} }
+  {
+    \int_gincr:N \g__asmewide_id_int
+    \__asmewide_set_sep:n {#1}
+    \bool_set_true:N  \l__asmewide_top_bool
+    \bool_set_true:N  \l__asmewide_bottom_bool
+    \bool_set_false:N \l__asmewide_keep_space_bool
+    \__asmewide_check_page:
+    \tl_if_blank:nTF {#2}
+      {
+        \bool_if:NTF \g__asmewide_auto_bool
+          { \__asmewide_auto_lines: }
+          { \__asmewide_show_fixed:n { manual } }
+      }
+      { \__asmewide_fixed_lines:n {#2} }
+    \skip_set_eq:NN \l__asmewide_parskip_skip \parskip
+    \begin{strip}
+    \dim_set:Nn \parindent { \l__asmewide_indent_tl }  % strip makes parindent zero; enlarge for ASME
+    \skip_set_eq:NN \parskip \l__asmewide_parskip_skip % strip zeroes \parskip; match main text
+    \bool_gset_true:N \g__asmewide_first_display_bool
+    \everydisplay \exp_after:w { \the \everydisplay \__asmewide_first_display: }
+    \__asmewide_top_line:
+  }
+  {
+    \__asmewide_bottom_line:
+    \end{strip}
+    \bool_gset_false:N   \g__asmewide_first_display_bool % in case the strip had no display
+    \clist_gput_right:Ne \g__asmewide_next_clist { \__asmewide_label:n { next } }
+    \ignorespacesafterend
+  }
+%%
+\endinput
+%%
+%% End of file `asmewide.sty'.

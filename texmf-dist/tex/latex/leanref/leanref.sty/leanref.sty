@@ -1,0 +1,146 @@
+% LeanRef — https://github.com/yuntauhuang/LeanRef
+% Copyright (c) 2026 yuntauhuang
+% SPDX-License-Identifier: MIT
+% This file is the package source. No extraction step is needed.
+\NeedsTeXFormat{LaTeX2e}[2021-11-15]
+\ProvidesExplPackage{leanref}{2026-12-19}{0.2.0}{Link LaTeX environments to Lean declarations}
+
+\bool_new:N \g__leanref_hidden_bool
+\DeclareOption{hidden}{\bool_gset_true:N \g__leanref_hidden_bool}
+\ProcessOptions\relax
+
+\iow_new:N \g__leanref_stream
+\prop_new:N \g__leanref_registered_prop
+\seq_new:N \g__leanref_declarations_seq
+\tl_new:N \l__leanref_file_tl
+\tl_new:N \l__leanref_field_tl
+\tl_new:N \l__leanref_options_tl
+\int_new:N \g__leanref_serial_int
+\prop_new:N \g__leanref_pending_prop
+\tl_new:N \l__leanref_env_tl
+\tl_new:N \l__leanref_id_tl
+\tl_new:N \l__leanref_name_tl
+
+% One line per event, with a final marker so a partial TeX run cannot pass.
+\AddToHook{begindocument/before}
+  {
+    \iow_open:Nn \g__leanref_stream { \jobname.leanref }
+    \iow_now:Nn \g__leanref_stream { LeanRef/0.2 }
+    \seq_map_inline:Nn \g__leanref_declarations_seq
+      { \iow_now:Nn \g__leanref_stream {#1} }
+  }
+\AddToHook{enddocument/afterlastpage}
+  {
+    \iow_now:Nn \g__leanref_stream { END }
+    \iow_close:N \g__leanref_stream
+  }
+
+\cs_new:Npn \__leanref_file:
+  {
+    \tl_if_empty:NTF \CurrentFile
+      { \jobname.tex }
+      { \tl_if_empty:NF \CurrentFilePath { \CurrentFilePath / } \CurrentFile }
+  }
+
+% Protect the field delimiter without expanding literal Lean names or options.
+% The checker decodes !! as ! and !p as |, in one left-to-right pass.
+\cs_new_protected:Npn \__leanref_escape:N #1
+  {
+    \tl_set:Nx #1 { \tl_to_str:V #1 }
+    \tl_replace_all:Nnn #1 {!} {!!}
+    \tl_replace_all:Nnn #1 {|} {!p}
+  }
+\cs_new_protected:Npn \__leanref_fields:nn #1#2
+  {
+    \tl_set:Nx \l__leanref_file_tl { \__leanref_file: }
+    \tl_set:Nn \l__leanref_field_tl {#1}
+    \tl_set:Nn \l__leanref_options_tl {#2}
+    \__leanref_escape:N \l__leanref_file_tl
+    \__leanref_escape:N \l__leanref_field_tl
+    \__leanref_escape:N \l__leanref_options_tl
+  }
+
+% LaTeX groups restore the enclosing instance on exit. Keep the pending
+% set global so references in a local braced group still count.
+\cs_new_protected:Npn \__leanref_begin:n #1
+  {
+    \int_gincr:N \g__leanref_serial_int
+    \tl_set:Nx \l__leanref_id_tl { \int_use:N \g__leanref_serial_int }
+    \tl_set:Nn \l__leanref_env_tl {#1}
+    \prop_gput:NVx \g__leanref_pending_prop \l__leanref_id_tl
+      { \__leanref_file: \c_colon_str \int_use:N \tex_inputlineno:D }
+    \__leanref_fields:nn {#1} {}
+    \iow_now:Nx \g__leanref_stream
+      { B|\l__leanref_id_tl|\int_use:N \tex_inputlineno:D |\l__leanref_file_tl|\l__leanref_field_tl }
+  }
+
+\cs_new_protected:Npn \__leanref_end:n #1
+  {
+    \prop_get:NVNT \g__leanref_pending_prop \l__leanref_id_tl \l_tmpa_tl
+      {
+        \PackageError{leanref}
+          {LR001:~'#1'~opened~at~\l_tmpa_tl\space has~no~Lean~reference}
+          {Add~at~least~one~\string\leanref{Qualified.name}~inside~this~environment.}
+      }
+    \iow_now:Nx \g__leanref_stream { E|\l__leanref_id_tl }
+  }
+
+\cs_new_protected:Npn \__leanref_declare:nn #1#2
+  {
+    \tl_if_blank:nTF {#1}
+      { \PackageError{leanref}{LR003:~Empty~environment~name}{Specify~a~LaTeX~environment.} }
+      {
+        % Preserve every registration for conflict checking, but add hooks once.
+        \__leanref_fields:nn {#1} {#2}
+        \seq_gput_right:Nx \g__leanref_declarations_seq
+          { D|\int_use:N \tex_inputlineno:D |\l__leanref_file_tl|\l__leanref_field_tl|\l__leanref_options_tl }
+        \prop_if_in:NnF \g__leanref_registered_prop {#1}
+          {
+            \prop_gput:Nnn \g__leanref_registered_prop {#1} {}
+            \AddToHook{env/#1/begin}{\__leanref_begin:n {#1}}
+            \AddToHook{env/#1/end}{\__leanref_end:n {#1}}
+          }
+      }
+  }
+\NewDocumentCommand \LeanRefDeclareEnvironment { O{} m }
+  { \exp_args:Ne \__leanref_declare:nn { \tl_trim_spaces:n {#2} } {#1} }
+\@onlypreamble\LeanRefDeclareEnvironment
+
+\cs_new_protected:Npn \__leanref_print:n #1
+  {
+    \mode_if_math:TF
+      { \hbox{\normalfont\footnotesize Lean~\texttt{#1}} }
+      {
+        \par\nobreak\noindent
+        {\normalfont\footnotesize\sffamily Lean\enspace\ttfamily #1\par}
+      }
+  }
+
+\NewDocumentCommand \leanref { O{} m }
+  {
+    \bool_lazy_and:nnTF
+      { ! \tl_if_empty_p:N \l__leanref_id_tl }
+      { \str_if_eq_p:ee { \@currenvir } { \l__leanref_env_tl } }
+      {
+        \tl_set:Nx \l__leanref_name_tl { \tl_to_str:n {#2} }
+        \tl_trim_spaces:N \l__leanref_name_tl
+        \tl_if_empty:NTF \l__leanref_name_tl
+          { \PackageError{leanref}{LR003:~Empty~Lean~name}{Supply~a~qualified~Lean~name.} }
+          {
+            \prop_gremove:NV \g__leanref_pending_prop \l__leanref_id_tl
+            \exp_args:NV \__leanref_fields:nn \l__leanref_name_tl {#1}
+            \iow_now:Nx \g__leanref_stream
+              { R|\l__leanref_id_tl|\int_use:N \tex_inputlineno:D |\l__leanref_file_tl|
+                \l__leanref_field_tl|\l__leanref_options_tl }
+            \bool_if:NF \g__leanref_hidden_bool
+              { \exp_args:NV \__leanref_print:n \l__leanref_name_tl }
+          }
+      }
+      {
+        \PackageError{leanref}
+          {LR002:~\string\leanref\space outside~a~registered~environment}
+          {Register~the~immediately~enclosing~environment~in~the~preamble.}
+      }
+    \ignorespaces
+  }
+\endinput

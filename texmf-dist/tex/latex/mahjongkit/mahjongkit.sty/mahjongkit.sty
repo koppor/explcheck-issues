@@ -1,0 +1,4563 @@
+%%
+%% This is file `mahjongkit.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% mahjongkit.dtx  (with options: `package')
+%% 
+%% This is a generated file.
+%% Copyright (C) 2025-2026 Muka Ngae
+%% 
+%% This work may be distributed and/or modified under the
+%% conditions of the LaTeX Project Public License, either version 1.3
+%% of this license or (at your option) any later version.
+%% The latest version of this license is in
+%%   https://www.latex-project.org/lppl.txt
+%% and version 1.3c or later is part of all distributions of LaTeX
+%% version 2008 or later.
+%% 
+%% This work has the LPPL maintenance status `maintained'.
+%% The Current Maintainer of this work is Muka Ngae.
+%% 
+\NeedsTeXFormat{LaTeX2e}[2022-06-01]
+\RequirePackage{expl3}
+\ExplSyntaxOn
+\sys_if_engine_pdftex:T {
+  \sys_if_output_dvi:T {
+    \PassOptionsToPackage{dvipdfmx}{graphicx}
+    \PassOptionsToPackage{dvipdfmx}{xcolor}
+  }
+}
+\ExplSyntaxOff
+\RequirePackage{array}
+\RequirePackage{amssymb}
+\RequirePackage{stackengine}
+\RequirePackage{xparse}
+\RequirePackage{xcolor}
+\ProvidesExplPackage{mahjongkit}{2026-12-18}{1.0.0}{Mahjong tile typesetting}
+\RequirePackage{graphbox}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+\dim_new:N \l__mahjongkit_tile_height_dim
+\dim_new:N \l__mahjongkit_tile_width_dim
+
+
+\dim_new:N \l__mahjongkit_sep_comma_dim
+\dim_new:N \l__mahjongkit_sep_colon_dim
+\dim_new:N \l__mahjongkit_sep_semi_dim
+\dim_new:N \l__mahjongkit_quad_dim
+\dim_new:N \l__mahjongkit_qquad_dim
+\dim_new:N \l__mahjongkit_intertile_skip_dim
+\dim_new:N \l__mahjongkit_stack_gap_dim
+
+
+
+
+\dim_new:N \l__mahjongkit_current_inline_height_dim
+\dim_new:N \l__mahjongkit_current_display_height_dim
+\dim_const:Nn \c__mahjongkit_inline_default_height_dim {3ex}
+\cs_new:Npn \__mahjongkit_aspect_ratio: { \dim_ratio:nn { 23.2 mm } { 33.2 mm } }
+\dim_const:Nn \c__mahjongkit_display_default_height_dim {5ex}
+\dim_set_eq:NN \l__mahjongkit_current_inline_height_dim
+  \c__mahjongkit_inline_default_height_dim
+\dim_set_eq:NN \l__mahjongkit_current_display_height_dim
+  \c__mahjongkit_display_default_height_dim
+\tl_new:N \l__mahjongkit_current_aspect_ratio_tl
+
+\prop_new:N \g__mahjongkit_tile_sets_prop
+\tl_new:N \l__mahjongkit_current_tile_set_tl
+\tl_new:N \l__mahjongkit_current_tile_pdf_tl
+\tl_new:N \l__mahjongkit_current_bg_pdf_tl
+\tl_new:N \l__mahjongkit_tileset_tile_pdf_tl
+\tl_new:N \l__mahjongkit_tileset_bg_pdf_tl
+\tl_new:N \l__mahjongkit_tileset_aspect_ratio_tl
+\tl_new:N \l__mahjongkit_tileset_page_map_tl
+\bool_new:N \l__mahjongkit_tileset_valid_bool
+\prop_new:N \l__mahjongkit_current_page_map_prop
+\prop_new:N \l__mahjongkit_scratch_page_map_prop
+\bool_new:N \l__mahjongkit_use_custom_page_map_bool
+\keys_define:nn { mahjongkit / tile-set-def }
+  {
+    tile-pdf .tl_set:N = \l__mahjongkit_tileset_tile_pdf_tl,
+    tile-pdf .value_required:n = true,
+    bg-pdf   .tl_set:N = \l__mahjongkit_tileset_bg_pdf_tl,
+    bg-pdf   .value_required:n = true,
+    aspect-ratio   .tl_set:N = \l__mahjongkit_tileset_aspect_ratio_tl,
+    aspect-ratio   .value_required:n = true,
+    page-map .code:n =
+      { \tl_set:Nn \l__mahjongkit_tileset_page_map_tl {#1} },
+    page-map .value_required:n = true,
+    unknown .code:n =
+      { \msg_error:nnx {mahjongkit} {api/unknown-key} {#1} },
+  }
+\cs_new_protected:Npn \__mahjongkit_init_builtin_sets:
+  {
+    \prop_gput:Nnn \g__mahjongkit_tile_sets_prop {jp}
+      { tile-pdf={mahjongkit-tiles-jp.pdf}, bg-pdf={mahjongkit-bg.pdf} }
+    \prop_gput:Nnn \g__mahjongkit_tile_sets_prop {cn}
+      { tile-pdf={mahjongkit-tiles-cn.pdf}, bg-pdf={mahjongkit-bg.pdf},
+        }
+    \tl_set:Nn \l__mahjongkit_current_tile_set_tl {jp}
+    \tl_set:Nn \l__mahjongkit_current_tile_pdf_tl {mahjongkit-tiles-jp.pdf}
+    \tl_set:Nn \l__mahjongkit_current_bg_pdf_tl {mahjongkit-bg.pdf}
+  }
+\__mahjongkit_init_builtin_sets:
+\msg_new:nnn {mahjongkit} {tileset/invalid-name}
+  {
+    Invalid~tile~set~name~'#1'~(must~start~with~a~letter~or~underscore~
+    and~contain~only~ASCII~letters,~digits,~or~underscores)
+  }
+\msg_new:nnn {mahjongkit} {tileset/invalid-aspect-ratio}
+  {
+    Invalid~aspect-ratio~'#1'~(expected~a~positive~decimal~
+    or~a~fraction~of~two~lengths)
+  }
+\msg_new:nnn {mahjongkit} {tileset/invalid-page-map}
+  { Invalid~page-map~entry~'#1=#2'~(page~must~be~a~positive~integer) }
+\msg_new:nnn {mahjongkit} {tileset/missing-tile-pdf}
+  { Tile~set~'#1'~is~missing~required~'tile-pdf'~key }
+\msg_new:nnn {mahjongkit} {tileset/blank-name}
+  { Tile~set~name~cannot~be~blank }
+\msg_new:nnn {mahjongkit} {tileset/unknown}
+  { Unknown~tile~set~'#1' }
+
+
+\cs_new_protected:Npn \__mahjongkit_set_sep_dimensions:
+  {
+    \dim_set:Nn \l__mahjongkit_sep_comma_dim { \l__mahjongkit_tile_width_dim * 3 / 18 }
+    \dim_set:Nn \l__mahjongkit_sep_colon_dim  { \l__mahjongkit_tile_width_dim * 4 / 18 }
+    \dim_set:Nn \l__mahjongkit_sep_semi_dim   { \l__mahjongkit_tile_width_dim * 5 / 18 }
+    \dim_set:Nn \l__mahjongkit_quad_dim       { \l__mahjongkit_tile_width_dim * 1 }
+    \dim_set:Nn \l__mahjongkit_qquad_dim       { \l__mahjongkit_tile_width_dim * 2 }
+  }
+
+\int_const:Nn \c__mahjongkit_type_value    {0}
+\int_const:Nn \c__mahjongkit_type_literal  {1}
+\int_const:Nn \c__mahjongkit_type_suit     {2}
+\int_const:Nn \c__mahjongkit_type_sep      {3}
+\int_const:Nn \c__mahjongkit_type_style_r  {4}
+\int_const:Nn \c__mahjongkit_type_style_d  {5}
+\int_const:Nn \c__mahjongkit_type_gray_on  {7}
+\int_const:Nn \c__mahjongkit_type_gray_off {8}
+\int_const:Nn \c__mahjongkit_type_cq       {9}
+\int_const:Nn \c__mahjongkit_type_skip_on  {10}
+\int_const:Nn \c__mahjongkit_type_skip_off {11}
+
+\prop_const_from_keyval:Nn \c__mahjongkit_lit_prop
+  {
+    Spr=1, Sum=1, Aut=1, Win=1,
+    Plu=1, Orc=1, Bam=1, Chr=1,
+    Wh=1,  E=1,  S=1,  W=1,
+    N=1,   G=1,  R=1,  X=1,
+    Cq=9,  r1=0, r2=0, r3=0, r4=0, r5=0,
+           r6=0, r7=0, r8=0, r9=0,
+           rE=1, rS=1, rW=1, rN=1, rG=1, rR=1, rWh=1,
+  }
+
+\prop_new:N \g__mahjongkit_lit_prefix_prop
+\cs_new_protected:Npn \__mahjongkit_lit_prefix_register:n #1
+  {
+    \int_step_inline:nn { \tl_count:n {#1} - 1 }
+      {
+        \tl_set:Nx \l_tmpa_tl { \tl_range:nnn {#1} {1} {##1} }
+        \prop_gput:NVn \g__mahjongkit_lit_prefix_prop \l_tmpa_tl { }
+      }
+  }
+\prop_map_inline:Nn \c__mahjongkit_lit_prop
+  { \__mahjongkit_lit_prefix_register:n {#1} }
+
+\str_const:Nn \c__mahjongkit_digit_str  {0123456789}
+\str_const:Nn \c__mahjongkit_suit_str   {mpszf}
+\str_const:Nn \c__mahjongkit_upper_str  {ABCDEFGHIJKLMNOPQRSTUVWXYZ}
+\str_const:Nn \c__mahjongkit_alphanum_str
+  {abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_}
+
+\prop_const_from_keyval:Nn \c__mahjongkit_tile_literal_prop
+{
+  E = 1z,
+  S = 2z,
+  W = 3z,
+  N = 4z,
+  Wh = 5z,
+  G = 6z,
+  R = 7z,
+}
+
+
+\prop_const_from_keyval:Nn \c__mahjongkit_tile_alias_prop
+{
+  rE = r1z, rS = r2z, rW = r3z, rN = r4z,
+  rWh = r5z, rG = r6z, rR = r7z,
+  1f = Spr, 2f = Sum, 3f = Aut, 4f = Win,
+  5f = Plu, 6f = Orc, 7f = Bam, 8f = Chr,
+}
+
+
+\prop_const_from_keyval:Nn \c__mahjongkit_tile_page_prop
+{
+  1m = 1, 2m = 2, 3m = 3, 4m = 4, 5m = 5, 6m = 6,
+  7m = 7, 8m = 8, 9m = 9, 1p = 10, 2p = 11, 3p = 12,
+  4p = 13, 5p = 14, 6p = 15, 7p = 16, 8p = 17, 9p = 18,
+  1s = 19, 2s = 20, 3s = 21, 4s = 22, 5s = 23, 6s = 24,
+  7s = 25, 8s = 26, 9s = 27, 1z = 28, 2z = 29, 3z = 30,
+  4z = 31, 5z = 32, 6z = 33, 7z = 34, Spr = 35, Sum = 36,
+  Aut = 37, Win = 38, Plu = 39, Orc = 40, Bam = 41, Chr = 42,
+  % The f-suit shorthand used by mahjong-tiles: 1f = Spring, ... 8f = Chrys.
+  1f = 35, 2f = 36, 3f = 37, 4f = 38,
+  5f = 39, 6f = 40, 7f = 41, 8f = 42,
+  X = 43,
+  r1m = 44, r2m = 45, r3m = 46, r4m = 47, r5m = 48, r6m = 49,
+  r7m = 50, r8m = 51, r9m = 52, r1p = 53, r2p = 54, r3p = 55,
+  r4p = 56, r5p = 57, r6p = 58, r7p = 59, r8p = 60, r9p = 61,
+  r1s = 62, r2s = 63, r3s = 64, r4s = 65, r5s = 66, r6s = 67,
+  r7s = 68, r8s = 69, r9s = 70, r1z = 71, r2z = 72, r3z = 73,
+  r4z = 74, r5z = 75, r6z = 76, r7z = 77,
+  rE = 71, rS = 72, rW = 73, rN = 74, rG = 76, rR = 77,
+  rWh = 75
+}
+
+
+
+\tl_new:N \l__mahjongkit_tile_page_tl
+\bool_new:N \l__mahjongkit_take_bool
+\bool_new:N \l__mahjongkit_veil_tile_bool
+\tl_new:N   \l__mahjongkit_take_pdf_tl
+\tl_new:N   \l__mahjongkit_take_face_pdf_tl
+\tl_new:N   \l__mahjongkit_take_active_tl
+\tl_new:N   \l__mahjongkit_back_bg_tl
+\tl_new:N   \l__mahjongkit_back_bg_page_tl
+\tl_new:N   \l__mahjongkit_active_bg_tl
+\tl_new:N   \l__mahjongkit_active_bg_page_tl
+\bool_new:N \l__mahjongkit_is_back_bool
+\bool_new:N \l__mahjongkit_bg_drawn_bool
+\tl_set:Nn  \l__mahjongkit_take_pdf_tl {mahjongkit-veil.pdf}
+\tl_set:Nn  \l__mahjongkit_take_face_pdf_tl {mahjongkit-veil-face.pdf}
+\cs_new_protected:Npn \__mahjongkit_take_tile:n #1
+  {
+    \group_begin:
+    \bool_set_true:N \l__mahjongkit_take_bool
+    \__mahjongkit_tile:n {#1}
+    \group_end:
+  }
+\cs_new_protected:Npn \__mahjongkit_tile:n #1
+{
+  % The tile back (X) may use a separate background PDF so that it can be
+  % recoloured without touching faces.
+  \bool_set_false:N \l__mahjongkit_is_back_bool
+  \str_case:nn {#1}
+    {
+      {X}   { \bool_set_true:N \l__mahjongkit_is_back_bool }
+    }
+  % Normalise public aliases (rE, rWh, 1f, ...) so custom page maps may
+  % list only canonical names.
+  \tl_set:Nn \l_tmpa_tl {#1}
+  \prop_get:NVNTF \c__mahjongkit_tile_alias_prop \l_tmpa_tl \l_tmpb_tl
+    { \tl_set_eq:NN \l_tmpa_tl \l_tmpb_tl } { }
+  \bool_if:NTF \l__mahjongkit_use_custom_page_map_bool
+    {
+      \prop_get:NVNTF \l__mahjongkit_current_page_map_prop \l_tmpa_tl \l__mahjongkit_tile_page_tl
+        { \__mahjongkit_tile_render: }
+        { \__mahjongkit_tile_fallback:n {#1} }
+    }
+    {
+      \prop_get:NVNTF \c__mahjongkit_tile_page_prop \l_tmpa_tl \l__mahjongkit_tile_page_tl
+        { \__mahjongkit_tile_render: }
+        { \__mahjongkit_tile_fallback:n {#1} }
+    }
+}
+\cs_new_protected:Npn \__mahjongkit_tile_set_bg_state:
+  {
+    \bool_set_false:N \l__mahjongkit_bg_drawn_bool
+    \tl_set_eq:NN \l__mahjongkit_active_bg_tl \l__mahjongkit_current_bg_pdf_tl
+    \tl_set:Nn \l__mahjongkit_active_bg_page_tl {1}
+    \bool_if:NT \l__mahjongkit_is_back_bool
+      {
+        \tl_if_empty:NF \l__mahjongkit_back_bg_tl
+          {
+            \tl_set_eq:NN \l__mahjongkit_active_bg_tl \l__mahjongkit_back_bg_tl
+            \tl_set_eq:NN \l__mahjongkit_active_bg_page_tl \l__mahjongkit_back_bg_page_tl
+            \bool_set_true:N \l__mahjongkit_bg_drawn_bool
+          }
+      }
+    \bool_if:NT \l__mahjongkit_tile_bg_bool
+      { \bool_set_true:N \l__mahjongkit_bg_drawn_bool }
+  }
+\cs_new_protected:Npn \__mahjongkit_tile_render_raw:
+{
+  \bool_if:NT \l__mahjongkit_bg_drawn_bool
+    {
+      % The face page and the background page have different sizes
+      % (17.4x24.9 vs 18x25).  Centre the background on the nominal tile
+      % width instead of left-aligning the two pages, so the white body
+      % stays symmetric under the face frame.
+      \leavevmode
+      \rlap
+        {
+          \hbox_to_wd:nn { \l__mahjongkit_tile_width_dim }
+            {
+              \hss
+              \includegraphics[height=\l__mahjongkit_tile_height_dim, align=c,
+                page=\l__mahjongkit_active_bg_page_tl]
+                { \l__mahjongkit_active_bg_tl }
+              \hss
+            }
+        }
+    }
+  \includegraphics[height=\l__mahjongkit_tile_height_dim, align=c,
+    page=\l__mahjongkit_tile_page_tl] { \l__mahjongkit_current_tile_pdf_tl }
+}
+\cs_new_protected:Npn \__mahjongkit_tile_render:
+{
+  \__mahjongkit_tile_set_bg_state:
+  \bool_if:NTF \l__mahjongkit_take_bool
+    {
+      % Per-tile translucent grey veil, overlaid on top.  Draw it inline as a
+      % sibling of the tile (not after a \cs{box_use:N} of a measured box):
+      % wrapping the tile in a box and re-using it shifts the veil down by
+      % roughly a third of the tile height because of |align=c|.
+      % Match whichever silhouette is visible (the background when it is
+      % drawn, otherwise the face) and centre it on the nominal tile width,
+      % exactly like the background, so rounding corners and edges coincide.
+      \bool_if:NTF \l__mahjongkit_bg_drawn_bool
+        { \tl_set_eq:NN \l__mahjongkit_take_active_tl \l__mahjongkit_take_pdf_tl }
+        { \tl_set_eq:NN \l__mahjongkit_take_active_tl \l__mahjongkit_take_face_pdf_tl }
+      \__mahjongkit_tile_render_raw:
+      \kern-\l__mahjongkit_tile_width_dim
+      \rlap
+        {
+          \hbox_to_wd:nn { \l__mahjongkit_tile_width_dim }
+            {
+              \hss
+              \includegraphics
+                [ height=\l__mahjongkit_tile_height_dim , align=c ]
+                { \l__mahjongkit_take_active_tl }
+              \hss
+            }
+        }
+      \kern\l__mahjongkit_tile_width_dim
+    }
+    { \__mahjongkit_tile_render_raw: }
+}
+\cs_new_protected:Npn \__mahjongkit_tile_fallback:n #1
+{
+  \msg_warning:nnn {mahjongkit} {render/unknown-tile} {#1}
+  \__mahjongkit_tile_placeholder:n {#1}
+}
+\cs_new_protected:Npn \__mahjongkit_tile_placeholder:n #1
+  {
+    \fbox
+      {
+        \parbox[c][\l__mahjongkit_tile_height_dim][c]
+          { \l__mahjongkit_tile_width_dim }
+          { \centering \footnotesize \texttt{#1} }
+      }
+  }
+\msg_new:nnn {mahjongkit} {render/unknown-tile}
+  { Tile~'#1'~not~found~in~the~tile~page~map;
+    rendering~placeholder~instead. }
+
+
+
+\tl_const:Nn \c__mahjongkit_back_tl { \__mahjongkit_tile:n {X} }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_annotate:nn #1#2
+{
+  \stackengine{1pt}{#2}{\footnotesize #1}{O}{c}{F}{T}{S}
+}
+
+
+
+\cs_new_protected:Npn \__mahjongkit_make_rotated:n #1
+{
+  \rotatebox[origin=bl]{90}{#1}
+}
+
+
+
+\cs_new_protected:Npn \__mahjongkit_stack:nn #1#2
+{
+  \stackon[\l__mahjongkit_stack_gap_dim]{\__mahjongkit_make_rotated:n
+  {#2}}{\__mahjongkit_make_rotated:n {#1}}
+}
+\cs_new_protected:Npn \__mahjongkit_stack_dup:n #1
+{
+  \__mahjongkit_stack:nn {#1} {#1}
+}
+
+
+
+\cs_new_protected:Npn \__mahjongkit_make_annotation:nn #1#2
+  { \__mahjongkit_annotate:nn {#1} {#2} }
+
+\tl_new:N \l__mahjongkit_render_out
+
+
+
+\cs_new_protected:Npn \__mahjongkit_render_wrap:N #1
+  {
+    \tl_set:Nx \l__mahjongkit_render_out
+      { \exp_not:N #1 { \exp_not:V \l__mahjongkit_render_out } }
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_render_tile:n #1
+  {
+    \bool_if:NTF \l__mahjongkit_veil_tile_bool
+      {
+        \tl_set:Nx \l__mahjongkit_render_out
+          { \exp_not:N \__mahjongkit_take_tile:n {#1} }
+      }
+      {
+        \tl_set:Nx \l__mahjongkit_render_out
+          { \exp_not:N \__mahjongkit_tile:n {#1} }
+      }
+  }
+
+\cs_generate_variant:Nn \__mahjongkit_render_tile:n { V }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_render_tile_lit_veiled:n #1
+  {
+    \bool_set_false:N \l__mahjongkit_veil_tile_bool
+    \tl_if_empty:NF \l__mahjongkit_gray_tl
+      { \bool_set_true:N \l__mahjongkit_veil_tile_bool }
+    \prop_get:NnNTF \c__mahjongkit_tile_literal_prop {#1} \l_tmpa_tl
+      { \__mahjongkit_render_tile:V \l_tmpa_tl }
+      { \__mahjongkit_render_tile:n {#1} }
+    % Keep the veil state alive until the caller has applied any pending
+    % stack style, so a custom stack top is veiled too.
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_render_rotated:
+  { \__mahjongkit_render_wrap:N \__mahjongkit_make_rotated:n }
+
+
+\cs_new_protected:Npn \__mahjongkit_render_stack_dup:
+  { \__mahjongkit_render_wrap:N \__mahjongkit_stack_dup:n }
+
+
+\cs_new_protected:Npn \__mahjongkit_render_stack:n #1
+  {
+    % The top tile may be a literal name (|E|, |Wh|, |Spr|, |rWh|, ...)
+    % or the red-five shorthand |0|.  Normalise |0| to |r5| and resolve
+    % literals to their page name, exactly as a standalone tile.
+    \tl_set:Nn \l__mahjongkit_stack_lit_tl {#1}
+    \regex_replace_once:nnN { \A 0 } { r5 } \l__mahjongkit_stack_lit_tl
+    \prop_get:NVNTF \c__mahjongkit_tile_literal_prop \l__mahjongkit_stack_lit_tl
+      \l__mahjongkit_stack_page_tl
+      { }
+      { \tl_set_eq:NN \l__mahjongkit_stack_page_tl \l__mahjongkit_stack_lit_tl }
+    % The top of a custom stack is a tile in its own right, so it must
+    % honour the take veil when the value carries a grey region.
+    \bool_if:NTF \l__mahjongkit_veil_tile_bool
+      {
+        \tl_set:Nx \l__mahjongkit_stack_top_tl
+          { \exp_not:N \__mahjongkit_take_tile:n { \exp_not:V \l__mahjongkit_stack_page_tl } }
+      }
+      {
+        \tl_set:Nx \l__mahjongkit_stack_top_tl
+          { \exp_not:N \__mahjongkit_tile:n { \exp_not:V \l__mahjongkit_stack_page_tl } }
+      }
+    \tl_set:Nx \l__mahjongkit_render_out
+      {
+        \exp_not:N \__mahjongkit_stack:nn
+          { \exp_not:V \l__mahjongkit_stack_top_tl }
+          { \exp_not:V \l__mahjongkit_render_out }
+      }
+  }
+
+\cs_generate_variant:Nn \__mahjongkit_render_stack:n { V }
+
+
+\cs_new_protected:Npn \__mahjongkit_render_annot:n #1
+  {
+    \tl_set:Nx \l__mahjongkit_render_out
+      {
+        \exp_not:N \__mahjongkit_make_annotation:nn
+          { \exp_not:n {#1} }
+          { \exp_not:V \l__mahjongkit_render_out }
+      }
+  }
+
+\cs_generate_variant:Nn \__mahjongkit_render_annot:n { V }
+
+
+\cs_new_protected:Npn \__mahjongkit_cq_render_literal:n #1
+  {
+    \bool_set_false:N \l__mahjongkit_veil_tile_bool
+    \tl_if_empty:NF \l__mahjongkit_gray_tl
+      { \bool_set_true:N \l__mahjongkit_veil_tile_bool }
+    \prop_get:NnNTF \c__mahjongkit_tile_literal_prop {#1} \l_tmpa_tl
+      { \__mahjongkit_render_tile:V \l_tmpa_tl }
+      { \__mahjongkit_render_tile:n {#1} }
+    \__mahjongkit_cq_emit:
+    \bool_set_false:N \l__mahjongkit_veil_tile_bool
+  }
+\cs_generate_variant:Nn \__mahjongkit_cq_render_literal:n { V }
+
+\cs_new_protected:Npn \__mahjongkit_flush_cq_literal:
+  {
+    \prop_get:NVNTF \c__mahjongkit_lit_prop \l__mahjongkit_tok_buf_tl \l_tmpa_tl
+      {
+        \int_compare:VNnTF \l_tmpa_tl = {\c__mahjongkit_type_literal}
+          {
+            \__mahjongkit_cq_render_literal:V \l__mahjongkit_tok_buf_tl
+            \int_zero:N \l__mahjongkit_tok_state_int
+            \tl_clear:N \l__mahjongkit_tok_buf_tl
+          }
+          {
+            % Red values (|r1|--|r9|) are VALUE tokens and still need
+            % their suit, exactly like the digit path in \__mahjongkit_cq_start:n.
+            \int_compare:VNnTF \l_tmpa_tl = {\c__mahjongkit_type_value}
+              {
+                \tl_set_eq:NN \l__mahjongkit_cq_value_tl \l__mahjongkit_tok_buf_tl
+                \int_set:Nn \l__mahjongkit_cq_pending_int {2}
+                \int_zero:N \l__mahjongkit_tok_state_int
+                \tl_clear:N \l__mahjongkit_tok_buf_tl
+              }
+              {
+                % A nested |Cq| (|CqCq|) leaves the outer quad without a
+                % tile; report it instead of discarding the buffer silently.
+                \msg_warning:nnn {mahjongkit} {parse/incomplete-cq} {}
+                \int_zero:N \l__mahjongkit_tok_state_int
+                \tl_clear:N \l__mahjongkit_tok_buf_tl
+              }
+          }
+      }
+      {
+        % No exact literal/value match: recover the longest valid literal
+        % prefix (CqSp -> CqS) and reprocess the tail (p) in state 0.
+        \__mahjongkit_lit_find_longest_prefix:
+        \bool_if:NTF \l__mahjongkit_lit_found_bool
+          {
+            \int_compare:nNnTF { \l__mahjongkit_lit_type_tl }
+              = { \c__mahjongkit_type_literal }
+              {
+                % Leave CQ-literal state before re-processing the tail,
+                % otherwise the tail is fed back into the CQ sub-parser.
+                \int_zero:N \l__mahjongkit_tok_state_int
+                \tl_clear:N \l__mahjongkit_tok_buf_tl
+                \__mahjongkit_cq_render_literal:V \l__mahjongkit_lit_prefix_tl
+                \tl_map_inline:Nn \l__mahjongkit_lit_suffix_tl
+                  { \__mahjongkit_shift_char:n {##1} }
+              }
+              {
+                \msg_warning:nnx {mahjongkit} {token/bad-literal}
+                  { \l__mahjongkit_tok_buf_tl }
+                \int_zero:N \l__mahjongkit_tok_state_int
+                \tl_clear:N \l__mahjongkit_tok_buf_tl
+              }
+          }
+          {
+            \tl_if_empty:NTF \l__mahjongkit_tok_buf_tl
+              {
+                % |Cq| followed by no tile at all (|Cq|, |Cq\quad|).
+                \msg_warning:nnn {mahjongkit} {parse/incomplete-cq} {}
+              }
+              {
+                \msg_warning:nnx {mahjongkit} {token/bad-literal}
+                  { \l__mahjongkit_tok_buf_tl }
+              }
+            \int_zero:N \l__mahjongkit_tok_state_int
+            \tl_clear:N \l__mahjongkit_tok_buf_tl
+          }
+      }
+  }
+\cs_new_protected:Npn \__mahjongkit_cq_inner_space:
+  {
+    \bool_if:NF \l__mahjongkit_intertile_skip_suppressed_bool
+      {
+        \tl_put_right:Nx \l__mahjongkit_output_tl
+          { \exp_not:N \hspace { \exp_not:V \l__mahjongkit_intertile_skip_dim } }
+      }
+  }
+\cs_new_protected:Npn \__mahjongkit_cq_emit:
+  {
+    \__mahjongkit_skip_boundary:
+    \bool_if:nT
+      { \l__mahjongkit_last_was_tile_bool && ! \l__mahjongkit_intertile_skip_suppressed_bool
+      }
+      {
+        \tl_put_right:Nx \l__mahjongkit_output_tl
+          { \exp_not:N \hspace { \exp_not:V \l__mahjongkit_intertile_skip_dim } }
+      }
+    % The tile backs follow the same veil state as the faces.
+    \bool_if:NTF \l__mahjongkit_veil_tile_bool
+      { \tl_set:Nx \l__mahjongkit_cq_back_tl { \exp_not:N \__mahjongkit_take_tile:n {X} } }
+      { \tl_set_eq:NN \l__mahjongkit_cq_back_tl \c__mahjongkit_back_tl }
+    % back + skip + tile + skip + tile + skip + back
+    \tl_put_right:NV \l__mahjongkit_output_tl \l__mahjongkit_cq_back_tl
+    \__mahjongkit_cq_inner_space:
+    \tl_put_right:NV \l__mahjongkit_output_tl \l__mahjongkit_render_out
+    \__mahjongkit_cq_inner_space:
+    \tl_put_right:NV \l__mahjongkit_output_tl \l__mahjongkit_render_out
+    \__mahjongkit_cq_inner_space:
+    \tl_put_right:NV \l__mahjongkit_output_tl \l__mahjongkit_cq_back_tl
+    \bool_set_true:N \l__mahjongkit_last_was_tile_bool
+    \int_zero:N \l__mahjongkit_cq_pending_int
+  }
+
+\cs_new_protected:Npn \__mahjongkit_skip_boundary:
+  {
+    \bool_if:NT \l__mahjongkit_skip_boundary_bool
+      {
+        \tl_put_right:Nx \l__mahjongkit_output_tl
+          { \exp_not:N \hspace { \exp_not:V \l__mahjongkit_intertile_skip_dim } }
+        \bool_set_false:N \l__mahjongkit_skip_boundary_bool
+      }
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_render_sep:n #1
+  {
+    \bool_set_false:N \l__mahjongkit_last_was_tile_bool
+    \bool_set_false:N \l__mahjongkit_skip_boundary_bool
+    \str_case:nn {#1}
+      {
+        {,}
+          {
+            \tl_put_right:Nn \l__mahjongkit_output_tl
+              { \hspace{\l__mahjongkit_sep_comma_dim} }
+          }
+        {:}
+          {
+            \tl_put_right:Nn \l__mahjongkit_output_tl
+              { \hspace{\l__mahjongkit_sep_colon_dim} }
+          }
+        {;}
+          {
+            \tl_put_right:Nn \l__mahjongkit_output_tl
+              { \hspace{\l__mahjongkit_sep_semi_dim} }
+          }
+        {/}
+          {
+            \tl_put_right:Nn \l__mahjongkit_output_tl
+              { \hspace{\l__mahjongkit_tile_width_dim} }
+          }
+        {//}
+          { \tl_put_right:Nn \l__mahjongkit_output_tl { \hfill } }
+      }
+  }
+
+
+\tl_new:N \l__mahjongkit_output_tl          % Final accumulated output
+\tl_new:N \l__mahjongkit_annot_tl           % Pending annotation text
+\tl_new:N \l__mahjongkit_parsestyle_tl      % Pending style (R/D/custom)
+\tl_new:N \l__mahjongkit_gray_tl            % Pending gray flag (g or empty)
+\tl_new:N \l__mahjongkit_suit_tl            % Pending suit
+\bool_new:N \l__mahjongkit_collecting_bool  % In value-collect mode?
+\seq_new:N \l__mahjongkit_parsed_seq        % Value stack (quads: annot+style+value)
+\tl_new:N \l__mahjongkit_quad_annot_tl      % Flush slot 0: annotation
+\tl_new:N \l__mahjongkit_quad_style_tl      % Flush slot 1: style
+\tl_new:N \l__mahjongkit_quad_gray_tl       % Flush slot 2: gray flag
+\tl_new:N \l__mahjongkit_quad_value_tl      % Flush slot 3: tile value
+\int_new:N \l__mahjongkit_quad_slot_int     % 0=annot 1=style 2=gray 3=value
+\tl_new:N \l__mahjongkit_tok_buf_tl     % Tokenizer accumulation buffer (was str)
+\tl_new:N \l__mahjongkit_tok_full_tl    % Buffer including the backtrack offender
+\tl_new:N \l__mahjongkit_tok_last_tl    % Slash detection buffer (was str)
+\tl_new:N \l__mahjongkit_tok_reproc_tl  % Backtrack character (was str)
+\bool_new:N \l__mahjongkit_tok_loop_bool % Drain literal state before a CS
+\tl_new:N \l__mahjongkit_lit_prefix_tl   % Longest valid literal at end of input
+\tl_new:N \l__mahjongkit_lit_suffix_tl   % Remaining characters after that prefix
+\tl_new:N \l__mahjongkit_lit_type_tl     % Token type of the recovered prefix
+\bool_new:N \l__mahjongkit_lit_found_bool
+\int_new:N \l__mahjongkit_tok_state_int
+\int_new:N \l__mahjongkit_cs_pending_int   % CS argument pending: 0=none 1=consume next
+\tl_new:N \l__mahjongkit_cs_name_tl       % Stored CS token for arg-taking commands
+\bool_new:N \l__mahjongkit_cs_in_block_bool % CS rejected inside a value block?
+\int_new:N \l__mahjongkit_cq_pending_int   % CQ state: 0=none
+\tl_new:N \l__mahjongkit_cq_value_tl      % CQ digit value
+\tl_new:N \l__mahjongkit_cq_back_tl       % CQ backs (may be veiled)
+\bool_new:N \l__mahjongkit_custom_bool
+\tl_new:N \l__mahjongkit_custom_buf_tl
+\tl_new:N \l__mahjongkit_stack_lit_tl   % Normalised name for a stack top
+\tl_new:N \l__mahjongkit_stack_page_tl  % Page name after literal resolution
+\tl_new:N \l__mahjongkit_stack_top_tl   % Top tokens (may be veiled)
+\bool_new:N \l__mahjongkit_last_was_tile_bool
+\bool_new:N \l__mahjongkit_intertile_skip_suppressed_bool
+\bool_new:N \l__mahjongkit_skip_boundary_bool % Space owed at the start of a skip region
+\int_new:N \l__mahjongkit_gray_depth_int
+\int_new:N \l__mahjongkit_skip_depth_int
+\bool_new:N \l__mahjongkit_tile_bg_bool
+
+\cs_new_protected:Npn \__mahjongkit_gray_on:
+  {
+    \int_incr:N \l__mahjongkit_gray_depth_int
+    \tl_set:Nn \l__mahjongkit_gray_tl {g}
+  }
+\cs_new_protected:Npn \__mahjongkit_gray_off:
+  {
+    \int_compare:nNnTF { \l__mahjongkit_gray_depth_int } > {0}
+      {
+        \int_decr:N \l__mahjongkit_gray_depth_int
+        \int_compare:nNnT { \l__mahjongkit_gray_depth_int } = {0}
+          { \tl_clear:N \l__mahjongkit_gray_tl }
+      }
+      { \msg_warning:nnx {mahjongkit} {parse/stray-toggle} {>} }
+  }
+\cs_new_protected:Npn \__mahjongkit_skip_on:
+  {
+    \int_compare:nNnT { \l__mahjongkit_skip_depth_int } = {0}
+      {
+        \bool_if:nT
+          { \l__mahjongkit_last_was_tile_bool && !
+          \l__mahjongkit_intertile_skip_suppressed_bool }
+          { \bool_set_true:N \l__mahjongkit_skip_boundary_bool }
+      }
+    \int_incr:N \l__mahjongkit_skip_depth_int
+    \bool_set_true:N \l__mahjongkit_intertile_skip_suppressed_bool
+  }
+\cs_new_protected:Npn \__mahjongkit_skip_off:
+  {
+    \int_compare:nNnTF { \l__mahjongkit_skip_depth_int } > {0}
+      {
+        \int_decr:N \l__mahjongkit_skip_depth_int
+        \int_compare:nNnT { \l__mahjongkit_skip_depth_int } = {0}
+          {
+            \bool_set_false:N \l__mahjongkit_intertile_skip_suppressed_bool
+            \bool_set_false:N \l__mahjongkit_skip_boundary_bool
+          }
+      }
+      { \msg_warning:nnx {mahjongkit} {parse/stray-toggle} {)} }
+  }
+\cs_new_protected:Npn \__mahjongkit_check_dangling:n #1
+  {
+    \bool_if:nT
+      {
+        ! \tl_if_empty_p:N \l__mahjongkit_annot_tl
+        || ! \tl_if_empty_p:N \l__mahjongkit_parsestyle_tl
+      }
+      { \msg_warning:nnx {mahjongkit} {parse/dangling-decor} {#1} }
+    \tl_clear:N \l__mahjongkit_annot_tl
+    \tl_clear:N \l__mahjongkit_parsestyle_tl
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_emit:nn #1#2
+  {
+      % LL(1) dispatch: one token of lookahead selects the mode
+    \bool_if:NTF \l__mahjongkit_collecting_bool
+      { \__mahjongkit_collect:nn {#1} {#2} }    % COLLECT mode (value block)
+      { \__mahjongkit_direct:nn {#1} {#2} }     % DIRECT mode (block level)
+  }
+\cs_generate_variant:Nn \__mahjongkit_emit:nn { Vn }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_direct:nn #1#2
+  {
+    \int_case:nnF {#1}
+      {
+        {\c__mahjongkit_type_value}    { \__mahjongkit_start_collect:n {#2} }
+        {\c__mahjongkit_type_literal}  { \__mahjongkit_emit_literal:n {#2} }
+        {\c__mahjongkit_type_sep}
+          { \__mahjongkit_check_dangling:n {#2} \__mahjongkit_render_sep:n {#2} }
+        {\c__mahjongkit_type_suit} { \msg_error:nnn {mahjongkit} {parse/suit-no-value}
+        {#2} }
+        {\c__mahjongkit_type_style_r}  { \tl_set:Nn \l__mahjongkit_parsestyle_tl {R} }
+        {\c__mahjongkit_type_style_d}  { \tl_set:Nn \l__mahjongkit_parsestyle_tl {D} }
+        {\c__mahjongkit_type_gray_on}  { \__mahjongkit_gray_on: }
+        {\c__mahjongkit_type_gray_off} { \__mahjongkit_gray_off: }
+        {\c__mahjongkit_type_skip_on}  { \__mahjongkit_skip_on: }
+        {\c__mahjongkit_type_skip_off} { \__mahjongkit_skip_off: }
+      }
+      { \msg_error:nnn {mahjongkit} {token/unknown} {#1} }
+  }
+
+\msg_new:nnn {mahjongkit} {parse/suit-no-value}
+{Suit~'#1'~without~a~preceding~value}
+\msg_new:nnn {mahjongkit} {token/unknown} {Unknown~token~type~'#1'}
+\msg_new:nnn {mahjongkit} {parse/no-suit}
+{Values~accumulated~without~a~closing~suit}
+
+
+
+\cs_new_protected:Npn \__mahjongkit_collect:nn #1#2
+  {
+    \int_case:nnF {#1}
+      {
+        {\c__mahjongkit_type_style_r} { \tl_set:Nn \l__mahjongkit_parsestyle_tl {R} }
+        {\c__mahjongkit_type_style_d} { \tl_set:Nn \l__mahjongkit_parsestyle_tl {D} }
+        {\c__mahjongkit_type_value}   { \__mahjongkit_push_value:n {#2} }
+        {\c__mahjongkit_type_suit}    { \__mahjongkit_emit_tiles:n {#2} }
+        % A separator cannot occur inside a value block: the grammar is
+        % <value>+ <suit>.  Dropping it silently would merge two blocks and
+        % lose the requested spacing (345;m used to render as 345m), so
+        % report it and keep the values for the following suit.
+        {\c__mahjongkit_type_sep}     { \msg_error:nnx {mahjongkit} {parse/token-in-block}
+                                 {#2} }
+        % A named literal cannot occur inside <value>+ <suit>: dropping it
+        % silently would lose the tile (12Em used to render only 1m and 2m).
+        {\c__mahjongkit_type_literal} { \msg_error:nnx {mahjongkit} {parse/literal-in-block}
+                                 {#2} }
+        {\c__mahjongkit_type_gray_on}  { \__mahjongkit_gray_on: }
+        {\c__mahjongkit_type_gray_off} { \__mahjongkit_gray_off: }
+        {\c__mahjongkit_type_skip_on}  { \__mahjongkit_skip_on: }
+        {\c__mahjongkit_type_skip_off} { \__mahjongkit_skip_off: }
+      }
+      { }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_start_collect:n #1
+  {
+    \bool_set_true:N \l__mahjongkit_collecting_bool
+    \seq_clear:N \l__mahjongkit_parsed_seq
+    \__mahjongkit_push_to_seq:n {#1}
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_push_value:n #1
+  { \__mahjongkit_push_to_seq:n {#1} }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_push_to_seq:n #1
+  {
+    \seq_put_right:Nx \l__mahjongkit_parsed_seq { \exp_not:V \l__mahjongkit_annot_tl }
+    \seq_put_right:Nx \l__mahjongkit_parsed_seq { \exp_not:V \l__mahjongkit_parsestyle_tl }
+    \seq_put_right:Nx \l__mahjongkit_parsed_seq { \exp_not:V \l__mahjongkit_gray_tl }
+    \seq_put_right:Nx \l__mahjongkit_parsed_seq {#1}
+    \tl_clear:N \l__mahjongkit_annot_tl
+    \tl_clear:N \l__mahjongkit_parsestyle_tl
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_emit_tiles:n #1
+  {
+    % Pending annotation/style that was not consumed by a value before the
+    % closing suit is invalid: warn and drop it so it cannot bleed into the
+    % next tile after the flush.
+    \__mahjongkit_check_dangling:n {#1}
+    \tl_set:Nn \l__mahjongkit_suit_tl {#1}
+    \bool_set_false:N \l__mahjongkit_collecting_bool
+    \bool_if:nT
+      { \l__mahjongkit_last_was_tile_bool && ! \l__mahjongkit_intertile_skip_suppressed_bool
+      }
+      {
+        \tl_put_right:Nx \l__mahjongkit_output_tl
+          { \exp_not:N \hspace { \exp_not:V \l__mahjongkit_intertile_skip_dim } }
+      }
+    \bool_set_false:N \l__mahjongkit_last_was_tile_bool
+    \__mahjongkit_emit_tile_loop:
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_flush_quad:
+  {
+    \__mahjongkit_skip_boundary:
+    \bool_if:nT
+      { \l__mahjongkit_last_was_tile_bool && !
+      \l__mahjongkit_intertile_skip_suppressed_bool }
+      {
+        \tl_put_right:Nx \l__mahjongkit_output_tl
+          { \exp_not:N \hspace { \exp_not:V \l__mahjongkit_intertile_skip_dim }
+          }
+      }
+    \bool_set_false:N \l__mahjongkit_veil_tile_bool
+    \tl_if_empty:NF \l__mahjongkit_quad_gray_tl
+      {
+        \bool_set_true:N \l__mahjongkit_veil_tile_bool
+        \tl_clear:N \l__mahjongkit_quad_gray_tl
+      }
+    \__mahjongkit_render_tile:n { \l__mahjongkit_quad_gray_tl \l__mahjongkit_quad_value_tl \l__mahjongkit_suit_tl }
+    % Apply style wrapping
+    \str_case:VnF \l__mahjongkit_quad_style_tl
+      {
+        {R} { \__mahjongkit_render_rotated: }
+        {D} { \__mahjongkit_render_stack_dup: }
+      }
+      {
+      \tl_if_empty:NF \l__mahjongkit_quad_style_tl
+        { \__mahjongkit_render_stack:V \l__mahjongkit_quad_style_tl }
+    }
+    % Apply annotation wrapping
+    \tl_if_empty:NF \l__mahjongkit_quad_annot_tl
+      { \__mahjongkit_render_annot:V \l__mahjongkit_quad_annot_tl }
+    % Append to output
+    \tl_put_right:NV \l__mahjongkit_output_tl \l__mahjongkit_render_out
+    \bool_set_true:N \l__mahjongkit_last_was_tile_bool
+  }
+
+\cs_new_protected:Npn \__mahjongkit_emit_tile_loop:
+  {
+    \int_zero:N \l__mahjongkit_quad_slot_int
+    \seq_map_inline:Nn \l__mahjongkit_parsed_seq
+      {
+        \int_case:nnF { \int_mod:nn { \l__mahjongkit_quad_slot_int } {4} }
+          {
+            {0} { \tl_set:Nn \l__mahjongkit_quad_annot_tl {##1} }
+            {1} { \tl_set:Nn \l__mahjongkit_quad_style_tl {##1} }
+            {2} { \tl_set:Nn \l__mahjongkit_quad_gray_tl {##1} }
+            {3} { \tl_set:Nn \l__mahjongkit_quad_value_tl {##1} \__mahjongkit_flush_quad: }
+          }
+          { }
+        \int_incr:N \l__mahjongkit_quad_slot_int
+      }
+    \seq_clear:N \l__mahjongkit_parsed_seq
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_emit_literal:n #1
+  {
+    \__mahjongkit_skip_boundary:
+    \bool_if:nT
+      { \l__mahjongkit_last_was_tile_bool && ! \l__mahjongkit_intertile_skip_suppressed_bool
+      }
+      {
+        \tl_put_right:Nx \l__mahjongkit_output_tl
+          { \exp_not:N \hspace { \exp_not:V \l__mahjongkit_intertile_skip_dim } }
+      }
+    \__mahjongkit_render_tile_lit_veiled:n {#1}
+    % Apply pending style
+    \str_case:VnF \l__mahjongkit_parsestyle_tl
+      {
+        {R} { \__mahjongkit_render_rotated: }
+        {D} { \__mahjongkit_render_stack_dup: }
+      }
+      {
+        \tl_if_empty:NF \l__mahjongkit_parsestyle_tl
+          { \__mahjongkit_render_stack:V \l__mahjongkit_parsestyle_tl }
+      }
+    \bool_set_false:N \l__mahjongkit_veil_tile_bool
+    % Apply pending annotation
+    \tl_if_empty:NF \l__mahjongkit_annot_tl
+      {
+        \__mahjongkit_render_annot:V \l__mahjongkit_annot_tl
+        \tl_clear:N \l__mahjongkit_annot_tl
+      }
+    \tl_clear:N \l__mahjongkit_parsestyle_tl
+    % Append to output
+    \tl_put_right:NV \l__mahjongkit_output_tl \l__mahjongkit_render_out
+    \bool_set_true:N \l__mahjongkit_last_was_tile_bool
+  }
+
+
+
+
+
+\cs_new_protected:Npn \__mahjongkit_tok_flush_before_cs:
+  {
+    % Resolve the CQ-literal buffer first; a recovered suffix may open a
+    % fresh literal state, so leave the state intact for the loop below.
+    \int_compare:nNnT \l__mahjongkit_tok_state_int = {3}
+      { \__mahjongkit_flush_cq_literal: }
+    % A character held for re-processing belongs to the output stream before
+    % the CS: otherwise |WX\quad| emits W, then the quad, then X.
+    \__mahjongkit_tok_flush_reproc:
+    % Re-processing can open a literal state (e.g.\ a held |S|).  Emit it
+    % too, recovering the longest valid prefix, before the CS takes effect.
+    \bool_set_true:N \l__mahjongkit_tok_loop_bool
+    \bool_while_do:nn \l__mahjongkit_tok_loop_bool
+      {
+        \int_compare:nNnTF \l__mahjongkit_tok_state_int = {1}
+          { \__mahjongkit_tok_emit_longest_prefix: }
+          { \bool_set_false:N \l__mahjongkit_tok_loop_bool }
+      }
+  }
+
+\cs_new_protected:Npn \__mahjongkit_shift:n #1
+  {
+    \bool_if:NTF \l__mahjongkit_custom_bool
+      { \__mahjongkit_shift_custom:n {#1} }                % Prio 0: custom stack
+      {
+        \int_compare:nNnTF \l__mahjongkit_cs_pending_int > {0}
+          { \__mahjongkit_shift_cs_arg:n {#1} }            % Prio 1: CS pending arg
+          {
+            % Empty tokens (|{}|) are ignored, but a pending CS argument
+            % must still receive them: |\mjesc{}| is a no-op, not a reason
+            % to swallow the following token.
+            \tl_if_empty:nTF {#1}
+              { }
+              {
+                \int_compare:nNnTF \l__mahjongkit_tok_state_int = {2}
+                  {
+                    % Prio 2: ANNOT state.  A braced group reaches us as
+                    % several tokens; append it with its braces so that a
+                    % preceding control sequence still receives it as an
+                    % argument (e.g. "\mjesc{\ensuremath{\times}}").
+                    \tl_if_single_token:nTF {#1}
+                      { \__mahjongkit_annot_shift:N #1 }
+                      { \tl_put_right:Nn \l__mahjongkit_tok_buf_tl { {#1} } }
+                  }
+                  {
+                    \int_compare:nNnTF \l__mahjongkit_cq_pending_int > {0}
+                      { \__mahjongkit_cq_shift:n {#1} }        % Prio 3: CQ sub-parser
+                      {
+                        % A normal character (or CS) is a single token.  A
+                        % braced group reaches here as several tokens, which
+                        % would be split by the token classifier and produce
+                        % a confusing "unknown CS" for its first character.
+                        \tl_if_single_token:nTF {#1}
+                          {
+                            \token_if_cs:NTF #1
+                              {
+                                \__mahjongkit_tok_flush_before_cs:
+                                \__mahjongkit_shift_cs:N #1
+                              }                     % Prio 4: CS token
+                              { \__mahjongkit_shift_normal:n {#1} } % Prio 5: char
+                          }
+                          {
+                            \msg_error:nnx {mahjongkit} {parse/group-braces}
+                              { \detokenize{#1} }
+                          }
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_shift_custom:n #1
+  {
+    \str_if_eq:nnTF {#1} {]}
+      {
+        \bool_set_false:N \l__mahjongkit_custom_bool
+        \tl_set:Nx \l__mahjongkit_parsestyle_tl { \l__mahjongkit_custom_buf_tl }
+        \tl_clear:N \l__mahjongkit_custom_buf_tl
+      }
+      { \tl_put_right:Nn \l__mahjongkit_custom_buf_tl {#1} }
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_cs_arg_output:n #1
+  {
+    \tl_put_right:Nx \l__mahjongkit_output_tl
+      { \exp_not:V \l__mahjongkit_cs_name_tl { \exp_not:n {#1} } }
+    \int_zero:N \l__mahjongkit_cs_pending_int
+  }
+\cs_new_protected:Npn \__mahjongkit_shift_cs_arg:n #1
+  {
+    \int_compare:nNnTF \l__mahjongkit_cs_pending_int = {2}
+      {
+        % Discard mode: the CS was rejected inside a value block, so its
+        % braced argument must not leak into the notation.  |\hspace*|
+        % arrives as \cs{hspace} followed by a separate |*| token, so keep
+        % waiting in that one case; otherwise drop the first token.
+        \tl_if_eq:NnTF \l__mahjongkit_cs_name_tl \hspace
+          {
+            \str_if_eq:nnTF {#1} {*}
+              { }
+              { \int_zero:N \l__mahjongkit_cs_pending_int }
+          }
+          { \int_zero:N \l__mahjongkit_cs_pending_int }
+      }
+      {
+        % |\hspace*| is \cs{hspace} followed by a separate |*| token, not a
+        % control sequence of its own.  Absorb the star into the stored name
+        % and keep waiting for the braced argument.
+        \str_if_eq:nnTF {#1} {*}
+          {
+            \tl_if_eq:NnTF \l__mahjongkit_cs_name_tl \hspace
+              { \tl_put_right:Nn \l__mahjongkit_cs_name_tl {*} }
+              { \__mahjongkit_cs_arg_output:n {#1} }
+          }
+          { \__mahjongkit_cs_arg_output:n {#1} }
+      }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_shift_normal:n #1
+  {
+    \tl_if_empty:NTF \l__mahjongkit_tok_reproc_tl
+      { \__mahjongkit_shift_char:n {#1} }
+      { \__mahjongkit_shift_reproc:n {#1} }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_shift_reproc:n #1
+  {
+    % Do not x-expand the held token: it may be a control sequence such as
+    % \quad, which would turn into \hskip and be parsed as literal text.
+    \tl_set_eq:NN \l_tmpa_tl \l__mahjongkit_tok_reproc_tl
+    \tl_clear:N \l__mahjongkit_tok_reproc_tl
+    \int_zero:N \l__mahjongkit_tok_state_int
+    \exp_args:NV \__mahjongkit_shift:n \l_tmpa_tl
+    \__mahjongkit_shift:n {#1}
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_shift_char:n #1
+  {
+    \tl_if_empty:NTF \l__mahjongkit_tok_last_tl
+      { \__mahjongkit_shift_direct:n {#1} }  % No pending slash
+      {
+        \str_if_eq:nnTF {#1} {/}  % Double slash?
+          {
+            \__mahjongkit_emit:nn {\c__mahjongkit_type_sep} {//}  % Yes: emit //
+            \tl_clear:N \l__mahjongkit_tok_last_tl
+          }
+          {
+            \__mahjongkit_emit:nn {\c__mahjongkit_type_sep} {/}  % No: emit single / then char
+            \tl_clear:N \l__mahjongkit_tok_last_tl
+            \__mahjongkit_shift_direct:n {#1}
+          }
+      }
+  }
+
+\cs_generate_variant:Nn \__mahjongkit_shift_char:n { V }
+
+
+\cs_new_protected:Npn \__mahjongkit_shift_direct:n #1
+  {
+    \int_case:nn \l__mahjongkit_tok_state_int
+      {
+        {0}{ \__mahjongkit_tok_char:n {#1} }         % NORMAL
+        {1}{ \__mahjongkit_tok_literal:n {#1} }      % LITERAL accumulation
+        {2}{ \__mahjongkit_annot_shift:N #1 }         % ANNOTATION
+        {3}{ \__mahjongkit_tok_cq_literal:n {#1} }   % CQ accumulation
+      }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_shift_cs:N #1
+  {
+    \__mahjongkit_check_dangling:n { \token_to_str:N #1 }
+    \bool_set_false:N \l__mahjongkit_last_was_tile_bool
+    % The CS (|quad|, |qquad|, |hspace| or |mjesc|) supplies its own spacing,
+    % so a deferred skip-region boundary must not add a second gap.  Clearing
+    % this here gives |1m(\quad2m)| exactly one separator even when
+    % |inter-tile-skip| is non-zero.
+    \bool_set_false:N \l__mahjongkit_skip_boundary_bool
+    \bool_set_false:N \l__mahjongkit_cs_in_block_bool
+    \bool_if:NT \l__mahjongkit_collecting_bool
+      {
+        % A spacing/escape CS cannot appear between values and their suit.
+        % Processing it here would append its output before the pending
+        % values are flushed (reordering the figure), so reject it and, for
+        % argument-taking commands, discard the argument that follows.
+        \exp_args:Ne \str_case:nn { \cs_to_str:N #1 }
+          {
+            { quad }   { \bool_set_true:N \l__mahjongkit_cs_in_block_bool }
+            { qquad }  { \bool_set_true:N \l__mahjongkit_cs_in_block_bool }
+            { hspace }
+              {
+                \bool_set_true:N \l__mahjongkit_cs_in_block_bool
+                \tl_set:Nn \l__mahjongkit_cs_name_tl {#1}
+                \int_set:Nn \l__mahjongkit_cs_pending_int {2}
+              }
+            { mjesc }
+              {
+                \bool_set_true:N \l__mahjongkit_cs_in_block_bool
+                \tl_set:Nn \l__mahjongkit_cs_name_tl {#1}
+                \int_set:Nn \l__mahjongkit_cs_pending_int {2}
+              }
+          }
+        \bool_if:NT \l__mahjongkit_cs_in_block_bool
+          {
+            \msg_error:nnx {mahjongkit} {parse/token-in-block}
+              { \token_to_str:N #1 }
+          }
+      }
+    \bool_if:NF \l__mahjongkit_cs_in_block_bool
+      {
+        \exp_args:Ne \str_case:nnF { \cs_to_str:N #1 }
+          {
+            { quad }
+              {
+                \__mahjongkit_cs_flush:
+                \tl_put_right:Nn \l__mahjongkit_output_tl { \hspace{\l__mahjongkit_quad_dim} }
+              }
+            { qquad }
+              {
+                \__mahjongkit_cs_flush:
+                \tl_put_right:Nn \l__mahjongkit_output_tl { \hspace{\l__mahjongkit_qquad_dim} }
+              }
+            { hspace }
+              {
+                \__mahjongkit_cs_flush:
+                \tl_set:Nn \l__mahjongkit_cs_name_tl {#1}
+                \int_set:Nn \l__mahjongkit_cs_pending_int {1}
+              }
+            { mjesc }
+              {
+                \__mahjongkit_cs_flush:
+                \tl_set:Nn \l__mahjongkit_cs_name_tl {#1}
+                \int_set:Nn \l__mahjongkit_cs_pending_int {1}
+              }
+          }
+          { \msg_error:nnx {mahjongkit} {token/unknown-cs}
+              { \token_to_str:N #1 } }
+      }
+  }
+
+\msg_new:nnn {mahjongkit} {token/unknown-cs} {Unknown~CS~in~MPSZ:~#1}
+\msg_new:nnn {mahjongkit} {parse/token-in-block}
+  {
+    Token~'#1'~inside~a~value~block;~write~the~suit~before~the~separator
+  }
+\msg_new:nnn {mahjongkit} {parse/literal-in-block}
+  {
+    Token~'#1'~inside~a~value~block;~finish~the~value~block~first
+  }
+\msg_new:nnn {mahjongkit} {parse/group-braces}
+  {
+    Group~braces~are~not~part~of~the~tile~notation~(found~'#1');~
+    use~\string\mjesc\{...\}~for~raw~TeX
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_cs_flush:
+  { \__mahjongkit_tok_flush_slash: }
+
+
+
+
+
+\cs_new_protected:Npn \__mahjongkit_tok_unknown:n #1
+  {
+    \msg_warning:nnx {mahjongkit} {token/unknown-char} { \token_to_str:N #1 }
+  }
+\msg_new:nnn {mahjongkit} {token/unknown-char}
+  {Unknown~character~'#1'~ignored}
+
+\cs_new_protected:Npn \__mahjongkit_tok_char:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        {,}{ \__mahjongkit_emit:nn {\c__mahjongkit_type_sep}{,} }
+        {:}{ \__mahjongkit_emit:nn {\c__mahjongkit_type_sep}{:} }
+        {;}{ \__mahjongkit_emit:nn {\c__mahjongkit_type_sep}{;} }
+        {/}{ \tl_set:Nn \l__mahjongkit_tok_last_tl {/} }
+        {-}{ \__mahjongkit_emit:nn {\c__mahjongkit_type_style_r}{} }
+        {=}{ \__mahjongkit_emit:nn {\c__mahjongkit_type_style_d}{} }
+        {[}
+          {
+            \bool_set_true:N \l__mahjongkit_custom_bool
+            \tl_clear:N \l__mahjongkit_custom_buf_tl
+          }
+        % |]| only closes custom-stack mode, which \cs{__mahjongkit_shift:n} handles
+        % before this classifier runs.  Reaching here means it is stray, so
+        % report it instead of silently swallowing it.
+        {]}{ \__mahjongkit_tok_unknown:n {]} }
+        {<}{ \__mahjongkit_emit:nn {\c__mahjongkit_type_gray_on}{g} }
+        {>}{ \__mahjongkit_emit:nn {\c__mahjongkit_type_gray_off}{} }
+        {(}{ \__mahjongkit_emit:nn {\c__mahjongkit_type_skip_on}{} }
+        {)}{ \__mahjongkit_emit:nn {\c__mahjongkit_type_skip_off}{} }
+        {"}
+          {
+            \int_set:Nn \l__mahjongkit_tok_state_int {2}   % Enter ANNOT mode
+            \tl_clear:N \l__mahjongkit_tok_buf_tl
+          }
+      }
+      {
+        % Not a fixed single char --- check character class
+        \exp_args:NV \str_if_in:nnTF \c__mahjongkit_digit_str {#1}
+          {
+            \str_if_eq:nnTF {#1} {0}
+              { \__mahjongkit_emit:nn {\c__mahjongkit_type_value}{r5} }
+              { \__mahjongkit_emit:nn {\c__mahjongkit_type_value}{#1} }
+          }
+          {
+            \exp_args:NV \str_if_in:nnTF \c__mahjongkit_suit_str {#1}
+              { \__mahjongkit_emit:nn {\c__mahjongkit_type_suit}{#1} }
+              {
+                \exp_args:NV \str_if_in:nnTF \c__mahjongkit_upper_str {#1}
+                  { \__mahjongkit_tok_try_literal:n {#1} }
+                  {
+                    \str_if_eq:nnTF {#1} {r}
+                      { \__mahjongkit_tok_try_literal:n {#1} }
+                      { \__mahjongkit_tok_unknown:n {#1} }
+                  }
+              }
+          }
+      }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_tok_try_literal:n #1
+  {
+    \prop_get:NnNTF \c__mahjongkit_lit_prop {#1} \l_tmpa_tl
+      {
+        % Found in LIT_PROP --- check if multi-char prefix
+        \str_if_eq:nnTF {#1} {S}
+          { \__mahjongkit_tok_enter_literal:n {#1} }
+          {
+            \str_if_eq:nnTF {#1} {W}
+              { \__mahjongkit_tok_enter_literal:n {#1} }
+              { \__mahjongkit_emit:Vn \l_tmpa_tl {#1} }
+          }
+      }
+      { \__mahjongkit_tok_enter_literal:n {#1} }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_tok_enter_literal:n #1
+  {
+    \int_set:Nn \l__mahjongkit_tok_state_int {1}
+    \tl_set:Nn \l__mahjongkit_tok_buf_tl {#1}
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_tok_literal:n #1
+  {
+    \tl_put_right:Nn \l__mahjongkit_tok_buf_tl {#1}
+    \prop_get:NVNTF \c__mahjongkit_lit_prop \l__mahjongkit_tok_buf_tl \l_tmpa_tl
+      {
+        % Matched! --- check if CQ or regular
+        \int_compare:VNnTF \l_tmpa_tl = {\c__mahjongkit_type_cq}
+          {
+            \bool_if:NTF \l__mahjongkit_collecting_bool
+              {
+                % A Cq between values and their suit cannot be rendered in
+                % place: the pending values would be flushed after it and
+                % the figure would be reordered.  Reject it like a
+                % separator inside a value block.
+                \msg_error:nnn {mahjongkit} {parse/token-in-block} {Cq}
+                \int_zero:N \l__mahjongkit_tok_state_int
+                \tl_clear:N \l__mahjongkit_tok_buf_tl
+              }
+              {
+                % CQ detected -> enter CQ pending mode
+                \__mahjongkit_check_dangling:n {Cq}
+                \int_set:Nn \l__mahjongkit_cq_pending_int {1}
+                \int_zero:N \l__mahjongkit_tok_state_int
+                \tl_clear:N \l__mahjongkit_tok_buf_tl
+              }
+          }
+          {
+            % Exact match.  If the buffer is still a proper prefix of a
+            % longer name (|rW| -> |rWh|), keep accumulating; otherwise
+            % emit now.  Without this test |rWh| would emit |rW| and
+            % leave a stray |h| behind.
+            \prop_if_in:NVTF \g__mahjongkit_lit_prefix_prop \l__mahjongkit_tok_buf_tl
+              { }
+              {
+                \exp_args:NVV \__mahjongkit_emit:nn \l_tmpa_tl \l__mahjongkit_tok_buf_tl
+                \int_zero:N \l__mahjongkit_tok_state_int
+                \tl_clear:N \l__mahjongkit_tok_buf_tl
+              }
+          }
+      }
+      {
+        % Not an exact match --- backtrack unless the buffer is still a
+        % valid prefix of some longer literal (e.g. W -> Wh/Win,
+        % S -> Spr/Sum).  This must not depend on the offending character
+        % being non-alphanumeric: |WX| is alphanumeric but cannot grow
+        % into any literal, so it has to backtrack or the tokenizer stalls.
+        \prop_if_in:NVTF \g__mahjongkit_lit_prefix_prop \l__mahjongkit_tok_buf_tl
+          { }                                    % Valid prefix
+          { \__mahjongkit_tok_backtrack:n {#1} }           % Not a prefix: backtrack
+      }
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_tok_backtrack:n #1
+  {
+    % Keep the buffer including the offending character for the warning.
+    \tl_set_eq:NN \l__mahjongkit_tok_full_tl \l__mahjongkit_tok_buf_tl
+    % The offending character has already been appended.  Remove it and
+    % recover the longest valid literal prefix of the previous buffer, so
+    % that Sp5m emits S instead of dropping the whole buffer.
+    \tl_set:Nx \l__mahjongkit_tok_buf_tl
+      {
+        \tl_range:Nnn \l__mahjongkit_tok_buf_tl {1}
+          { \tl_count:N \l__mahjongkit_tok_buf_tl - 1 }
+      }
+    \__mahjongkit_lit_find_longest_prefix:
+    \bool_if:NTF \l__mahjongkit_lit_found_bool
+      {
+        \int_zero:N \l__mahjongkit_tok_state_int
+        \tl_clear:N \l__mahjongkit_tok_buf_tl
+        \exp_args:NVV \__mahjongkit_emit:nn \l__mahjongkit_lit_type_tl \l__mahjongkit_lit_prefix_tl
+        % Any characters between the recovered prefix and the offending
+        % character are re-processed in state 0.
+        \tl_map_inline:Nn \l__mahjongkit_lit_suffix_tl
+          { \__mahjongkit_shift_normal:n {##1} }
+      }
+      {
+        \msg_warning:nnx {mahjongkit} {token/bad-literal}
+          { \l__mahjongkit_tok_full_tl }
+        \int_zero:N \l__mahjongkit_tok_state_int
+        \tl_clear:N \l__mahjongkit_tok_buf_tl
+      }
+    % Re-process the offending character in state 0.
+    \__mahjongkit_shift_normal:n {#1}
+  }
+
+\msg_new:nnn {mahjongkit} {token/bad-literal} {Bad~literal: #1}
+\msg_new:nnn {mahjongkit} {parse/unclosed-annot} {Annotation~was~never~closed}
+\msg_new:nnn {mahjongkit} {parse/unclosed-bracket}
+{Custom~stack~was~never~closed}
+\msg_new:nnn {mahjongkit} {parse/unclosed-gray}
+{Gray~region~'<'~was~never~closed}
+\msg_new:nnn {mahjongkit} {parse/unclosed-skip}
+{Skip-suppression~region~'('~was~never~closed}
+\msg_new:nnn {mahjongkit} {parse/stray-toggle}
+{Unmatched~closing~'#1'~ignored}
+\msg_new:nnn {mahjongkit} {parse/dangling-decor}
+{Annotation~or~style~before~'#1'~cannot~apply~to~a~tile;~ignored}
+\msg_new:nnn {mahjongkit} {parse/incomplete-cs}
+{Control~sequence~is~missing~its~argument~at~end~of~input}
+\msg_new:nnn {mahjongkit} {parse/incomplete-cq}
+{Incomplete~CQ~(missing~value~or~suit)}
+
+
+
+\cs_new_protected:Npn \__mahjongkit_annot_shift:N #1
+  {
+    \str_if_eq:nnTF {#1} {"}
+      {
+        \tl_set:NV \l__mahjongkit_annot_tl \l__mahjongkit_tok_buf_tl
+        \int_zero:N \l__mahjongkit_tok_state_int
+        \tl_clear:N \l__mahjongkit_tok_buf_tl
+      }
+      { \tl_put_right:Nn \l__mahjongkit_tok_buf_tl {#1} }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_tok_cq_literal:n #1
+  {
+    \exp_args:NV \str_if_in:nnTF \c__mahjongkit_alphanum_str {#1}
+      {
+        \tl_put_right:Nn \l__mahjongkit_tok_buf_tl {#1}
+        \prop_get:NVNTF \c__mahjongkit_lit_prop \l__mahjongkit_tok_buf_tl \l_tmpa_tl
+          {
+            \int_compare:VNnTF \l_tmpa_tl = {\c__mahjongkit_type_literal}
+              {
+                % Keep accumulating while the buffer can still grow into a
+                % longer literal (|rW| -> |rWh|); otherwise emit the quad.
+                \prop_if_in:NVTF \g__mahjongkit_lit_prefix_prop \l__mahjongkit_tok_buf_tl
+                  { }
+                  {
+                    \__mahjongkit_cq_render_literal:V \l__mahjongkit_tok_buf_tl
+                    \int_zero:N \l__mahjongkit_tok_state_int
+                    \tl_clear:N \l__mahjongkit_tok_buf_tl
+                  }
+              }
+              {
+                % Red values (|r1|--|r9|) are VALUE tokens.  Store the
+                % value and wait for the following suit, as in
+                % \__mahjongkit_cq_start:n.
+                \int_compare:VNnTF \l_tmpa_tl = {\c__mahjongkit_type_value}
+                  {
+                    \tl_set_eq:NN \l__mahjongkit_cq_value_tl \l__mahjongkit_tok_buf_tl
+                    \int_set:Nn \l__mahjongkit_cq_pending_int {2}
+                    \int_zero:N \l__mahjongkit_tok_state_int
+                    \tl_clear:N \l__mahjongkit_tok_buf_tl
+                  }
+                  {
+                    % Nested |Cq| inside the CQ literal state: the outer
+                    % quad has no tile.  Report it and let the second |Cq|
+                    % start a fresh concealed quad.
+                    \msg_warning:nnn {mahjongkit} {parse/incomplete-cq} {}
+                    \int_set:Nn \l__mahjongkit_cq_pending_int {1}
+                    \int_zero:N \l__mahjongkit_tok_state_int
+                    \tl_clear:N \l__mahjongkit_tok_buf_tl
+                  }
+              }
+          }
+          {
+            % Still a proper prefix (|r|, |rW|, |S|): keep accumulating.
+            % Otherwise recover the longest valid prefix and re-process the
+            % tail (CqS5m -> CqS + 5m), warning only if nothing is found.
+            \prop_if_in:NVTF \g__mahjongkit_lit_prefix_prop \l__mahjongkit_tok_buf_tl
+              { }
+              {
+                % Flushing may reprocess a residual suffix that opens a new
+                % literal (e.g. CqS W -> CqS + W); preserve that state.
+                \__mahjongkit_flush_cq_literal:
+              }
+          }
+      }
+      {
+        % Non-alphanumeric token: finish the CQ literal, then dispatch the
+        % interrupting token normally.  A control sequence must not be
+        % stored in the buffer (it would be expanded later and mangled).
+        \__mahjongkit_flush_cq_literal:
+        \__mahjongkit_shift:n {#1}
+      }
+  }
+
+
+
+
+\cs_new_protected:Npn \__mahjongkit_cq_shift:n #1
+  {
+    \int_case:nn \l__mahjongkit_cq_pending_int
+      {
+        {1}{ \__mahjongkit_cq_start:n {#1} }
+        {2}{ \__mahjongkit_cq_finish:n {#1} }
+      }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_cq_start:n #1
+  {
+    \exp_args:NV \str_if_in:nnTF \c__mahjongkit_digit_str {#1}
+      {
+        % Digit -> value+suit coming
+        \str_if_eq:nnTF {#1} {0}
+          { \tl_set:Nn \l__mahjongkit_cq_value_tl {r5} }
+          { \tl_set:Nn \l__mahjongkit_cq_value_tl {#1} }
+        \int_set:Nn \l__mahjongkit_cq_pending_int {2}
+      }
+      {
+        % Non-digit -> must be literal (CqSpr etc.).  Feed the first token
+        % through the same state-3 handler as later characters so that a
+        % complete one-token literal (CqE) emits immediately and a control
+        % sequence or separator is recovered instead of being buffered.
+        \int_zero:N \l__mahjongkit_cq_pending_int
+        \int_set:Nn \l__mahjongkit_tok_state_int {3}
+        \tl_clear:N \l__mahjongkit_tok_buf_tl
+        \__mahjongkit_tok_cq_literal:n {#1}
+      }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_cq_finish:n #1
+  {
+    \exp_args:NV \str_if_in:nnTF \c__mahjongkit_suit_str {#1}
+      {
+        % A concealed quad inside a grey region is veiled like any other
+        % tile, including the two backs emitted by \__mahjongkit_cq_emit:.
+        \bool_set_false:N \l__mahjongkit_veil_tile_bool
+        \tl_if_empty:NF \l__mahjongkit_gray_tl
+          { \bool_set_true:N \l__mahjongkit_veil_tile_bool }
+        \__mahjongkit_render_tile:n { \l__mahjongkit_cq_value_tl #1 }
+        \__mahjongkit_cq_emit:
+        \bool_set_false:N \l__mahjongkit_veil_tile_bool
+      }
+      {
+        \msg_warning:nnn {mahjongkit} {parse/incomplete-cq} {}
+        \int_zero:N \l__mahjongkit_cq_pending_int
+        \int_zero:N \l__mahjongkit_tok_state_int
+        \__mahjongkit_shift:n {#1}
+      }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_tok_flush_slash:
+  {
+    \tl_if_empty:NF \l__mahjongkit_tok_last_tl
+      {
+        \__mahjongkit_emit:nn {\c__mahjongkit_type_sep}{/}
+        \tl_clear:N \l__mahjongkit_tok_last_tl
+      }
+  }
+
+
+\cs_new_protected:Npn \__mahjongkit_tok_flush_reproc:
+  {
+    \tl_if_empty:NF \l__mahjongkit_tok_reproc_tl
+      {
+        \tl_set_eq:NN \l_tmpa_tl \l__mahjongkit_tok_reproc_tl
+        \tl_clear:N \l__mahjongkit_tok_reproc_tl
+        \int_zero:N \l__mahjongkit_tok_state_int
+        \exp_args:NV \__mahjongkit_shift:n \l_tmpa_tl
+      }
+  }
+
+\cs_new_protected:Npn \__mahjongkit_lit_find_longest_prefix:
+  {
+    \bool_set_false:N \l__mahjongkit_lit_found_bool
+    \tl_clear:N \l__mahjongkit_lit_prefix_tl
+    \tl_clear:N \l__mahjongkit_lit_suffix_tl
+    \int_step_inline:nn { \tl_count:N \l__mahjongkit_tok_buf_tl }
+      {
+        \bool_if:NF \l__mahjongkit_lit_found_bool
+          {
+            \tl_set:Nx \l_tmpa_tl
+              {
+                \tl_range:Nnn \l__mahjongkit_tok_buf_tl {1}
+                  { \tl_count:N \l__mahjongkit_tok_buf_tl - ##1 + 1 }
+              }
+            \prop_get:NVNTF \c__mahjongkit_lit_prop \l_tmpa_tl \l_tmpb_tl
+              {
+                \bool_set_true:N \l__mahjongkit_lit_found_bool
+                \tl_set_eq:NN \l__mahjongkit_lit_prefix_tl \l_tmpa_tl
+                \tl_set_eq:NN \l__mahjongkit_lit_type_tl \l_tmpb_tl
+                \int_compare:nNnT
+                  { \tl_count:N \l__mahjongkit_tok_buf_tl }
+                  >
+                  { \tl_count:N \l__mahjongkit_lit_prefix_tl }
+                  {
+                    \tl_set:Nx \l__mahjongkit_lit_suffix_tl
+                      {
+                        \tl_range:Nnn \l__mahjongkit_tok_buf_tl
+                          { \tl_count:N \l__mahjongkit_lit_prefix_tl + 1 }
+                          { \tl_count:N \l__mahjongkit_tok_buf_tl }
+                      }
+                  }
+              }
+              { }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__mahjongkit_tok_emit_longest_prefix:
+  {
+    \__mahjongkit_lit_find_longest_prefix:
+    \bool_if:NTF \l__mahjongkit_lit_found_bool
+      {
+        \int_zero:N \l__mahjongkit_tok_state_int
+        \tl_clear:N \l__mahjongkit_tok_buf_tl
+        \exp_args:NVV \__mahjongkit_emit:nn \l__mahjongkit_lit_type_tl \l__mahjongkit_lit_prefix_tl
+        \tl_map_inline:Nn \l__mahjongkit_lit_suffix_tl
+          { \__mahjongkit_shift_char:n {##1} }
+      }
+      {
+        \msg_warning:nnx {mahjongkit} {token/bad-literal}
+          { \l__mahjongkit_tok_buf_tl }
+        % Clear the buffer: callers such as \__mahjongkit_tok_flush_before_cs: retry
+        % this function while state 1 persists, and it must make progress.
+        \int_zero:N \l__mahjongkit_tok_state_int
+        \tl_clear:N \l__mahjongkit_tok_buf_tl
+      }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_tok_flush_literal:
+  {
+    % Drain CQ-literal and ordinary-literal states until stable: flushing a
+    % CQ literal can recover a suffix that opens a normal literal, and
+    % vice versa.  Each iteration emits or warns, so the loop terminates.
+    \bool_set_true:N \l__mahjongkit_tok_loop_bool
+    \bool_while_do:nn \l__mahjongkit_tok_loop_bool
+      {
+        \int_compare:nNnTF \l__mahjongkit_tok_state_int = {3}
+          { \__mahjongkit_flush_cq_literal: }
+          {
+            \int_compare:nNnTF \l__mahjongkit_tok_state_int = {1}
+              { \__mahjongkit_tok_emit_longest_prefix: }
+              { \bool_set_false:N \l__mahjongkit_tok_loop_bool }
+          }
+      }
+    \int_compare:nNnT \l__mahjongkit_tok_state_int = {2}
+      { \msg_warning:nnn {mahjongkit} {parse/unclosed-annot} {} }
+    \int_compare:nNnT \l__mahjongkit_cq_pending_int > {0}
+      { \msg_warning:nnn {mahjongkit} {parse/incomplete-cq} {} }
+    % Unconditionally clear tokenizer state: a malformed tail (e.g. an
+    % unterminated literal buffer) must never leak into the next parse
+    % pass, where it would swallow every subsequent character.
+    \int_zero:N \l__mahjongkit_tok_state_int
+    \tl_clear:N \l__mahjongkit_tok_buf_tl
+    \int_zero:N \l__mahjongkit_cq_pending_int
+  }
+
+\cs_generate_variant:Nn \int_compare:nNnTF { VNnTF }
+
+\cs_new_protected:Npn \__mahjongkit_resolve_tile_pdf:
+  {
+    \prop_get:NVNTF \g__mahjongkit_tile_sets_prop \l__mahjongkit_current_tile_set_tl
+    \l_tmpa_tl
+      {
+        \tl_clear:N \l__mahjongkit_tileset_tile_pdf_tl
+        \tl_clear:N \l__mahjongkit_tileset_bg_pdf_tl
+        \tl_clear:N \l__mahjongkit_tileset_aspect_ratio_tl
+        \tl_clear:N \l__mahjongkit_tileset_page_map_tl
+        \bool_set_false:N \l__mahjongkit_use_custom_page_map_bool
+        \exp_args:NnV \keys_set:nn { mahjongkit / tile-set-def } \l_tmpa_tl
+        \tl_set_eq:NN \l__mahjongkit_current_tile_pdf_tl \l__mahjongkit_tileset_tile_pdf_tl
+        \tl_if_empty:NTF \l__mahjongkit_tileset_bg_pdf_tl
+          { \tl_set:Nn \l__mahjongkit_current_bg_pdf_tl {mahjongkit-bg.pdf} }
+          { \tl_set_eq:NN \l__mahjongkit_current_bg_pdf_tl \l__mahjongkit_tileset_bg_pdf_tl }
+        \tl_set_eq:NN \l__mahjongkit_current_aspect_ratio_tl
+        \l__mahjongkit_tileset_aspect_ratio_tl
+        \tl_if_empty:NTF \l__mahjongkit_tileset_page_map_tl
+          { \prop_clear:N \l__mahjongkit_current_page_map_prop }
+          {
+            \prop_clear:N \l__mahjongkit_current_page_map_prop
+            \prop_clear:N \l__mahjongkit_scratch_page_map_prop
+            \exp_args:NnV \prop_set_from_keyval:Nn
+              \l__mahjongkit_scratch_page_map_prop \l__mahjongkit_tileset_page_map_tl
+            \prop_map_inline:Nn \l__mahjongkit_scratch_page_map_prop
+              {
+                % Normalise alias keys so rE/rWh/1f entries work like
+                % their canonical names, and validate page numbers.
+                \tl_set:Nn \l_tmpa_tl {##1}
+                \prop_get:NVNTF \c__mahjongkit_tile_alias_prop \l_tmpa_tl
+                  \l_tmpb_tl
+                  { \tl_set_eq:NN \l_tmpa_tl \l_tmpb_tl }
+                  { }
+                \tl_set:Nn \l_tmpc_tl {##2}
+                \regex_match:nnTF { \A [1-9][0-9]* \Z } {##2}
+                  {
+                    \exp_args:NNVV \prop_put:Nnn
+                      \l__mahjongkit_current_page_map_prop
+                      \l_tmpa_tl \l_tmpc_tl
+                  }
+                  {
+                    \msg_error:nnxx {mahjongkit} {tileset/invalid-page-map}
+                      {##1} {##2}
+                  }
+              }
+            \bool_set_true:N \l__mahjongkit_use_custom_page_map_bool
+          }
+      }
+      {
+        \exp_args:NnnV \msg_error:nnn {mahjongkit} {tileset/unknown}
+          \l__mahjongkit_current_tile_set_tl
+      }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_parser_init:
+  {
+    \tl_clear:N \l__mahjongkit_output_tl
+    \tl_clear:N \l__mahjongkit_annot_tl
+    \tl_clear:N \l__mahjongkit_parsestyle_tl
+    \tl_clear:N \l__mahjongkit_gray_tl
+    \int_zero:N \l__mahjongkit_gray_depth_int
+    \int_zero:N \l__mahjongkit_skip_depth_int
+    \tl_clear:N \l__mahjongkit_suit_tl
+    \tl_clear:N \l__mahjongkit_render_out
+    \bool_set_false:N \l__mahjongkit_collecting_bool
+    \seq_clear:N \l__mahjongkit_parsed_seq
+    \int_zero:N \l__mahjongkit_cs_pending_int
+    \tl_clear:N \l__mahjongkit_cs_name_tl
+    \bool_set_false:N \l__mahjongkit_cs_in_block_bool
+    \int_zero:N \l__mahjongkit_cq_pending_int
+    \bool_set_false:N \l__mahjongkit_custom_bool
+    \tl_clear:N \l__mahjongkit_custom_buf_tl
+    \bool_set_false:N \l__mahjongkit_last_was_tile_bool
+    \bool_set_false:N \l__mahjongkit_intertile_skip_suppressed_bool
+    \bool_set_false:N \l__mahjongkit_skip_boundary_bool
+    % Tokenizer state must be zeroed here too, not only at end-of-input
+    % flush, so a previous parse pass can never leave state~1 pending.
+    \int_zero:N \l__mahjongkit_tok_state_int
+    \tl_clear:N \l__mahjongkit_tok_buf_tl
+    \tl_clear:N \l__mahjongkit_tok_last_tl
+    \tl_clear:N \l__mahjongkit_tok_reproc_tl
+  }
+
+\cs_new_protected:Npn \__mahjongkit_tileset_invalid_aspect:
+  {
+    \exp_args:NnnV \msg_error:nnn {mahjongkit}
+      {tileset/invalid-aspect-ratio}
+      \l__mahjongkit_tileset_aspect_ratio_tl
+    \tl_clear:N \l__mahjongkit_tileset_aspect_ratio_tl
+    \bool_set_false:N \l__mahjongkit_tileset_valid_bool
+  }
+\cs_new_protected:Npn \__mahjongkit_declare_tile_set:nn #1#2
+  {
+    \tl_if_blank:nTF {#1}
+      {
+        \msg_error:nnn {mahjongkit} {tileset/blank-name} {}
+      }
+      {
+        \regex_match:nnTF { \A [a-zA-Z_][a-zA-Z0-9_]* \Z } {#1}
+          {
+            \tl_clear:N \l__mahjongkit_tileset_tile_pdf_tl
+            \tl_clear:N \l__mahjongkit_tileset_bg_pdf_tl
+            \tl_clear:N \l__mahjongkit_tileset_aspect_ratio_tl
+            \tl_clear:N \l__mahjongkit_tileset_page_map_tl
+            \bool_set_true:N \l__mahjongkit_tileset_valid_bool
+            \keys_set:nn { mahjongkit / tile-set-def } {#2}
+            \tl_if_empty:NF \l__mahjongkit_tileset_aspect_ratio_tl
+              {
+                \seq_set_split:NnV \l_tmpa_seq {/}
+                  \l__mahjongkit_tileset_aspect_ratio_tl
+                \int_compare:nNnTF { \seq_count:N \l_tmpa_seq } = {1}
+                  {
+                    % A bare ratio is an unadorned positive decimal; a
+                    % single length (e.g. 0.5mm) is not a ratio.
+                    \regex_match:nVTF
+                      { \A ( [0-9]+ ( \. [0-9]* )? | \. [0-9]+ ) \Z }
+                      \l__mahjongkit_tileset_aspect_ratio_tl
+                      {
+                        \fp_compare:nNnTF
+                          { \fp_eval:n { \l__mahjongkit_tileset_aspect_ratio_tl } }
+                          > { 0 }
+                          { }
+                          { \__mahjongkit_tileset_invalid_aspect: }
+                      }
+                      { \__mahjongkit_tileset_invalid_aspect: }
+                  }
+                  {
+                    \int_compare:nNnTF { \seq_count:N \l_tmpa_seq } = {2}
+                      {
+                        \tl_set:Nx \l_tmpa_tl { \seq_item:Nn \l_tmpa_seq {1} }
+                        \tl_set:Nx \l_tmpb_tl { \seq_item:Nn \l_tmpa_seq {2} }
+                        \regex_match:nVTF
+                          { \A ( [0-9]+ ( \. [0-9]* )? | \. [0-9]+ )
+                              ( pt | mm | cm | in | bp | pc | dd | cc | sp | em | ex )? \Z }
+                          \l_tmpa_tl
+                          {
+                            \regex_match:nVTF
+                              { \A ( [0-9]+ ( \. [0-9]* )? | \. [0-9]+ )
+                                  ( pt | mm | cm | in | bp | pc | dd | cc | sp | em | ex )? \Z }
+                              \l_tmpb_tl
+                              {
+                                \fp_compare:nNnTF
+                                  { \fp_eval:n { \l_tmpa_tl } } > { 0 }
+                                  {
+                                    \fp_compare:nNnTF
+                                      { \fp_eval:n { \l_tmpb_tl } } > { 0 }
+                                      {
+                                        \tl_set:Nx
+                                          \l__mahjongkit_tileset_aspect_ratio_tl
+                                          {
+                                            \fp_eval:n
+                                              { \l_tmpa_tl / \l_tmpb_tl }
+                                          }
+                                      }
+                                      { \__mahjongkit_tileset_invalid_aspect: }
+                                  }
+                                  { \__mahjongkit_tileset_invalid_aspect: }
+                              }
+                              { \__mahjongkit_tileset_invalid_aspect: }
+                          }
+                          { \__mahjongkit_tileset_invalid_aspect: }
+                      }
+                      { \__mahjongkit_tileset_invalid_aspect: }
+                  }
+              }
+            \bool_if:NTF \l__mahjongkit_tileset_valid_bool
+              {
+                \tl_if_empty:NTF \l__mahjongkit_tileset_tile_pdf_tl
+                  {
+                    \msg_error:nnn {mahjongkit} {tileset/missing-tile-pdf} {#1}
+                  }
+                  {
+                    \tl_set:Nx \l_tmpa_tl
+                      {
+                        tile-pdf = { \l__mahjongkit_tileset_tile_pdf_tl }
+                        \tl_if_empty:NF \l__mahjongkit_tileset_bg_pdf_tl
+                          { , bg-pdf = { \l__mahjongkit_tileset_bg_pdf_tl } }
+                        \tl_if_empty:NF \l__mahjongkit_tileset_aspect_ratio_tl
+                          { , aspect-ratio = { \l__mahjongkit_tileset_aspect_ratio_tl }
+                          }
+                        \tl_if_empty:NF \l__mahjongkit_tileset_page_map_tl
+                          { , page-map = { \l__mahjongkit_tileset_page_map_tl } }
+                      }
+                    \prop_gput:NnV \g__mahjongkit_tile_sets_prop {#1} \l_tmpa_tl
+                    \tl_if_eq:NnT \l__mahjongkit_current_tile_set_tl {#1}
+                      { \__mahjongkit_resolve_tile_pdf: }
+                  }
+              }
+              { }
+          }
+          {
+            \msg_error:nnn {mahjongkit} {tileset/invalid-name} {#1}
+          }
+      }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_tokenize_and_parse:n #1
+  {
+    \__mahjongkit_parser_init:
+    \tl_map_inline:nn {#1} { \__mahjongkit_shift:n {##1} }
+    \__mahjongkit_tok_flush_reproc:
+    % Resolve a trailing literal before the pending slash: recovering the
+    % longest valid prefix may re-process a suffix that itself ends in '/'.
+    \__mahjongkit_tok_flush_literal:
+    \__mahjongkit_tok_flush_slash:
+    \bool_if:NT \l__mahjongkit_custom_bool
+      {
+        \msg_warning:nnn {mahjongkit} {parse/unclosed-bracket} {}
+        \bool_set_false:N \l__mahjongkit_custom_bool
+        \tl_clear:N \l__mahjongkit_custom_buf_tl
+      }
+    \int_compare:nNnT \l__mahjongkit_gray_depth_int > {0}
+      { \msg_warning:nnn {mahjongkit} {parse/unclosed-gray} {} }
+    \int_compare:nNnT \l__mahjongkit_skip_depth_int > {0}
+      { \msg_warning:nnn {mahjongkit} {parse/unclosed-skip} {} }
+    \__mahjongkit_check_dangling:n {end~of~input}
+    \int_compare:nNnT { \l__mahjongkit_cs_pending_int } > {0}
+      {
+        \msg_warning:nnn {mahjongkit} {parse/incomplete-cs} {}
+        \int_zero:N \l__mahjongkit_cs_pending_int
+        \tl_clear:N \l__mahjongkit_cs_name_tl
+      }
+    \bool_if:NT \l__mahjongkit_collecting_bool
+      { \msg_error:nnn {mahjongkit} {parse/no-suit} {} }
+    \l__mahjongkit_output_tl
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkit_tiles:nn #1#2
+{
+  \dim_set:Nn \l__mahjongkit_tile_height_dim {#1}
+  \tl_if_empty:NTF \l__mahjongkit_current_aspect_ratio_tl
+    {
+      \dim_set:Nn \l__mahjongkit_tile_width_dim {#1 * \__mahjongkit_aspect_ratio:}
+    }
+    {
+      \dim_set:Nn \l__mahjongkit_tile_width_dim
+        { \fp_to_dim:n { \dim_to_fp:n {#1} * \l__mahjongkit_current_aspect_ratio_tl
+        } }
+    }
+  \__mahjongkit_set_sep_dimensions:
+  \__mahjongkit_tokenize_and_parse:n {#2}
+}
+
+
+\NewDocumentCommand{ \mjtiles }{ O{\l__mahjongkit_current_inline_height_dim} m }
+{
+  \group_begin:
+  \__mahjongkit_tiles:nn {#1} {#2}
+  \group_end:
+}
+
+
+\NewDocumentCommand{ \mjhand }{ O{\l__mahjongkit_current_display_height_dim} m }
+{
+  \begin{center}
+    \__mahjongkit_tiles:nn {#1} {#2}
+  \end{center}
+}
+\cs_new_protected:Npn \__mahjongkit_set_back_color:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        {none}    { \tl_clear:N \l__mahjongkit_back_bg_tl
+                    \tl_clear:N \l__mahjongkit_back_bg_page_tl }
+        {default} { \tl_clear:N \l__mahjongkit_back_bg_tl
+                    \tl_clear:N \l__mahjongkit_back_bg_page_tl }
+        {red}     { \tl_set:Nn \l__mahjongkit_back_bg_tl {mahjongkit-back.pdf}
+                    \tl_set:Nn \l__mahjongkit_back_bg_page_tl {1} }
+        {green}   { \tl_set:Nn \l__mahjongkit_back_bg_tl {mahjongkit-back.pdf}
+                    \tl_set:Nn \l__mahjongkit_back_bg_page_tl {2} }
+        {blue}    { \tl_set:Nn \l__mahjongkit_back_bg_tl {mahjongkit-back.pdf}
+                    \tl_set:Nn \l__mahjongkit_back_bg_page_tl {3} }
+        {yellow}  { \tl_set:Nn \l__mahjongkit_back_bg_tl {mahjongkit-back.pdf}
+                    \tl_set:Nn \l__mahjongkit_back_bg_page_tl {4} }
+        {purple}  { \tl_set:Nn \l__mahjongkit_back_bg_tl {mahjongkit-back.pdf}
+                    \tl_set:Nn \l__mahjongkit_back_bg_page_tl {5} }
+        {orange}  { \tl_set:Nn \l__mahjongkit_back_bg_tl {mahjongkit-back.pdf}
+                    \tl_set:Nn \l__mahjongkit_back_bg_page_tl {6} }
+        {black}   { \tl_set:Nn \l__mahjongkit_back_bg_tl {mahjongkit-back.pdf}
+                    \tl_set:Nn \l__mahjongkit_back_bg_page_tl {7} }
+        {white}   { \tl_set:Nn \l__mahjongkit_back_bg_tl {mahjongkit-bg.pdf}
+                    \tl_set:Nn \l__mahjongkit_back_bg_page_tl {1} }
+      }
+      {
+        \msg_warning:nnn {mahjongkit} {back-color/unknown} {#1}
+        \tl_clear:N \l__mahjongkit_back_bg_tl
+        \tl_clear:N \l__mahjongkit_back_bg_page_tl
+      }
+  }
+\msg_new:nnn {mahjongkit} {back-color/unknown}
+  {
+    Unknown~back~colour~'#1';~expected~none,~red,~green,~blue,~yellow,
+    purple,~orange,~black~or~white
+  }
+\keys_define:nn { mahjongkit }
+  {
+    back-color .code:n =
+      { \__mahjongkit_set_back_color:n {#1} },
+    back-bg .code:n =
+      {
+        \tl_set:Nn \l__mahjongkit_back_bg_tl {#1}
+        \tl_set:Nn \l__mahjongkit_back_bg_page_tl {1}
+      },
+    inline-height  .code:n =
+      \dim_set:Nn \l__mahjongkit_current_inline_height_dim {#1},
+    display-height .code:n =
+      \dim_set:Nn \l__mahjongkit_current_display_height_dim {#1},
+    inter-tile-skip .code:n =
+      \dim_set:Nn \l__mahjongkit_intertile_skip_dim {#1},
+    stack-gap .code:n =
+      \dim_set:Nn \l__mahjongkit_stack_gap_dim {#1},
+    tile-bg .bool_set:N =
+      \l__mahjongkit_tile_bg_bool,
+    take-pdf .tl_set:N =
+      \l__mahjongkit_take_pdf_tl,
+    take-face-pdf .tl_set:N =
+      \l__mahjongkit_take_face_pdf_tl,
+    tile-set .code:n =
+      {
+        \prop_if_in:NnTF \g__mahjongkit_tile_sets_prop {#1}
+          {
+            \tl_set:Nn \l__mahjongkit_current_tile_set_tl {#1}
+            \__mahjongkit_resolve_tile_pdf:
+          }
+          {
+            \msg_error:nnn {mahjongkit} {tileset/unknown} {#1}
+          }
+      },
+    unknown .code:n =
+      { \msg_error:nnx {mahjongkit} {api/unknown-key} {#1} },
+  }
+\NewDocumentCommand{ \mjsetup }{ m }
+  { \keys_set:nn { mahjongkit } {#1} }
+\NewDocumentCommand \mjdeftileset { m m }
+  { \__mahjongkit_declare_tile_set:nn {#1} {#2} }
+\dim_new:N  \l__mahjongkit_river_h_dim
+\int_new:N  \l__mahjongkit_river_cols_int
+\dim_new:N  \l__mahjongkit_river_rowgap_dim
+\seq_new:N  \l__mahjongkit_river_rows_seq
+\seq_new:N  \l__mahjongkit_river_groups_seq
+\seq_new:N  \l__mahjongkit_river_tokens_seq
+\tl_new:N   \l__mahjongkit_river_row_tl
+\int_new:N  \l__mahjongkit_river_rowcnt_int
+\keys_define:nn { mahjongkit / river }
+  {
+    tile-height .dim_set:N = \l__mahjongkit_river_h_dim,
+    cols        .int_set:N = \l__mahjongkit_river_cols_int,
+    row-gap     .dim_set:N = \l__mahjongkit_river_rowgap_dim,
+    unknown .code:n =
+      { \msg_error:nnx {mahjongkit} {api/unknown-key} {#1} },
+  }
+\tl_new:N \l__mahjongkit_split_cur_tl
+\bool_new:N \l__mahjongkit_split_quote_bool
+\bool_new:N \l__mahjongkit_split_slash_bool
+\cs_new_protected:Npn \__mahjongkit_split_append:n #1
+  {
+    \tl_if_single_token:nTF {#1}
+      { \tl_put_right:Nn \l__mahjongkit_split_cur_tl {#1} }
+      { \tl_put_right:Nn \l__mahjongkit_split_cur_tl {{#1}} }
+  }
+\cs_new_protected:Npn \__mahjongkit_split_quoted:nNn #1#2#3
+  {
+    \seq_clear:N #2
+    \tl_clear:N \l__mahjongkit_split_cur_tl
+    \bool_set_false:N \l__mahjongkit_split_quote_bool
+    \tl_map_inline:nn {#3}
+      {
+        \str_if_eq:nnTF {##1} {"}
+          {
+            \bool_if:NTF \l__mahjongkit_split_quote_bool
+              { \bool_set_false:N \l__mahjongkit_split_quote_bool }
+              { \bool_set_true:N \l__mahjongkit_split_quote_bool }
+            \tl_put_right:Nn \l__mahjongkit_split_cur_tl {##1}
+          }
+          {
+            \bool_if:NTF \l__mahjongkit_split_quote_bool
+              { \__mahjongkit_split_append:n {##1} }
+              {
+                \str_if_eq:nnTF {##1} {#1}
+                  {
+                    \seq_put_right:NV #2 \l__mahjongkit_split_cur_tl
+                    \tl_clear:N \l__mahjongkit_split_cur_tl
+                  }
+                  { \__mahjongkit_split_append:n {##1} }
+              }
+          }
+      }
+    \seq_put_right:NV #2 \l__mahjongkit_split_cur_tl
+  }
+\cs_generate_variant:Nn \__mahjongkit_split_quoted:nNn { nNV }
+\cs_new_protected:Npn \__mahjongkit_split_quoted_dslash:Nn #1#2
+  {
+    \seq_clear:N #1
+    \tl_clear:N \l__mahjongkit_split_cur_tl
+    \bool_set_false:N \l__mahjongkit_split_quote_bool
+    \bool_set_false:N \l__mahjongkit_split_slash_bool
+    \tl_map_inline:nn {#2}
+      {
+        \str_if_eq:nnTF {##1} {"}
+          {
+            \bool_if:NT \l__mahjongkit_split_slash_bool
+              {
+                \__mahjongkit_split_append:n {/}
+                \bool_set_false:N \l__mahjongkit_split_slash_bool
+              }
+            \bool_if:NTF \l__mahjongkit_split_quote_bool
+              { \bool_set_false:N \l__mahjongkit_split_quote_bool }
+              { \bool_set_true:N \l__mahjongkit_split_quote_bool }
+            \tl_put_right:Nn \l__mahjongkit_split_cur_tl {##1}
+          }
+          {
+            \bool_if:NTF \l__mahjongkit_split_quote_bool
+              { \__mahjongkit_split_append:n {##1} }
+              {
+                \str_if_eq:nnTF {##1} {/}
+                  {
+                    \bool_if:NTF \l__mahjongkit_split_slash_bool
+                      {
+                        \seq_put_right:NV #1 \l__mahjongkit_split_cur_tl
+                        \tl_clear:N \l__mahjongkit_split_cur_tl
+                        \bool_set_false:N \l__mahjongkit_split_slash_bool
+                      }
+                      { \bool_set_true:N \l__mahjongkit_split_slash_bool }
+                  }
+                  {
+                    \bool_if:NT \l__mahjongkit_split_slash_bool
+                      {
+                        \__mahjongkit_split_append:n {/}
+                        \bool_set_false:N \l__mahjongkit_split_slash_bool
+                      }
+                    \__mahjongkit_split_append:n {##1}
+                  }
+              }
+          }
+      }
+    \bool_if:NT \l__mahjongkit_split_slash_bool
+      { \__mahjongkit_split_append:n {/} }
+    \seq_put_right:NV #1 \l__mahjongkit_split_cur_tl
+  }
+\cs_generate_variant:Nn \__mahjongkit_split_quoted_dslash:Nn { NV }
+\cs_new_protected:Npn \__mahjongkit_river_build:n #1
+  {
+    \seq_clear:N \l__mahjongkit_river_rows_seq
+    % Re-tokenise the argument with | as an ordinary character.  In a
+    % document that makes | active (l3doc's short-verb delimiter, for
+    % example) the raw token would not match the | split delimiter and the
+    % whole river would collapse into one row (or warn as an unknown
+    % character).  Rescanning to category-other keeps the public notation
+    % stable regardless of the surrounding catcode regime.
+    \tl_set_rescan:Nnn \l_tmpa_tl
+      { \char_set_catcode_other:n { 124 } } {#1}
+    \__mahjongkit_split_quoted:nNV {|} \l__mahjongkit_river_groups_seq \l_tmpa_tl
+    \seq_map_inline:Nn \l__mahjongkit_river_groups_seq
+      {
+        \__mahjongkit_split_quoted:nNn {,} \l__mahjongkit_river_tokens_seq {##1}
+        \int_zero:N \l__mahjongkit_river_rowcnt_int
+        \tl_clear:N \l__mahjongkit_river_row_tl
+        \seq_map_inline:Nn \l__mahjongkit_river_tokens_seq
+          {
+            \tl_set:Nn \l_tmpa_tl {####1}
+            \tl_trim_spaces:N \l_tmpa_tl
+            \tl_if_empty:NF \l_tmpa_tl
+              {
+                \int_incr:N \l__mahjongkit_river_rowcnt_int
+                \tl_put_right:NV \l__mahjongkit_river_row_tl \l_tmpa_tl
+                \int_compare:nNnT { \l__mahjongkit_river_rowcnt_int }
+                  = { \l__mahjongkit_river_cols_int }
+                  {
+                    \seq_put_right:NV \l__mahjongkit_river_rows_seq
+                      \l__mahjongkit_river_row_tl
+                    \tl_clear:N \l__mahjongkit_river_row_tl
+                    \int_zero:N \l__mahjongkit_river_rowcnt_int
+                  }
+              }
+          }
+        \tl_if_empty:NF \l__mahjongkit_river_row_tl
+          { \seq_put_right:NV \l__mahjongkit_river_rows_seq \l__mahjongkit_river_row_tl }
+      }
+    \seq_if_empty:NF \l__mahjongkit_river_rows_seq
+      {
+        \vbox
+          {
+            \offinterlineskip
+            \seq_map_indexed_inline:Nn \l__mahjongkit_river_rows_seq
+              {
+                \int_compare:nNnF {##1} = {1}
+                  { \vskip \l__mahjongkit_river_rowgap_dim }
+                \hbox { \__mahjongkit_tiles:nn { \l__mahjongkit_river_h_dim } {##2} }
+              }
+          }
+      }
+  }
+\NewDocumentCommand \mjriver { O{} m }
+  {
+    \group_begin:
+    \dim_set:Nn \l__mahjongkit_river_h_dim { \l__mahjongkit_current_inline_height_dim }
+    \int_set:Nn \l__mahjongkit_river_cols_int {6}
+    \dim_zero:N \l__mahjongkit_river_rowgap_dim
+    \keys_set:nn { mahjongkit / river } {#1}
+    \int_compare:nNnT { \l__mahjongkit_river_cols_int } < {1}
+      { \int_set:Nn \l__mahjongkit_river_cols_int {1} }
+    \__mahjongkit_river_build:n {#2}
+    \group_end:
+  }
+\cs_new:Npn \__mahjongkit_value_get:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        {inline-height}   { \dim_use:N \l__mahjongkit_current_inline_height_dim }
+        {display-height}  { \dim_use:N \l__mahjongkit_current_display_height_dim }
+        {inter-tile-skip} { \dim_use:N \l__mahjongkit_intertile_skip_dim }
+        {stack-gap}       { \dim_use:N \l__mahjongkit_stack_gap_dim }
+        {tile-set}        { \l__mahjongkit_current_tile_set_tl }
+      }
+      { \msg_expandable_error:nnn {mahjongkit} {api/unknown-key} {#1} }
+  }
+\msg_new:nnn {mahjongkit} {api/unknown-key}
+  { Unknown~configuration~key~'#1' }
+\NewExpandableDocumentCommand{ \mjget }{ m }
+  { \__mahjongkit_value_get:n {#1} }
+\NewDocumentCommand{ \mjesc }{ m }{#1}
+
+
+\cs_new_protected:Npn \__mahjongkit_localised_name:Nn #1#2
+  {
+    \prop_if_in:NnTF #1 {#2}
+      { \prop_item:Nn #1 {#2} }
+      {#2}
+  }
+\cs_generate_variant:Nn \__mahjongkit_localised_name:Nn { Nx }
+
+\cs_new_protected:Npn \__mahjongkit_localisation_put:NNnn #1#2#3#4
+  {
+    \keyval_parse:NNn
+      { \__mahjongkit_localisation_missing:nn {#3} }
+      { \__mahjongkit_localisation_pair:nnnnn {#1} {#2} {#3} }
+      {#4}
+  }
+\cs_new_protected:Npn \__mahjongkit_localisation_pair:nnnnn #1#2#3#4#5
+  {
+    \clist_if_in:NnTF #2 {#4}
+      { \prop_gput:Nnn #1 {#4} {#5} }
+      { \msg_warning:nnnn {mahjongkit} {localisation/unknown-key} {#3} {#4} }
+  }
+\cs_new_protected:Npn \__mahjongkit_localisation_missing:nn #1#2
+  {
+    \msg_warning:nnnn {mahjongkit} {localisation/unknown-key} {#1} {#2}
+  }
+\msg_new:nnn {mahjongkit} {localisation/unknown-key}
+  { Unknown~localisation~key~'#2'~for~#1;~ignored }
+
+
+
+
+
+
+\cs_new:Npn \__mahjongkitrecord_triangle:    { \ensuremath{\triangle} }
+\cs_new:Npn \__mahjongkitrecord_filltriangle:{ \ensuremath{\blacktriangle} }
+\cs_new_protected:Npn \__mahjongkitrecord_starl:
+  { \includegraphics[width=1em, page=1]{mahjongkit-symbols.pdf} }
+\cs_new:Npn \__mahjongkitrecord_xmark:       { \ensuremath{\times} }
+\cs_new:Npn \__mahjongkitrecord_downarrow:   { \ensuremath{\downarrow} }
+
+
+\NewDocumentCommand \mjcircnum { m }
+  {
+    \tl_set:Nx \l_tmpa_tl {#1}
+    \tl_trim_spaces:N \l_tmpa_tl
+    \str_case:VnF \l_tmpa_tl
+      {
+        {1}{\textcircled{\footnotesize 1}} {2}{\textcircled{\footnotesize 2}}
+        {3}{\textcircled{\footnotesize 3}} {4}{\textcircled{\footnotesize 4}}
+        {5}{\textcircled{\footnotesize 5}} {6}{\textcircled{\footnotesize 6}}
+        {7}{\textcircled{\footnotesize 7}} {8}{\textcircled{\footnotesize 8}}
+        {9}{\textcircled{\footnotesize 9}}
+      }
+      { \msg_error:nnn {mahjongkit} {api/invalid-circnum} {#1} }
+  }
+\msg_new:nnn {mahjongkit} {api/invalid-circnum}
+  { Invalid~argument~'#1'~for~mjcircnum~(expected~1--9) }
+
+
+\NewDocumentCommand \mjminus {}
+  { \__mahjongkitrecord_filltriangle: }
+\cs_new_protected:Npn \__mahjongkitrecord_stick_render:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        {100}   { \includegraphics[page=5]{mahjongkit-sticks.pdf} }
+        {500}   { \includegraphics[page=4]{mahjongkit-sticks.pdf} }
+        {1k}    { \includegraphics[page=3]{mahjongkit-sticks.pdf} }
+        {1000}  { \includegraphics[page=3]{mahjongkit-sticks.pdf} }
+        {5k}    { \includegraphics[page=2]{mahjongkit-sticks.pdf} }
+        {5000}  { \includegraphics[page=2]{mahjongkit-sticks.pdf} }
+        {10k}   { \includegraphics[page=1]{mahjongkit-sticks.pdf} }
+        {10000} { \includegraphics[page=1]{mahjongkit-sticks.pdf} }
+        {heaven} { \includegraphics[page=6]{mahjongkit-sticks.pdf} }
+        {earth}  { \includegraphics[page=7]{mahjongkit-sticks.pdf} }
+        {human}  { \includegraphics[page=8]{mahjongkit-sticks.pdf} }
+        {goose}  { \includegraphics[page=9]{mahjongkit-sticks.pdf} }
+      }
+      { \msg_warning:nnn {mahjongkit} {invalid-stick} {#1} }
+  }
+\msg_new:nnn {mahjongkit} {invalid-stick}
+  {
+  Unknown~stick~denomination:~'#1'~(expected~100,~500,
+  ~1k/1000,~5k/5000,~10k/10000,~heaven,~earth,~human,
+  ~or~goose)
+  }
+\NewDocumentCommand \mjstick { m }
+  {
+    \tl_set:Nn \l_tmpa_tl {#1}
+    \tl_trim_spaces:N \l_tmpa_tl
+    \exp_args:NV \__mahjongkitrecord_stick_render:n \l_tmpa_tl
+  }
+\cs_new_protected:Npn \__mahjongkitrecord_sticks:n #1
+  {
+    \bool_set_true:N \l_tmpa_bool
+    \clist_map_inline:nn {#1}
+      {
+        \bool_if:NF \l_tmpa_bool { \par }
+        \bool_set_false:N \l_tmpa_bool
+        \tl_set:Nn \l_tmpa_tl {##1}
+        \tl_trim_spaces:N \l_tmpa_tl
+        \exp_args:NV \__mahjongkitrecord_stick_render:n \l_tmpa_tl
+      }
+  }
+\NewDocumentCommand \mjsticks { m }
+  { \__mahjongkitrecord_sticks:n {#1} }
+\cs_new_protected:Npn \__mahjongkitrecord_wind_render:n #1
+  {
+    % \baselineskip can be zero inside a tabular cell; fall back to the
+    % current font's em so the wind plate does not expand to its raw PDF
+    % page size in that case.
+    \dim_set:Nn \l_tmpa_dim { 1.2 \baselineskip }
+    \dim_compare:nNnT { \l_tmpa_dim } < { 1pt }
+      { \dim_set:Nn \l_tmpa_dim { 1.2 em } }
+    \str_case:nnF {#1}
+      {
+        {E} { \includegraphics[height=\l_tmpa_dim,
+        page=1]{mahjongkit-wind-markers.pdf} }
+        {S} { \includegraphics[height=\l_tmpa_dim,
+        page=2]{mahjongkit-wind-markers.pdf} }
+        {W} { \includegraphics[height=\l_tmpa_dim,
+        page=3]{mahjongkit-wind-markers.pdf} }
+        {N} { \includegraphics[height=\l_tmpa_dim,
+        page=4]{mahjongkit-wind-markers.pdf} }
+      }
+      { \msg_warning:nnn {mahjongkit} {invalid-wind} {#1} }
+  }
+\NewDocumentCommand \mjwind { m }
+  {
+    \tl_set:Nn \l_tmpa_tl {#1}
+    \tl_trim_spaces:N \l_tmpa_tl
+    \exp_args:NV \__mahjongkitrecord_wind_render:n \l_tmpa_tl
+  }
+\msg_new:nnn {mahjongkit} {invalid-wind}
+  { Unknown~wind~direction:~'#1'~(expected~E,~S,~W,~or~N) }
+
+
+\prop_new:N \g__mahjongkitrecord_names_prop
+\prop_gset_from_keyval:Nn \g__mahjongkitrecord_names_prop
+  {
+    deal     = Deal,
+    draw     = Draw,
+    discard  = Discard,
+    final    = Final,
+    chii     = Chii,
+    pon      = Pon,
+    kan      = Kan,
+    ron      = Ron,
+    riichi   = Riichi,
+    tsumo    = Tsumo,
+  }
+\clist_const:Nn \c__mahjongkitrecord_record_name_keys_clist
+  { deal, draw, discard, final, chii, pon, kan, tsumo, ron, riichi }
+
+
+\cs_new_protected:Npn \__mahjongkitrecord_get_name:n #1
+  {
+    \__mahjongkit_localised_name:Nn \g__mahjongkitrecord_names_prop {#1}
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkitrecord_get_symbol:nn #1#2
+  {
+    \prop_if_in:NnTF \g__mahjongkitrecord_symbols_prop {#1}
+      { \prop_item:Nn \g__mahjongkitrecord_symbols_prop {#1} }
+      {#2}
+  }
+
+
+\NewDocumentCommand \mjsetrecordnames { m }
+  {
+    % Put, not set: omitted keys must keep their current/default value.
+    % Validate keys so a typo warns instead of silently creating a dead entry.
+    \__mahjongkit_localisation_put:NNnn \g__mahjongkitrecord_names_prop
+      \c__mahjongkitrecord_record_name_keys_clist {record~names} {#1}
+  }
+
+
+\prop_new:N \g__mahjongkitrecord_symbols_prop
+\clist_const:Nn \c__mahjongkitrecord_record_mark_keys_clist
+  {
+    dealt-in, tenpai, tenpai-declined, one-shanten, two-shanten,
+    tsumogiri, blank,
+  }
+
+
+\NewDocumentCommand \mjsetrecordmarks { m }
+  {
+    % Put, not set: a second call must not lose marks from the first.
+    % Validate keys so a typo warns instead of silently creating a dead entry.
+    \__mahjongkit_localisation_put:NNnn \g__mahjongkitrecord_symbols_prop
+      \c__mahjongkitrecord_record_mark_keys_clist {record~marks} {#1}
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkitrecord_make_mark:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        % Draw / deal actions (uppercase)
+        {C}   { \__mahjongkitrecord_get_name:n {chii}   }
+        {P}   { \__mahjongkitrecord_get_name:n {pon}    }
+        {K}   { \__mahjongkitrecord_get_name:n {kan}    }
+        {R}   { \__mahjongkitrecord_get_name:n {ron}    }
+        {T}   { \__mahjongkitrecord_get_name:n {tsumo}  }
+        {V}   { \__mahjongkitrecord_get_symbol:nn {tsumogiri}
+                { \__mahjongkitrecord_downarrow: } }
+        {_}   { \__mahjongkitrecord_get_symbol:nn {blank}
+                { \phantom{\mjtiles[3ex]{1m}} } }
+        % Discard actions (lowercase)
+        {x}   { \__mahjongkitrecord_get_symbol:nn {dealt-in}
+                { \__mahjongkitrecord_xmark: } }
+        {t}   { \__mahjongkitrecord_get_symbol:nn {tenpai}
+                { \__mahjongkitrecord_triangle: } }
+        {td}  { \__mahjongkitrecord_get_symbol:nn {tenpai-declined}
+                { \__mahjongkitrecord_triangle:\__mahjongkitrecord_starl: } }
+        {t1}  { \__mahjongkitrecord_get_symbol:nn {one-shanten}
+                { \__mahjongkitrecord_starl: } }
+        {t2}  { \__mahjongkitrecord_get_symbol:nn {two-shanten}
+                { \__mahjongkitrecord_starl:\__mahjongkitrecord_starl: } }
+        {ri}  { \__mahjongkitrecord_get_name:n {riichi} }
+      }
+      { \msg_warning:nnn {mahjongkit} {record/unknown-mark} {#1} }
+  }
+\cs_generate_variant:Nn \__mahjongkitrecord_make_mark:n { V }
+\msg_new:nnn {mahjongkit} {record/unknown-mark}
+  { Unknown~record~mark~code~'#1' }
+\msg_new:nnn {mahjongkit} {moves/adjusted-maxcols}
+  { moves:~maxcols~#1~is~too~small;~using~#2~columns }
+
+
+\NewDocumentCommand \mjrecordmark { m }
+  {
+    \tl_set:Nn \l_tmpa_tl {#1}
+    \tl_trim_spaces:N \l_tmpa_tl
+    \exp_args:NV \__mahjongkitrecord_make_mark:n \l_tmpa_tl
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkitrecord_mjt_expand:n #1
+  { \mjtiles[ \l__mahjongkitrecord_record_tile_height_dim ]{#1} }
+\cs_generate_variant:Nn \__mahjongkitrecord_mjt_expand:n { V }
+
+
+\tl_new:N \l__mahjongkitrecord_move_remainder_tl
+
+
+
+\cs_new_protected:Npn \__mahjongkitrecord_parse_move:n #1
+  {
+    &
+    \tl_set:Nn \l__mahjongkitrecord_move_remainder_tl {#1}
+    \regex_replace_once:nnN { \A (C|P|K|R|ri|T|x|td|t[12]?) @ }
+      {} \l__mahjongkitrecord_move_remainder_tl
+    \str_case:VnF \l__mahjongkitrecord_move_remainder_tl
+      {
+        {V} { \__mahjongkitrecord_get_symbol:nn {tsumogiri} { \__mahjongkitrecord_downarrow: } }
+        {_} { \__mahjongkitrecord_get_symbol:nn {blank}
+                { \phantom{\mjtiles[ \l__mahjongkitrecord_record_tile_height_dim ]{1m}} } }
+      }
+      { \__mahjongkitrecord_mjt_expand:V \l__mahjongkitrecord_move_remainder_tl }
+  }
+
+
+
+\cs_new_protected:Npn \__mahjongkitrecord_parse_mark:n #1
+  {
+    &
+    \regex_extract_once:nnN { \A (C|P|K|R|ri|T|x|td|t[12]?) @ } {#1}
+    \l_tmpa_seq
+    \seq_if_empty:NF \l_tmpa_seq
+      {
+        \tl_set:Nx \l_tmpa_tl { \seq_item:Nn \l_tmpa_seq { 2 } }
+        { \footnotesize \__mahjongkitrecord_make_mark:V \l_tmpa_tl }
+      }
+  }
+
+
+
+\tl_new:N  \l__mahjongkitrecord_init_hand_tl
+\tl_new:N  \l__mahjongkitrecord_final_hand_tl
+\seq_new:N \l__mahjongkitrecord_draw_seq
+\seq_new:N \l__mahjongkitrecord_discard_seq
+\dim_new:N  \l__mahjongkitrecord_record_tile_height_dim
+\dim_new:N  \l__mahjongkitrecord_record_tile_width_dim
+\int_new:N  \l__mahjongkitrecord_maxcols_int
+\int_set:Nn \l__mahjongkitrecord_maxcols_int {20}
+\clist_new:N \l__mahjongkitrecord_turn_markers_clist
+\clist_set:Nn \l__mahjongkitrecord_turn_markers_clist {6, 12, 18}
+
+
+\keys_define:nn { mahjongkitrecord / moves / display }
+  {
+    tile-height   .dim_set:N = \l__mahjongkitrecord_record_tile_height_dim,
+    maxcols       .int_set:N = \l__mahjongkitrecord_maxcols_int,
+    turn-markers .clist_set:N = \l__mahjongkitrecord_turn_markers_clist,
+    unknown .code:n =
+      { \msg_error:nnx {mahjongkit} {api/unknown-key} {#1} },
+  }
+\keys_define:nn { mahjongkitrecord / moves / data }
+  {
+    init      .code:n    = \tl_set:Nn \l__mahjongkitrecord_init_hand_tl
+                             { \mjtiles[ \l__mahjongkitrecord_record_tile_height_dim
+                             ]{#1} },
+    draw      .code:n = {
+                           \__mahjongkit_split_quoted:nNn {,}
+                             \l__mahjongkitrecord_draw_seq {#1}
+                         },
+    discard   .code:n = {
+                           \__mahjongkit_split_quoted:nNn {,}
+                             \l__mahjongkitrecord_discard_seq {#1}
+                         },
+    final     .code:n    = \tl_set:Nn \l__mahjongkitrecord_final_hand_tl
+                             { \mjtiles[ \l__mahjongkitrecord_record_tile_height_dim
+                             ]{#1} },
+    unknown .code:n =
+      { \msg_error:nnx {mahjongkit} {api/unknown-key} {#1} },
+  }
+
+
+\cs_new_protected:Npn \__mahjongkitrecord_make_mjmoves:
+  {
+    \renewcommand{\arraystretch}{0.5}
+    \setlength{\tabcolsep}{1pt}
+    \begin{tabular}[t]
+      {
+        >{\footnotesize}c<{\hspace{1em}}
+         *{\int_use:N \l__mahjongkitrecord_maxcols_int}
+           {
+             >{\centering\arraybackslash}
+               p{ \l__mahjongkitrecord_record_tile_width_dim + 1pt }
+           }
+      }
+      \__mahjongkitrecord_get_name:n {deal}
+        & \multicolumn{\int_use:N
+        \l__mahjongkitrecord_maxcols_int}{l}{\l__mahjongkitrecord_init_hand_tl} \\
+      \rule{1em}{0pt} \\
+      \seq_map_function:NN \l__mahjongkitrecord_draw_seq \__mahjongkitrecord_parse_mark:n \\
+      \__mahjongkitrecord_get_name:n {draw}
+        \seq_map_function:NN \l__mahjongkitrecord_draw_seq \__mahjongkitrecord_parse_move:n \\
+      \__mahjongkitrecord_build_marker_row: \\
+      \__mahjongkitrecord_get_name:n {discard}
+        \seq_map_function:NN \l__mahjongkitrecord_discard_seq \__mahjongkitrecord_parse_move:n \\
+      \seq_map_function:NN \l__mahjongkitrecord_discard_seq \__mahjongkitrecord_parse_mark:n \\
+      \rule{1em}{0pt} \\
+      \__mahjongkitrecord_get_name:n {final}
+        & \multicolumn{\int_use:N
+        \l__mahjongkitrecord_maxcols_int}{l}{\l__mahjongkitrecord_final_hand_tl} \\
+    \end{tabular}
+    \renewcommand{\arraystretch}{1}
+  }
+
+
+\cs_new_protected:Npn \__mahjongkitrecord_build_marker_row:
+  {
+    \tl_set:Nn \l_tmpa_tl { \rule{0pt}{1em} }
+    \int_step_inline:nn { \l__mahjongkitrecord_maxcols_int }
+      {
+        \tl_put_right:Nn \l_tmpa_tl { & }
+        \clist_if_in:NnT \l__mahjongkitrecord_turn_markers_clist {##1}
+          {
+            \tl_put_right:Nx \l_tmpa_tl
+              {
+                { \exp_not:n { \footnotesize ##1 } }
+              }
+          }
+      }
+    \tl_use:N \l_tmpa_tl
+  }
+
+
+
+\NewDocumentCommand \mjmoves { O{} m }
+  {
+    \group_begin:
+    \dim_set:Nn \l__mahjongkitrecord_record_tile_height_dim {5ex}
+    \int_set:Nn \l__mahjongkitrecord_maxcols_int {20}
+    \clist_set:Nn \l__mahjongkitrecord_turn_markers_clist {6, 12, 18}
+    \tl_clear:N \l__mahjongkitrecord_init_hand_tl
+    \tl_clear:N \l__mahjongkitrecord_final_hand_tl
+    \seq_clear:N \l__mahjongkitrecord_draw_seq
+    \seq_clear:N \l__mahjongkitrecord_discard_seq
+    \keys_set:nn { mahjongkitrecord / moves / display } {#1}
+    % Use the active tile set's aspect ratio, exactly as \mjtiles does.
+    \tl_if_empty:NTF \l__mahjongkit_current_aspect_ratio_tl
+      {
+        \dim_set:Nn \l__mahjongkitrecord_record_tile_width_dim
+          { \l__mahjongkitrecord_record_tile_height_dim * \__mahjongkit_aspect_ratio: }
+      }
+      {
+        \dim_set:Nn \l__mahjongkitrecord_record_tile_width_dim
+          {
+            \fp_to_dim:n
+              {
+                \dim_to_fp:n { \l__mahjongkitrecord_record_tile_height_dim }
+                * \l__mahjongkit_current_aspect_ratio_tl
+              }
+          }
+      }
+    \keys_set:nn { mahjongkitrecord / moves / data } {#2}
+    % Keep the tabular well formed if the data is wider than maxcols
+    % (this used to surface as a low-level 'Extra alignment tab' error).
+    \int_set:Nn \l_tmpa_int {1}
+    \int_compare:nNnT { \seq_count:N \l__mahjongkitrecord_draw_seq } > \l_tmpa_int
+      { \int_set:Nn \l_tmpa_int { \seq_count:N \l__mahjongkitrecord_draw_seq } }
+    \int_compare:nNnT { \seq_count:N \l__mahjongkitrecord_discard_seq } > \l_tmpa_int
+      { \int_set:Nn \l_tmpa_int { \seq_count:N \l__mahjongkitrecord_discard_seq } }
+    \int_compare:nNnT \l__mahjongkitrecord_maxcols_int < \l_tmpa_int
+      {
+        \msg_warning:nnxx {mahjongkit} {moves/adjusted-maxcols}
+          { \int_use:N \l__mahjongkitrecord_maxcols_int } { \int_use:N \l_tmpa_int }
+        \int_set_eq:NN \l__mahjongkitrecord_maxcols_int \l_tmpa_int
+      }
+    \__mahjongkitrecord_make_mjmoves:
+    \group_end:
+  }
+
+
+
+
+\dim_new:N \l__mjtopview_tile_h_dim
+\dim_new:N \l__mjtopview_tile_w_dim
+\dim_new:N \l__mjtopview_river_gap_dim
+\dim_new:N \l__mjtopview_meld_gap_dim
+\dim_new:N \l__mjtopview_core_gap_dim
+\dim_new:N \l__mjtopview_pad_dim
+\dim_new:N \l__mjtopview_dora_h_dim
+\dim_new:N \l__mjtopview_center_w_dim
+\dim_new:N \l__mjtopview_stick_len_dim
+\box_new:N \l__mjtopview_stick_box
+\dim_new:N \l__mjtopview_stick_t_dim
+\dim_new:N \l__mjtopview_stick_gap_dim
+\box_new:N \l__mjtopview_top_box
+\box_new:N \l__mjtopview_bottom_box
+\box_new:N \l__mjtopview_left_box
+\box_new:N \l__mjtopview_right_box
+\dim_new:N \l__mjtopview_center_side_dim
+\dim_new:N \l__mjtopview_half_dim
+\box_new:N \l__mjtopview_center_text_nat_box
+\box_new:N \l__mjtopview_center_text_box
+\box_new:N \l__mjtopview_center_dora_box
+\box_new:N \l__mjtopview_center_ura_box
+\box_new:N \l__mjtopview_center_top_deposit_box
+\box_new:N \l__mjtopview_center_bottom_deposit_box
+\box_new:N \l__mjtopview_center_stack_box
+\dim_new:N \l__mjtopview_panel_gap_dim
+\dim_new:N \l__mjtopview_stack_band_dim
+\dim_new:N \l__mjtopview_stack_rows_dim
+\dim_new:N \l__mjtopview_stack_wd_dim
+\dim_new:N \l__mjtopview_text_avail_dim
+\bool_new:N \l__mjtopview_panel_measure_bool
+\box_new:N \l__mjtopview_top_river_box
+\box_new:N \l__mjtopview_bottom_river_box
+\box_new:N \l__mjtopview_left_river_box
+\box_new:N \l__mjtopview_right_river_box
+\box_new:N \l__mjtopview_table_box
+\box_new:N \l__mjtopview_top_outer_box
+\box_new:N \l__mjtopview_bottom_outer_box
+\box_new:N \l__mjtopview_left_outer_box
+\box_new:N \l__mjtopview_right_outer_box
+\dim_new:N \l__mjtopview_frame_w_dim
+\dim_new:N \l__mjtopview_table_ht_dim
+\dim_new:N \l__mjtopview_table_wd_dim
+\dim_new:N \l__mjtopview_cx_dim
+\dim_new:N \l__mjtopview_cy_dim
+\dim_new:N \l__mjtopview_outer_gap_dim
+\dim_new:N \l__mjtopview_panel_dim
+\dim_new:N \l__mjtopview_chan_dim
+\dim_new:N \l__mjtopview_hand_thick_dim
+\dim_new:N \l__mjtopview_core_dim
+\dim_new:N \l__mjtopview_side_dim
+\dim_new:N \l__mjtopview_outer_band_dim
+\tl_new:N  \l__mjtopview_table_color_tl
+\tl_new:N  \l__mjtopview_wind_color_tl
+\tl_new:N  \l__mjtopview_text_color_tl
+\tl_new:N  \l__mjtopview_view_tl
+\tl_new:N  \l__mjtopview_round_wind_tl
+\int_new:N \l__mjtopview_round_int
+\tl_new:N  \l__mjtopview_dora_tl
+\tl_new:N  \l__mjtopview_uradora_tl
+\tl_new:N  \l__mjtopview_center_text_tl
+\tl_new:N  \l__mjtopview_round_name_tl
+\tl_new:N  \l__mjtopview_width_tl
+\tl_new:N  \l__mjtopview_scale_tl
+\tl_new:N  \l__mjtopview_bottom_tl
+\tl_new:N  \l__mjtopview_right_tl
+\tl_new:N  \l__mjtopview_top_tl
+\tl_new:N  \l__mjtopview_left_tl
+\int_new:N \l__mjtopview_honba_int
+\int_new:N \l__mjtopview_kyoutaku_int
+\int_new:N \l__mjtopview_total_tiles_int
+\bool_new:N \l__mjtopview_tilebg_bool
+\bool_new:N \l__mjtopview_reveal_bool
+\bool_new:N \l__mjtopview_outer_band_bool
+\prop_new:N \l__mjtopview_players_prop
+\prop_new:N \g__mjtopview_tablenames_prop
+\prop_gset_from_keyval:Nn \g__mjtopview_tablenames_prop
+  {
+    east = East, south = South, west = West, north = North,
+    cont = Cont., bet = Bet, rest = Rest,
+  }
+\clist_const:Nn \c__mjtopview_table_name_keys_clist
+  { east, south, west, north, cont, bet, rest }
+\clist_new:N \l__mjtopview_seats_clist
+\seq_new:N \l__mjtopview_rows_seq
+\seq_new:N \l__mjtopview_groups_seq
+\seq_new:N \l__mjtopview_tokens_seq
+\seq_new:N \l__mjtopview_flat_seq
+\tl_new:N  \l__mjtopview_row_tl
+\int_new:N \l__mjtopview_rowcnt_int
+\tl_new:N  \l__mjtopview_dealer_tl
+\tl_new:N  \l__mjtopview_dealer_seat_tl
+\box_new:N \l__mjtopview_body_box
+\box_new:N \l__mjtopview_marker_box
+\box_new:N \l__mjtopview_rbox
+\box_new:N \l__mjtopview_aux_box
+\dim_new:N \l__mjtopview_marker_h_dim
+\dim_new:N \l__mjtopview_bw_dim
+\dim_new:N \l__mjtopview_inset_dim
+\tl_new:N  \l__mjtopview_cur_hand_tl
+\tl_new:N  \l__mjtopview_cur_melds_tl
+\tl_new:N  \l__mjtopview_cur_river_tl
+\tl_new:N  \l__mjtopview_cur_score_tl
+\tl_new:N  \l__mjtopview_cur_seat_wind_tl
+\tl_new:N  \l__mjtopview_cur_outer_tl
+\tl_new:N  \l__mjtopview_cur_flowers_tl
+\bool_new:N \l__mjtopview_cur_cover_bool
+\bool_new:N \l__mjtopview_count_tiles_bool
+\bool_new:N \l__mjtopview_stick_deposits_bool
+\bool_new:N \l__mjtopview_deposits_bool
+\int_new:N \l__mjtopview_count_int
+\int_new:N \l__mjtopview_digit_int
+\bool_new:N \l__mjtopview_eq_bool
+\bool_new:N \l__mjtopview_cq_bool
+\bool_new:N \l__mjtopview_anno_bool
+\bool_new:N \l__mjtopview_esc_bool
+\bool_new:N \l__mjtopview_three_bool
+\bool_new:N \l__mjtopview_dealer_skip_bool
+\int_new:N \l__mjtopview_players_int
+\bool_new:N \l__mjtopview_cur_reveal_bool
+\bool_new:N \l__mjtopview_cur_riichi_bool
+\int_new:N \l__mjtopview_cur_count_int
+
+
+\msg_new:nnn {mahjongkit} {topview/bad-view}
+  { Unknown~'view'~value~'#1';~assuming~'east'. }
+\msg_new:nnn {mahjongkit} {topview/bad-round-wind}
+  { Unknown~'round-wind'~value~'#1';~assuming~'E'. }
+\msg_new:nnn {mahjongkit} {topview/bad-dealer}
+  { Unknown~'dealer'~value~'#1';~no~dealer~marker~is~drawn. }
+\msg_new:nnn {mahjongkit} {topview/bad-players}
+  { 'players'~must~be~3~or~4~(#1~given);~assuming~4. }
+\msg_new:nnn {mahjongkit} {topview/too-many-indicators}
+  { More~than~five~dora~indicators~(#1~given);~extra~ones~ignored. }
+\msg_new:nnn {mahjongkit} {topview/width-scale}
+  { Both~'width'~and~'scale'~were~given;~'scale'~takes~precedence. }
+\msg_new:nnn {mahjongkit} {topview/seat-label-conflict}
+  { The~seat~is~'#1'~but~its~seat-label~'#2'~names~a~different~wind;~
+    the~label~is~cosmetic~and~the~seat~stays~'#1'~(set~'view'~to~move~it). }
+\msg_new:nnn {mahjongkit} {topview/sanma-empty-seat}
+  { players=3:~a~seat~resolved~to~the~empty~North~position;~
+    its~data~is~ignored. }
+\msg_new:nnn {mahjongkit} {topview/sanma-dealer-empty}
+  { players=3:~the~dealer~resolved~to~the~empty~North~position. }
+
+\cs_new:Npn \__mjtopview_wind_key:n #1
+  {
+    \str_case:nn {#1}
+      {
+        {east}{east} {E}{east} {1z}{east}
+        {south}{south} {S}{south} {2z}{south}
+        {west}{west} {W}{west} {3z}{west}
+        {north}{north} {N}{north} {4z}{north}
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_wind_key:n { V }
+
+\cs_new_protected:Npn \__mjtopview_set_view:n #1
+  {
+    \tl_set:Nx \l_tmpa_tl { \__mjtopview_wind_key:n {#1} }
+    \tl_if_empty:NTF \l_tmpa_tl
+      {
+        \msg_warning:nnn {mahjongkit} {topview/bad-view} {#1}
+        \tl_set:Nn \l__mjtopview_view_tl {east}
+      }
+      { \tl_set_eq:NN \l__mjtopview_view_tl \l_tmpa_tl }
+  }
+
+\cs_new_protected:Npn \__mjtopview_set_round_wind:n #1
+  {
+    \tl_set:Nx \l_tmpa_tl { \__mjtopview_wind_key:n {#1} }
+    \tl_if_empty:NTF \l_tmpa_tl
+      {
+        \msg_warning:nnn {mahjongkit} {topview/bad-round-wind} {#1}
+        \tl_set:Nn \l__mjtopview_round_wind_tl {E}
+      }
+      { \tl_set:Nx \l__mjtopview_round_wind_tl
+          { \__mjtopview_wind_name:n {#1} } }
+  }
+
+\cs_new_protected:Npn \__mjtopview_set_dealer:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        {auto}{\tl_set:Nn \l__mjtopview_dealer_tl {auto}}
+        {self}{\tl_set:Nn \l__mjtopview_dealer_tl {self}}
+        {next}{\tl_set:Nn \l__mjtopview_dealer_tl {next}}
+        {opposite}{\tl_set:Nn \l__mjtopview_dealer_tl {opposite}}
+        {prev}{\tl_set:Nn \l__mjtopview_dealer_tl {prev}}
+        {}{\tl_clear:N \l__mjtopview_dealer_tl}
+      }
+      {
+        \tl_set:Nx \l_tmpa_tl { \__mjtopview_wind_key:n {#1} }
+        \tl_if_empty:NTF \l_tmpa_tl
+          {
+            \msg_warning:nnn {mahjongkit} {topview/bad-dealer} {#1}
+            \tl_clear:N \l__mjtopview_dealer_tl
+          }
+          { \tl_set_eq:NN \l__mjtopview_dealer_tl \l_tmpa_tl }
+      }
+  }
+
+\tl_new:N \l__mjtopview_rel_self_tl
+\tl_new:N \l__mjtopview_rel_next_tl
+\tl_new:N \l__mjtopview_rel_opposite_tl
+\tl_new:N \l__mjtopview_rel_prev_tl
+\keys_define:nn { mjtopview / player }
+  {
+    hand       .tl_set:N   = \l__mjtopview_cur_hand_tl,
+    melds      .tl_set:N   = \l__mjtopview_cur_melds_tl,
+    river      .tl_set:N   = \l__mjtopview_cur_river_tl,
+    score      .tl_set:N   = \l__mjtopview_cur_score_tl,
+    seat-label .tl_set:N   = \l__mjtopview_cur_seat_wind_tl,
+    % Backwards-compatible synonyms (legacy key names).
+    seat-wind  .meta:n     = { seat-label = {#1} },
+    outer-label .tl_set:N  = \l__mjtopview_cur_outer_tl,
+    outer      .meta:n     = { outer-label = {#1} },
+    flowers    .tl_set:N   = \l__mjtopview_cur_flowers_tl,
+    cover      .bool_set:N = \l__mjtopview_cur_cover_bool,
+    reveal     .bool_set:N  = \l__mjtopview_cur_reveal_bool,
+    riichi     .bool_set:N  = \l__mjtopview_cur_riichi_bool,
+    hand-count .int_set:N   = \l__mjtopview_cur_count_int,
+    unknown .code:n =
+      { \msg_error:nnx {mahjongkit} {api/unknown-key} {#1} },
+  }
+\keys_define:nn { mjtopview / table }
+  {
+    view        .code:n      = { \__mjtopview_set_view:n {#1} },
+    tile-height .dim_set:N   = \l__mjtopview_tile_h_dim,
+    tile-set    .code:n      = { \keys_set:nn { mahjongkit } { tile-set = #1 } },
+    tile-bg     .bool_set:N  = \l__mjtopview_tilebg_bool,
+    back-color  .code:n      = { \keys_set:nn { mahjongkit } { back-color = #1 } },
+    back-bg     .code:n      = { \keys_set:nn { mahjongkit } { back-bg = #1 } },
+    table-color .tl_set:N    = \l__mjtopview_table_color_tl,
+    panel-fill  .tl_set:N    = \l__mjtopview_wind_color_tl,
+    panel-text  .tl_set:N    = \l__mjtopview_text_color_tl,
+    % Backwards-compatible synonyms (legacy key names).
+    wind-color  .meta:n      = { panel-fill = {#1} },
+    text-color  .meta:n      = { panel-text = {#1} },
+    dealer        .code:n    = { \__mjtopview_set_dealer:n {#1} },
+    outer-band  .bool_set:N  = \l__mjtopview_outer_band_bool,
+    round-wind  .code:n      = { \__mjtopview_set_round_wind:n {#1} },
+    round       .int_set:N   = \l__mjtopview_round_int,
+    round-name  .tl_set:N    = \l__mjtopview_round_name_tl,
+    honba       .int_set:N   = \l__mjtopview_honba_int,
+    kyoutaku    .int_set:N   = \l__mjtopview_kyoutaku_int,
+    total-tiles .int_set:N   = \l__mjtopview_total_tiles_int,
+    dora        .tl_set:N    = \l__mjtopview_dora_tl,
+    uradora     .tl_set:N    = \l__mjtopview_uradora_tl,
+    center-text .tl_set:N    = \l__mjtopview_center_text_tl,
+    width       .tl_set:N    = \l__mjtopview_width_tl,
+    scale       .tl_set:N    = \l__mjtopview_scale_tl,
+    count-tiles .bool_set:N = \l__mjtopview_count_tiles_bool,
+    deposits    .bool_set:N = \l__mjtopview_deposits_bool,
+    stick-deposits .bool_set:N = \l__mjtopview_stick_deposits_bool,
+    players     .int_set:N  = \l__mjtopview_players_int,
+    self     .tl_set:N = \l__mjtopview_rel_self_tl,
+    next     .tl_set:N = \l__mjtopview_rel_next_tl,
+    opposite .tl_set:N = \l__mjtopview_rel_opposite_tl,
+    prev     .tl_set:N = \l__mjtopview_rel_prev_tl,
+    unknown .code:n =
+      { \msg_error:nnx {mahjongkit} {api/unknown-key} {#1} },
+  }
+
+\cs_new_protected:Npn \__mjtopview_init_players:
+  {
+    \clist_map_inline:nn {east,south,west,north}
+      {
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-hand}   {}
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-melds}  {}
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-river}  {}
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-score}  {}
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-seat-label} {}
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-outer}  {}
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-flowers} {}
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-cover}   {}
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-count}  {13}
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-reveal} {}
+        \prop_put:Nnn \l__mjtopview_players_prop {##1-riichi} {}
+      }
+  }
+
+\cs_new_protected:Npn \__mjtopview_wind_at_offset:n #1
+  {
+    \clist_set:Nn \l_tmpa_clist {east,south,west,north}
+    \int_zero:N \l_tmpa_int
+    \int_zero:N \l_tmpb_int
+    % Match the literal list entries (not an unexpanded \cs{clist_item:Nn}),
+    % otherwise the comparison never succeeds and the view falls back to east.
+    \clist_map_inline:nn {east,south,west,north}
+      {
+        \int_incr:N \l_tmpb_int
+        \tl_if_eq:NnT \l__mjtopview_view_tl {##1}
+          { \int_set_eq:NN \l_tmpa_int \l_tmpb_int }
+      }
+    \int_compare:nNnT \l_tmpa_int = {0} { \int_set:Nn \l_tmpa_int {1} }
+    \int_set:Nn \l_tmpa_int
+      { \int_mod:nn { \l_tmpa_int + #1 - 1 } {4} + 1 }
+    \tl_set:Nx \l_tmpa_tl
+      { \clist_item:Nn \l_tmpa_clist { \int_use:N \l_tmpa_int } }
+  }
+\cs_new_protected:Npn \__mjtopview_set_player_rel:nn #1#2
+  {
+    \__mjtopview_wind_at_offset:n {#1}
+    % In sanma the North seat is empty: warn and drop its data rather than
+    % storing it, which would put a riichi stick and outer label on it.
+    \bool_if:NTF \l__mjtopview_three_bool
+      {
+        \tl_if_eq:NnTF \l_tmpa_tl {north}
+          { \msg_warning:nn {mahjongkit} {topview/sanma-empty-seat} }
+          { \exp_args:NV \__mjtopview_set_player:nn \l_tmpa_tl {#2} }
+      }
+      { \exp_args:NV \__mjtopview_set_player:nn \l_tmpa_tl {#2} }
+  }
+\cs_new_protected:Npn \__mjtopview_set_player:nn #1#2
+  {
+    \tl_clear:N \l__mjtopview_cur_hand_tl
+    \tl_clear:N \l__mjtopview_cur_melds_tl
+    \tl_clear:N \l__mjtopview_cur_river_tl
+    \tl_clear:N \l__mjtopview_cur_score_tl
+    \tl_clear:N \l__mjtopview_cur_seat_wind_tl
+    \tl_clear:N \l__mjtopview_cur_outer_tl
+    \tl_clear:N \l__mjtopview_cur_flowers_tl
+    \bool_set_false:N \l__mjtopview_cur_cover_bool
+    \bool_set_false:N \l__mjtopview_cur_reveal_bool
+    \bool_set_false:N \l__mjtopview_cur_riichi_bool
+    \int_set:Nn \l__mjtopview_cur_count_int {13}
+    \keys_set:nn { mjtopview / player } {#2}
+    % seat-label is optional: leaving it empty (or setting it to 'auto' /
+    % 'default') uses the computed default -- the seat's own wind.
+    \tl_if_eq:NnT \l__mjtopview_cur_seat_wind_tl {auto}
+      { \tl_clear:N \l__mjtopview_cur_seat_wind_tl }
+    \tl_if_eq:NnT \l__mjtopview_cur_seat_wind_tl {default}
+      { \tl_clear:N \l__mjtopview_cur_seat_wind_tl }
+    % A seat label that names a wind different from this seat's actual wind
+    % (which comes from 'view') is almost certainly a mistake: the label only
+    % changes what is printed in the panel, never where the seat sits.
+    \tl_set:Nx \l_tmpa_tl { \__mjtopview_wind_key:V \l__mjtopview_cur_seat_wind_tl }
+    \tl_if_empty:NF \l_tmpa_tl
+      {
+        \tl_if_eq:NnF \l_tmpa_tl {#1}
+          {
+            \msg_warning:nnxx {mahjongkit} {topview/seat-label-conflict}
+              {#1} { \l__mjtopview_cur_seat_wind_tl }
+          }
+      }
+    % Allow one combined hand field: <concealed>//<melds>, where "//" is
+    % mahjongkit's hand--meld separator and the melds are ";"-separated groups.
+    % Split only outside annotation quotes so "a//b"1m stays one tile.
+    \__mahjongkit_split_quoted_dslash:NV \l_tmpa_seq \l__mjtopview_cur_hand_tl
+    \int_compare:nNnT { \seq_count:N \l_tmpa_seq } > {1}
+      {
+        \tl_set:Nx \l__mjtopview_cur_hand_tl  { \seq_item:Nn \l_tmpa_seq {1} }
+        \tl_set:Nx \l__mjtopview_cur_melds_tl { \seq_item:Nn \l_tmpa_seq {2} }
+      }
+    \prop_put:NnV \l__mjtopview_players_prop {#1-hand}  \l__mjtopview_cur_hand_tl
+    \prop_put:NnV \l__mjtopview_players_prop {#1-melds} \l__mjtopview_cur_melds_tl
+    \prop_put:NnV \l__mjtopview_players_prop {#1-river} \l__mjtopview_cur_river_tl
+    \prop_put:NnV \l__mjtopview_players_prop {#1-score} \l__mjtopview_cur_score_tl
+    \prop_put:NnV \l__mjtopview_players_prop {#1-seat-label}  \l__mjtopview_cur_seat_wind_tl
+    \prop_put:NnV \l__mjtopview_players_prop {#1-outer} \l__mjtopview_cur_outer_tl
+    \prop_put:NnV \l__mjtopview_players_prop {#1-flowers} \l__mjtopview_cur_flowers_tl
+    \prop_put:Nnx \l__mjtopview_players_prop {#1-cover} { \bool_if:NT
+    \l__mjtopview_cur_cover_bool {true} }
+    \prop_put:Nnx \l__mjtopview_players_prop {#1-count}
+      { \int_use:N \l__mjtopview_cur_count_int }
+    \prop_put:Nnx \l__mjtopview_players_prop {#1-reveal}
+      { \bool_if:NT \l__mjtopview_cur_reveal_bool {true} }
+    \prop_put:Nnx \l__mjtopview_players_prop {#1-riichi}
+      { \bool_if:NT \l__mjtopview_cur_riichi_bool {true} }
+  }
+
+
+\cs_new_protected:Npn \__mjtopview_tiles_at:nn #1#2
+  {
+    \tl_set:Nn \l_tmpb_tl {#2}
+    \exp_args:NnV \__mahjongkit_tiles:nn {#1} \l_tmpb_tl
+  }
+\cs_generate_variant:Nn \__mjtopview_tiles_at:nn { nV }
+
+\cs_new_protected:Npn \__mjtopview_backs_at:nn #1#2
+  {
+    \tl_set:Nx \l_tmpa_tl { \prg_replicate:nn {#2} {X} }
+    \exp_args:NnV \__mahjongkit_tiles:nn {#1} \l_tmpa_tl
+  }
+\cs_generate_variant:Nn \__mjtopview_backs_at:nn { nV }
+
+\cs_new:Npn \__mjtopview_wind_tile:n #1
+  {
+    \str_case:nn {#1}
+      {
+        {east}{1z} {south}{2z} {west}{3z} {north}{4z}
+        {E}{1z} {S}{2z} {W}{3z} {N}{4z}
+        {1z}{1z} {2z}{2z} {3z}{3z} {4z}{4z}
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_wind_tile:n { V }
+
+\cs_new:Npn \__mjtopview_wind_name:n #1
+  {
+    \str_case:nn {#1}
+      {
+        {east}{E} {south}{S} {west}{W} {north}{N}
+        {E}{E} {S}{S} {W}{W} {N}{N}
+        {1z}{E} {2z}{S} {3z}{W} {4z}{N}
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_wind_name:n { V }
+
+\cs_new_protected:Npn \__mjtopview_hand_only_box:nn #1#2
+  {
+    \hbox
+      {
+        \prop_get:NnN \l__mjtopview_players_prop {#1-reveal} \l_tmpb_tl
+        \bool_set_false:N \l__mjtopview_reveal_bool
+        \tl_if_eq:NnT \l_tmpb_tl {true}
+          { \bool_set_true:N \l__mjtopview_reveal_bool }
+        \bool_if:nT {#2} { \bool_set_true:N \l__mjtopview_reveal_bool }
+        \bool_if:NTF \l__mjtopview_reveal_bool
+          {
+            \prop_get:NnN \l__mjtopview_players_prop {#1-hand} \l_tmpa_tl
+            \prop_get:NnN \l__mjtopview_players_prop {#1-cover} \l_tmpb_tl
+            \tl_if_eq:NnTF \l_tmpb_tl {true}
+              {
+                \tl_clear:N \l_tmpc_tl
+                \tl_put_right:Nn \l_tmpc_tl {<}
+                \tl_put_right:NV \l_tmpc_tl \l_tmpa_tl
+                \tl_put_right:Nn \l_tmpc_tl {>}
+                \__mjtopview_tiles_at:nV { \l__mjtopview_tile_h_dim } \l_tmpc_tl
+              }
+              { \__mjtopview_tiles_at:nV { \l__mjtopview_tile_h_dim } \l_tmpa_tl }
+          }
+          {
+            \prop_get:NnN \l__mjtopview_players_prop {#1-count} \l_tmpa_tl
+            \__mjtopview_backs_at:nV { \l__mjtopview_tile_h_dim } \l_tmpa_tl
+          }
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_hand_only_box:nn { Vn }
+
+\cs_new_protected:Npn \__mjtopview_melds_box:n #1
+  {
+    \prop_get:NnN \l__mjtopview_players_prop {#1-melds} \l_tmpa_tl
+    \tl_if_empty:NF \l_tmpa_tl
+      {
+        % Split on ";" and "," outside annotation quotes.
+        \__mahjongkit_split_quoted:nNV {;} \l__mjtopview_groups_seq \l_tmpa_tl
+        \seq_clear:N \l__mjtopview_flat_seq
+        \seq_map_inline:Nn \l__mjtopview_groups_seq
+          {
+            \__mahjongkit_split_quoted:nNn {,} \l__mjtopview_tokens_seq {##1}
+            \seq_map_inline:Nn \l__mjtopview_tokens_seq
+              { \seq_put_right:Nn \l__mjtopview_flat_seq {####1} }
+          }
+        \int_zero:N \l_tmpa_int
+        \seq_map_inline:Nn \l__mjtopview_flat_seq
+          {
+            \int_incr:N \l_tmpa_int
+            \int_compare:nNnT { \l_tmpa_int } > { 1 }
+              { \hspace{\l__mjtopview_meld_gap_dim} }
+            \__mjtopview_tiles_at:nn { \l__mjtopview_tile_h_dim } {##1}
+          }
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_melds_box:n { V }
+
+\cs_new_protected:Npn \__mjtopview_hand_box:nn #1#2
+  {
+    \hbox
+      {
+        \prop_get:NnN \l__mjtopview_players_prop {#1-melds} \l_tmpa_tl
+        \tl_if_empty:NTF \l_tmpa_tl
+          { \__mjtopview_hand_only_box:nn {#1}{#2} }
+          {
+            \__mjtopview_hand_only_box:nn {#1}{#2}
+            \hspace{\l__mjtopview_meld_gap_dim}
+            \__mjtopview_melds_box:n {#1}
+          }
+        \prop_get:NnN \l__mjtopview_players_prop {#1-flowers} \l_tmpc_tl
+        \tl_if_empty:NF \l_tmpc_tl
+          {
+            \hspace{\l__mjtopview_meld_gap_dim}
+            \__mjtopview_tiles_at:nV { \l__mjtopview_tile_h_dim } \l_tmpc_tl
+          }
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_hand_box:nn { Vn }
+
+\cs_new_protected:Npn \__mjtopview_river_push_row:
+  {
+    % Three rows of six entries hold the legal maximum of eighteen
+    % discards.  Anything beyond that joins the final row, so a stray
+    % \texttt{|} group can never push the river outside the fixed
+    % content-independent table body.
+    \int_compare:nNnTF { \seq_count:N \l__mjtopview_rows_seq } < {3}
+      { \seq_put_right:NV \l__mjtopview_rows_seq \l__mjtopview_row_tl }
+      {
+        \seq_pop_right:NN \l__mjtopview_rows_seq \l_tmpa_tl
+        \tl_put_right:NV \l_tmpa_tl \l__mjtopview_row_tl
+        \seq_put_right:NV \l__mjtopview_rows_seq \l_tmpa_tl
+      }
+    \tl_clear:N \l__mjtopview_row_tl
+    \int_zero:N \l__mjtopview_rowcnt_int
+  }
+
+\cs_new_protected:Npn \__mjtopview_river_box:nn #1#2
+  {
+    \prop_get:NnN \l__mjtopview_players_prop {#1-river} \l_tmpa_tl
+    % Rescan with an ordinary | so an active bar (l3doc short verbs)
+    % still acts as a row separator, matching \mjriver.
+    \exp_args:NnnV \tl_set_rescan:Nnn \l_tmpb_tl
+      { \char_set_catcode_other:n { 124 } } \l_tmpa_tl
+    \seq_clear:N \l__mjtopview_rows_seq
+    \__mahjongkit_split_quoted:nNV {|} \l__mjtopview_groups_seq \l_tmpb_tl
+    \seq_map_inline:Nn \l__mjtopview_groups_seq
+      {
+        \__mahjongkit_split_quoted:nNn {,} \l__mjtopview_tokens_seq {##1}
+        \int_zero:N \l__mjtopview_rowcnt_int
+        \tl_clear:N \l__mjtopview_row_tl
+        \seq_map_inline:Nn \l__mjtopview_tokens_seq
+          {
+            \tl_set:Nn \l_tmpb_tl {####1}
+            \tl_trim_spaces:N \l_tmpb_tl
+            \tl_if_empty:NF \l_tmpb_tl
+              {
+                \int_incr:N \l__mjtopview_rowcnt_int
+                \tl_put_right:NV \l__mjtopview_row_tl \l_tmpb_tl
+                \int_compare:nNnT \l__mjtopview_rowcnt_int = {6}
+                  { \__mjtopview_river_push_row: }
+              }
+          }
+        \tl_if_empty:NF \l__mjtopview_row_tl
+          { \__mjtopview_river_push_row: }
+      }
+    \rotatebox[origin=c]{#2}
+      {
+        \vbox
+          {
+            \offinterlineskip
+            \seq_map_indexed_inline:Nn \l__mjtopview_rows_seq
+              {
+                \int_compare:nNnF {##1} = {1}
+                  { \vskip \l__mjtopview_river_gap_dim }
+                \hbox
+                  { \__mjtopview_tiles_at:nn { \l__mjtopview_tile_h_dim } {##2} }
+              }
+          }
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_river_box:nn { Vn }
+
+
+\cs_new_protected:Npn \__mjtopview_cnt_flush:
+  {
+    \tl_if_empty:NF \l__mjtopview_cnt_up_tl
+      {
+        % Each uppercase letter stands for one named tile; a run like ESWN
+        % is four tiles, not one (used to undercount by the run length - 1).
+        \int_add:Nn \l__mjtopview_count_int { \tl_count:N \l__mjtopview_cnt_up_tl }
+        \bool_if:NT \l__mjtopview_eq_bool
+          { \int_incr:N \l__mjtopview_count_int \bool_set_false:N \l__mjtopview_eq_bool }
+        \bool_if:NT \l__mjtopview_cq_bool
+          { \int_add:Nn \l__mjtopview_count_int {3} \bool_set_false:N
+          \l__mjtopview_cq_bool }
+        \tl_clear:N \l__mjtopview_cnt_up_tl
+      }
+  }
+
+\cs_new_protected:Npn \__mjtopview_cnt_group:
+  {
+    \int_add:Nn \l__mjtopview_count_int { \l__mjtopview_digit_int }
+    \int_zero:N \l__mjtopview_digit_int
+    \bool_if:NT \l__mjtopview_eq_bool
+      { \int_incr:N \l__mjtopview_count_int \bool_set_false:N \l__mjtopview_eq_bool }
+    \bool_if:NT \l__mjtopview_cq_bool
+      { \int_add:Nn \l__mjtopview_count_int {3} \bool_set_false:N \l__mjtopview_cq_bool }
+  }
+
+\cs_new_protected:Npn \__mjtopview_count_tiles:n #1
+  {
+    % Every field is counted independently: an unclosed quote or a digit
+    % without a suit must not leak into the following hand/meld/river field.
+    \bool_set_false:N \l__mjtopview_anno_bool
+    \bool_set_false:N \l__mjtopview_esc_bool
+    \bool_set_false:N \l__mjtopview_eq_bool
+    \bool_set_false:N \l__mjtopview_cq_bool
+    \int_zero:N \l__mjtopview_digit_int
+    \tl_clear:N \l__mjtopview_cnt_up_tl
+    \tl_map_inline:nn {#1}
+      {
+        \bool_if:NTF \l__mjtopview_esc_bool
+          { \bool_set_false:N \l__mjtopview_esc_bool }
+          {
+            \bool_if:NTF \l__mjtopview_anno_bool
+              { \str_if_eq:nnT {##1} {"} { \bool_set_false:N \l__mjtopview_anno_bool }
+              }
+              {
+                \token_if_eq_meaning:NNTF ##1 \mjesc
+                  { \bool_set_true:N \l__mjtopview_esc_bool }
+                  {
+                    \str_case:nnF {##1}
+                      {
+                        {"} { \bool_set_true:N \l__mjtopview_anno_bool }
+                        {=} { \bool_set_true:N \l__mjtopview_eq_bool }
+                        {m} { \__mjtopview_cnt_group: }
+                        {p} { \__mjtopview_cnt_group: }
+                        {s} { \__mjtopview_cnt_group: }
+                        {z} { \__mjtopview_cnt_group: }
+                        {f} { \__mjtopview_cnt_group: }
+                        {r} { }
+                        {q}
+                          {
+                            \tl_if_empty:NF \l__mjtopview_cnt_up_tl
+                              {
+                                \tl_set:Nx \l_tmpa_tl
+                                  { \tl_item:Nn \l__mjtopview_cnt_up_tl {-1} }
+                                \tl_if_eq:NnTF \l_tmpa_tl {C}
+                                  {
+                                    \int_compare:nNnTF
+                                      { \tl_count:N \l__mjtopview_cnt_up_tl } > {1}
+                                      {
+                                        \tl_set:Nx \l__mjtopview_cnt_up_tl
+                                          {
+                                            \tl_range:Nnn \l__mjtopview_cnt_up_tl
+                                              {1}
+                                              { \tl_count:N \l__mjtopview_cnt_up_tl
+                                                - 1 }
+                                          }
+                                      }
+                                      { \tl_clear:N \l__mjtopview_cnt_up_tl }
+                                    \__mjtopview_cnt_flush:
+                                    \bool_set_true:N \l__mjtopview_cq_bool
+                                  }
+                                  { \__mjtopview_cnt_flush: }
+                              }
+                          }
+                        {C} { \tl_put_right:Nn \l__mjtopview_cnt_up_tl {C} }
+                      }
+                      {
+                        \regex_match:nnTF { \A [0-9] \Z } {##1}
+                          { \__mjtopview_cnt_flush: \int_incr:N \l__mjtopview_digit_int }
+                          {
+                            \regex_match:nnTF { \A [A-Z] \Z } {##1}
+                              { \tl_put_right:Nn \l__mjtopview_cnt_up_tl {##1} }
+                              { \__mjtopview_cnt_flush: }
+                          }
+                      }
+                  }
+              }
+          }
+      }
+    \__mjtopview_cnt_flush:
+  }
+\cs_generate_variant:Nn \__mjtopview_count_tiles:n { V }
+
+\cs_new_protected:Npn \__mjtopview_count_indicators:n #1
+  {
+    \__mjtopview_prepare_indicators:nn {#1} \l__mjtopview_groups_seq
+    \int_zero:N \l_tmpa_int
+    \seq_map_inline:Nn \l__mjtopview_groups_seq
+      {
+        \int_incr:N \l_tmpa_int
+        \int_compare:nNnT \l_tmpa_int < {6}
+          { \__mjtopview_count_tiles:n {##1} }
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_count_indicators:n { V }
+
+\cs_new_protected:Npn \__mjtopview_compute_remaining:
+  {
+    \int_zero:N \l__mjtopview_count_int
+    \bool_set_false:N \l__mjtopview_anno_bool
+    \bool_set_false:N \l__mjtopview_esc_bool
+    \bool_set_false:N \l__mjtopview_eq_bool
+    \bool_set_false:N \l__mjtopview_cq_bool
+    \int_zero:N \l__mjtopview_digit_int
+    \tl_clear:N \l__mjtopview_cnt_up_tl
+    \clist_map_inline:nn {east,south,west,north}
+      {
+        \bool_set_false:N \l_tmpa_bool
+        \bool_if:NT \l__mjtopview_three_bool
+          { \tl_if_eq:nnT {##1} {north} { \bool_set_true:N \l_tmpa_bool } }
+        \bool_if:NF \l_tmpa_bool
+      {
+        \prop_get:NnN \l__mjtopview_players_prop {##1-reveal} \l_tmpa_tl
+        \bool_set_false:N \l__mjtopview_reveal_bool
+        \tl_if_eq:NnT \l_tmpa_tl {true} { \bool_set_true:N
+        \l__mjtopview_reveal_bool }
+        \tl_if_eq:NnT \l__mjtopview_bottom_tl {##1} { \bool_set_true:N
+        \l__mjtopview_reveal_bool }
+        \bool_if:NTF \l__mjtopview_reveal_bool
+          {
+            \prop_get:NnN \l__mjtopview_players_prop {##1-hand} \l_tmpa_tl
+            \__mjtopview_count_tiles:V \l_tmpa_tl
+          }
+          {
+            \prop_get:NnN \l__mjtopview_players_prop {##1-count} \l_tmpa_tl
+            \int_add:Nn \l__mjtopview_count_int { \l_tmpa_tl }
+          }
+        \prop_get:NnN \l__mjtopview_players_prop {##1-melds} \l_tmpa_tl
+        \__mjtopview_count_tiles:V \l_tmpa_tl
+        \prop_get:NnN \l__mjtopview_players_prop {##1-river} \l_tmpa_tl
+        \__mjtopview_count_tiles:V \l_tmpa_tl
+        \prop_get:NnN \l__mjtopview_players_prop {##1-flowers} \l_tmpa_tl
+        \__mjtopview_count_tiles:V \l_tmpa_tl
+      }
+      }
+    \__mjtopview_count_indicators:V \l__mjtopview_dora_tl
+    \__mjtopview_count_indicators:V \l__mjtopview_uradora_tl
+  }
+
+\cs_new_protected:Npn \__mjtopview_center_text:
+  {
+    % Round line: an explicit round-name replaces the automatic localised
+    % round-wind name + round number (MCR/Japanese literal names work here);
+    % otherwise the localised name plus the round number is used.  The line
+    % is set at ~1.5x the base panel font in the normal weight so it reads
+    % as the panel's primary line without filling the panel width; the group
+    % restores the base font for the rows that follow.  No \bfseries: user
+    % round-name content is not forced bold.
+    \begingroup
+      \fontsize
+        { \dim_eval:n { \l__mjtopview_tile_h_dim / 2 } }
+        { \dim_eval:n { \l__mjtopview_tile_h_dim * 3 / 5 } }
+      \selectfont
+      \tl_if_blank:VTF \l__mjtopview_round_name_tl
+        {
+          \__mahjongkit_localised_name:Nx \g__mjtopview_tablenames_prop
+            { \__mjtopview_wind_key:V \l__mjtopview_round_wind_tl }
+          \nobreakspace \int_use:N \l__mjtopview_round_int
+        }
+        { \tl_use:N \l__mjtopview_round_name_tl }
+    \endgroup
+    \bool_if:NT \l__mjtopview_deposits_bool
+      {
+        \bool_if:NF \l__mjtopview_stick_deposits_bool
+          {
+            % Always show both lines (including 0), so the panel layout
+            % is stable.
+            \par \__mahjongkit_localised_name:Nn \g__mjtopview_tablenames_prop {cont}
+              \nobreakspace\int_use:N \l__mjtopview_honba_int
+            \par \__mahjongkit_localised_name:Nn \g__mjtopview_tablenames_prop {bet}
+              \nobreakspace\int_use:N \l__mjtopview_kyoutaku_int
+          }
+      }
+    \bool_if:NT \l__mjtopview_count_tiles_bool
+      {
+        \__mjtopview_compute_remaining:
+        \par \__mahjongkit_localised_name:Nn \g__mjtopview_tablenames_prop {rest}
+          \nobreakspace
+        \int_compare:nNnTF { \l__mjtopview_total_tiles_int } > { 0 }
+          { \int_eval:n { \l__mjtopview_total_tiles_int - \l__mjtopview_count_int } }
+          {
+            \bool_if:NTF \l__mjtopview_three_bool
+              { \int_eval:n { 108 - \l__mjtopview_count_int } }
+              { \int_eval:n { 136 - \l__mjtopview_count_int } }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__mjtopview_put_rot:nnnn #1#2#3#4
+  {
+    \hbox_set:Nn \l__mjtopview_rbox { \rotatebox[origin=c]{#1}{#4} }
+    \__mjtopview_put_centre:nnn {#2}{#3}{ \l__mjtopview_rbox }
+  }
+
+\cs_new_protected:Npn \__mjtopview_seat_name:n #1
+  {
+    \bool_set_false:N \l_tmpa_bool
+    \bool_if:NT \l__mjtopview_three_bool
+      { \tl_if_eq:nnT {#1} {north} { \bool_set_true:N \l_tmpa_bool } }
+    \bool_if:NF \l_tmpa_bool
+      {
+        \prop_get:NnN \l__mjtopview_players_prop {#1-seat-label} \l_tmpa_tl
+        \tl_if_empty:NTF \l_tmpa_tl
+          { \__mjtopview_wind_name:n {#1} }
+          { \tl_use:N \l_tmpa_tl }
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_seat_name:n { V }
+
+\cs_new_protected:Npn \__mjtopview_seat_score:n #1
+  {
+    \bool_set_false:N \l_tmpa_bool
+    \bool_if:NT \l__mjtopview_three_bool
+      { \tl_if_eq:nnT {#1} {north} { \bool_set_true:N \l_tmpa_bool } }
+    \bool_if:NF \l_tmpa_bool
+      {
+        \prop_get:NnN \l__mjtopview_players_prop {#1-score} \l_tmpa_tl
+        \tl_if_empty:NF \l_tmpa_tl { \tl_use:N \l_tmpa_tl }
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_seat_score:n { V }
+
+\cs_new_protected:Npn \__mjtopview_center_labels:
+  {
+    \dim_set:Nn \l_tmpa_dim { \l__mjtopview_center_side_dim * 88 / 1000 }
+    \__mjtopview_put_rot:nnnn {0}{ \l_tmpa_dim }{ \l_tmpa_dim }
+      { \__mjtopview_seat_name:V \l__mjtopview_bottom_tl }
+    \__mjtopview_put_rot:nnnn {0}{ \l__mjtopview_half_dim }{ \l_tmpa_dim }
+      { \__mjtopview_seat_score:V \l__mjtopview_bottom_tl }
+    \__mjtopview_put_rot:nnnn {90}
+      { \l__mjtopview_center_side_dim - \l_tmpa_dim }{ \l_tmpa_dim }
+      { \__mjtopview_seat_name:V \l__mjtopview_right_tl }
+    \__mjtopview_put_rot:nnnn {90}
+      { \l__mjtopview_center_side_dim - \l_tmpa_dim }{ \l__mjtopview_half_dim }
+      { \__mjtopview_seat_score:V \l__mjtopview_right_tl }
+    \__mjtopview_put_rot:nnnn {180}
+      { \l__mjtopview_center_side_dim - \l_tmpa_dim }
+      { \l__mjtopview_center_side_dim - \l_tmpa_dim }
+      { \__mjtopview_seat_name:V \l__mjtopview_top_tl }
+    \__mjtopview_put_rot:nnnn {180}
+      { \l__mjtopview_half_dim }{ \l__mjtopview_center_side_dim - \l_tmpa_dim }
+      { \__mjtopview_seat_score:V \l__mjtopview_top_tl }
+    \__mjtopview_put_rot:nnnn {270}{ \l_tmpa_dim }
+      { \l__mjtopview_center_side_dim - \l_tmpa_dim }
+      { \__mjtopview_seat_name:V \l__mjtopview_left_tl }
+    \__mjtopview_put_rot:nnnn {270}{ \l_tmpa_dim }{ \l__mjtopview_half_dim }
+      { \__mjtopview_seat_score:V \l__mjtopview_left_tl }
+  }
+
+\cs_new_protected:Npn \__mjtopview_prepare_indicators:nn #1#2
+  {
+    % #1 input token list, #2 output seq variable
+    \__mahjongkit_split_quoted:nNn {,} #2 {#1}
+    \seq_clear:N \l__mjtopview_flat_seq
+    \seq_map_inline:Nn #2
+      {
+        \tl_set:Nn \l_tmpa_tl {##1}
+        \tl_trim_spaces:N \l_tmpa_tl
+        \tl_if_empty:NF \l_tmpa_tl
+          { \seq_put_right:NV \l__mjtopview_flat_seq \l_tmpa_tl }
+      }
+    \seq_set_eq:NN #2 \l__mjtopview_flat_seq
+  }
+\cs_new_protected:Npn \__mjtopview_check_indicator_count:n #1
+  {
+    \__mjtopview_prepare_indicators:nn {#1} \l__mjtopview_groups_seq
+    \int_compare:nNnT { \seq_count:N \l__mjtopview_groups_seq } > {5}
+      {
+        \tl_set:Nx \l_tmpa_tl
+          { \int_eval:n { \seq_count:N \l__mjtopview_groups_seq } }
+        \exp_args:NnnV \msg_warning:nnn {mahjongkit}
+          {topview/too-many-indicators} \l_tmpa_tl
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_check_indicator_count:n { V }
+\cs_new_protected:Npn \__mjtopview_dora_row_box:nn #1#2
+  {
+    \dim_set:Nn \l__mjtopview_dora_h_dim { \l__mjtopview_tile_h_dim * 3 / 5 }
+    \__mjtopview_prepare_indicators:nn {#1} \l__mjtopview_groups_seq
+    \hbox_set:Nn \l__mjtopview_aux_box
+      {
+        % At most five indicators, then reach five slots with tile backs.
+        \seq_map_indexed_inline:Nn \l__mjtopview_groups_seq
+          {
+            \int_compare:nNnT {##1} < {6}
+              { \__mjtopview_tiles_at:nn { \l__mjtopview_dora_h_dim } {##2} }
+          }
+        \int_compare:nNnT { \seq_count:N \l__mjtopview_groups_seq } < {5}
+          {
+            \prg_replicate:nn
+              { \int_eval:n { 5 - \seq_count:N \l__mjtopview_groups_seq } }
+              { \__mjtopview_tiles_at:nn { \l__mjtopview_dora_h_dim } {X} }
+          }
+      }
+    \box_set_eq:NN #2 \l__mjtopview_aux_box
+  }
+\cs_generate_variant:Nn \__mjtopview_dora_row_box:nn { Vn }
+
+\cs_new_protected:Npn \__mjtopview_deposit_row:nnn #1#2#3
+  {
+    \hbox_set:Nn \l__mjtopview_aux_box
+      {
+        \resizebox{ \dim_eval:n { \l__mjtopview_center_side_dim * 24 / 100 } } {!}
+          { \mjstick {#1} }
+        \hspace { \l__mjtopview_center_side_dim / 40 }
+        { \fontsize
+            { \dim_eval:n { \l__mjtopview_tile_h_dim / 3 } }
+            { \dim_eval:n { \l__mjtopview_tile_h_dim * 2 / 5 } }
+          \selectfont
+          \int_eval:n {#2} }
+      }
+    \box_set_eq:NN #3 \l__mjtopview_aux_box
+  }
+
+\cs_new_protected:Npn \__mjtopview_center_text_box:
+  {
+    \vbox_set:Nn \l__mjtopview_center_text_nat_box
+      {
+        \dim_set:Nn \l_tmpa_dim { \l__mjtopview_center_side_dim * 62 / 100 }
+        \hsize = \l_tmpa_dim
+        \parindent = \z@
+        \leftskip = \z@
+        \rightskip = \z@
+        \centering
+        \let\newline\\
+        \tl_if_blank:VTF \l__mjtopview_center_text_tl
+          { \__mjtopview_center_text: }
+          { \tl_use:N \l__mjtopview_center_text_tl }
+      }
+  }
+
+\cs_new:Npn \__mjtopview_pt:n #1 { \dim_to_decimal_in_unit:nn {#1} {1pt} }
+
+\cs_new_protected:Npn \__mjtopview_center_box:
+  {
+    \begingroup
+    \setlength{\fboxsep}{ \l__mjtopview_tile_h_dim / 16 }
+    \setlength{\fboxrule}{ \l__mjtopview_tile_h_dim / 26 }
+    \dim_set:Nn \l__mjtopview_center_side_dim
+      { \l__mjtopview_center_w_dim - \fboxsep - \fboxsep - \fboxrule - \fboxrule }
+    \fontsize
+      { \dim_eval:n { \l__mjtopview_tile_h_dim / 3 } }
+      { \dim_eval:n { \l__mjtopview_tile_h_dim * 2 / 5 } }
+      \selectfont
+    \color{ \l__mjtopview_text_color_tl }
+    \dim_set:Nn \l__mjtopview_half_dim { \l__mjtopview_center_side_dim / 2 }
+    \dim_set:Nn \l__mjtopview_panel_gap_dim { \l__mjtopview_tile_h_dim / 10 }
+    % The four edge-centre scores are centred 0.088S from an edge and are
+    % roughly 0.2h tall, so keep the stack out of those two bands.
+    \dim_set:Nn \l__mjtopview_stack_band_dim
+      {
+        \dim_max:nn
+          {
+            \l__mjtopview_center_side_dim
+            - ( \l__mjtopview_center_side_dim * 176 / 1000
+                + \l__mjtopview_tile_h_dim * 44 / 100 )
+          }
+          { 1pt }
+      }
+    \setlength{\unitlength}{1pt}
+    \fcolorbox{ \l__mjtopview_wind_color_tl }{ \l__mjtopview_wind_color_tl }
+      {
+        \begin{minipage}[c][\l__mjtopview_center_side_dim][c]{\l__mjtopview_center_side_dim}
+          \centering
+          \begin{picture}
+              ( \__mjtopview_pt:n{\l__mjtopview_center_side_dim},
+                \__mjtopview_pt:n{\l__mjtopview_center_side_dim} )
+            \box_clear:N \l__mjtopview_center_text_nat_box
+            \box_clear:N \l__mjtopview_center_text_box
+            \box_clear:N \l__mjtopview_center_dora_box
+            \box_clear:N \l__mjtopview_center_ura_box
+            \box_clear:N \l__mjtopview_center_top_deposit_box
+            \box_clear:N \l__mjtopview_center_bottom_deposit_box
+            \box_clear:N \l__mjtopview_center_stack_box
+            % A nonempty center-text suppresses every automatic row.
+            \__mjtopview_center_text_box:
+            \tl_if_blank:VTF \l__mjtopview_center_text_tl
+              {
+                \tl_if_empty:NF \l__mjtopview_dora_tl
+                  {
+                    \__mjtopview_dora_row_box:Vn
+                      \l__mjtopview_dora_tl \l__mjtopview_center_dora_box
+                  }
+                \tl_if_empty:NF \l__mjtopview_uradora_tl
+                  {
+                    \__mjtopview_dora_row_box:Vn
+                      \l__mjtopview_uradora_tl \l__mjtopview_center_ura_box
+                  }
+                \bool_if:NT \l__mjtopview_deposits_bool
+                  {
+                    \bool_if:NT \l__mjtopview_stick_deposits_bool
+                      {
+                        \int_compare:nNnT { \l__mjtopview_kyoutaku_int } > {0}
+                          {
+                            \__mjtopview_deposit_row:nnn
+                              {1000} { \l__mjtopview_kyoutaku_int }
+                              \l__mjtopview_center_top_deposit_box
+                          }
+                        \int_compare:nNnT { \l__mjtopview_honba_int } > {0}
+                          {
+                            \__mjtopview_deposit_row:nnn
+                              {100} { \l__mjtopview_honba_int }
+                              \l__mjtopview_center_bottom_deposit_box
+                          }
+                      }
+                  }
+              }
+              { }
+            % Measure the natural rows (everything except the text) and
+            % the gaps that will separate the present rows.
+            \int_zero:N \l_tmpa_int
+            \dim_zero:N \l__mjtopview_stack_rows_dim
+            \box_if_empty:NF \l__mjtopview_center_dora_box
+              {
+                \int_incr:N \l_tmpa_int
+                \dim_add:Nn \l__mjtopview_stack_rows_dim
+                  { \box_ht:N \l__mjtopview_center_dora_box
+                    + \box_dp:N \l__mjtopview_center_dora_box }
+              }
+            \box_if_empty:NF \l__mjtopview_center_ura_box
+              {
+                \int_incr:N \l_tmpa_int
+                \dim_add:Nn \l__mjtopview_stack_rows_dim
+                  { \box_ht:N \l__mjtopview_center_ura_box
+                    + \box_dp:N \l__mjtopview_center_ura_box }
+              }
+            \box_if_empty:NF \l__mjtopview_center_top_deposit_box
+              {
+                \int_incr:N \l_tmpa_int
+                \dim_add:Nn \l__mjtopview_stack_rows_dim
+                  { \box_ht:N \l__mjtopview_center_top_deposit_box
+                    + \box_dp:N \l__mjtopview_center_top_deposit_box }
+              }
+            \box_if_empty:NF \l__mjtopview_center_bottom_deposit_box
+              {
+                \int_incr:N \l_tmpa_int
+                \dim_add:Nn \l__mjtopview_stack_rows_dim
+                  { \box_ht:N \l__mjtopview_center_bottom_deposit_box
+                    + \box_dp:N \l__mjtopview_center_bottom_deposit_box }
+              }
+            \int_set:Nn \l_tmpb_int { \l_tmpa_int }
+            \dim_set:Nn \l__mjtopview_text_avail_dim
+              { \box_ht:N \l__mjtopview_center_text_nat_box
+                + \box_dp:N \l__mjtopview_center_text_nat_box }
+            \dim_set:Nn \l_tmpa_dim
+              { \l__mjtopview_stack_rows_dim + \l__mjtopview_text_avail_dim }
+            \box_if_empty:NF \l__mjtopview_center_text_nat_box
+              { \int_incr:N \l_tmpb_int }
+            \int_compare:nNnT { \l_tmpb_int } > {1}
+              {
+                \dim_add:Nn \l_tmpa_dim
+                  { \l__mjtopview_panel_gap_dim * (\l_tmpb_int - 1) }
+              }
+            % Shrink only the text box, and only when the natural stack
+            % would enter either edge-score band.
+            \dim_compare:nNnT { \l_tmpa_dim } > { \l__mjtopview_stack_band_dim }
+              {
+                \box_if_empty:NF \l__mjtopview_center_text_nat_box
+                  {
+                    \dim_compare:nNnTF
+                      { \box_ht:N \l__mjtopview_center_text_nat_box }
+                      = { \c_zero_dim }
+                      {
+                        % A depth-only custom box cannot be scaled through
+                        % its height; keep it instead of shrinking to nothing.
+                        \box_set_eq:NN
+                          \l__mjtopview_center_text_box \l__mjtopview_center_text_nat_box
+                      }
+                      {
+                        \dim_set:Nn \l__mjtopview_text_avail_dim
+                          {
+                            \dim_max:nn
+                              {
+                                \l__mjtopview_stack_band_dim - \l__mjtopview_stack_rows_dim
+                                - \l__mjtopview_panel_gap_dim * (\l_tmpb_int - 1)
+                                - 0.01pt % absorb box-scaling round-off
+                              }
+                              { 1pt }
+                          }
+                        % \cs{resizebox} scales the height and depth together,
+                        % so ask for height = avail * ht / (ht + dp) to make
+                        % the scaled box's total height equal to avail.
+                        \dim_set:Nn \l_tmpa_dim
+                          {
+                            \l__mjtopview_text_avail_dim
+                            * \dim_ratio:nn
+                                { \box_ht:N \l__mjtopview_center_text_nat_box }
+                                { \box_ht:N \l__mjtopview_center_text_nat_box
+                                  + \box_dp:N \l__mjtopview_center_text_nat_box }
+                          }
+                        \vbox_set:Nn \l__mjtopview_center_text_box
+                          {
+                            \resizebox { ! } { \l_tmpa_dim }
+                              { \box_use:N \l__mjtopview_center_text_nat_box }
+                          }
+                        \bool_if:NT \l__mjtopview_panel_measure_bool
+                          { \iow_term:n { PANEL-TEXT-SHRUNK } }
+                      }
+                  }
+              }
+            \box_if_empty:NT \l__mjtopview_center_text_box
+              {
+                \box_set_eq:NN
+                  \l__mjtopview_center_text_box \l__mjtopview_center_text_nat_box
+              }
+            \dim_compare:nNnT
+              { \box_ht:N \l__mjtopview_center_text_box
+                + \box_dp:N \l__mjtopview_center_text_box }
+              = { \c_zero_dim }
+              { \box_clear:N \l__mjtopview_center_text_box }
+            % The stack width is the widest row.  Each row is centred in that
+            % width: a vertical box left-aligns its lines, which would shift
+            % narrower indicator/deposit rows away from the panel centre.
+            \dim_set:Nn \l__mjtopview_stack_wd_dim
+              { \box_wd:N \l__mjtopview_center_text_box }
+            \dim_set:Nn \l_tmpa_dim { \box_wd:N \l__mjtopview_center_dora_box }
+            \dim_set:Nn \l__mjtopview_stack_wd_dim
+              { \dim_max:nn { \l__mjtopview_stack_wd_dim } { \l_tmpa_dim } }
+            \dim_set:Nn \l_tmpa_dim { \box_wd:N \l__mjtopview_center_ura_box }
+            \dim_set:Nn \l__mjtopview_stack_wd_dim
+              { \dim_max:nn { \l__mjtopview_stack_wd_dim } { \l_tmpa_dim } }
+            \dim_set:Nn \l_tmpa_dim
+              { \box_wd:N \l__mjtopview_center_top_deposit_box }
+            \dim_set:Nn \l__mjtopview_stack_wd_dim
+              { \dim_max:nn { \l__mjtopview_stack_wd_dim } { \l_tmpa_dim } }
+            \dim_set:Nn \l_tmpa_dim
+              { \box_wd:N \l__mjtopview_center_bottom_deposit_box }
+            \dim_set:Nn \l__mjtopview_stack_wd_dim
+              { \dim_max:nn { \l__mjtopview_stack_wd_dim } { \l_tmpa_dim } }
+            % Measured stack: dora, ura, text, top deposit, bottom deposit.
+            \bool_set_false:N \l_tmpa_bool
+            \vbox_set:Nn \l__mjtopview_center_stack_box
+              {
+                \offinterlineskip
+                \box_if_empty:NF \l__mjtopview_center_dora_box
+                  {
+                    \bool_if:NT \l_tmpa_bool
+                      { \vskip \l__mjtopview_panel_gap_dim }
+                    \hbox_to_wd:nn
+                      { \l__mjtopview_stack_wd_dim }
+                      {
+                        \hss
+                        \box_use:N \l__mjtopview_center_dora_box
+                        \hss
+                      }
+                    \bool_set_true:N \l_tmpa_bool
+                  }
+                \box_if_empty:NF \l__mjtopview_center_ura_box
+                  {
+                    \bool_if:NT \l_tmpa_bool
+                      { \vskip \l__mjtopview_panel_gap_dim }
+                    \hbox_to_wd:nn
+                      { \l__mjtopview_stack_wd_dim }
+                      {
+                        \hss
+                        \box_use:N \l__mjtopview_center_ura_box
+                        \hss
+                      }
+                    \bool_set_true:N \l_tmpa_bool
+                  }
+                \box_if_empty:NF \l__mjtopview_center_text_box
+                  {
+                    \bool_if:NT \l_tmpa_bool
+                      { \vskip \l__mjtopview_panel_gap_dim }
+                    \hbox_to_wd:nn
+                      { \l__mjtopview_stack_wd_dim }
+                      {
+                        \hss
+                        \box_use:N \l__mjtopview_center_text_box
+                        \hss
+                      }
+                    \bool_set_true:N \l_tmpa_bool
+                  }
+                \box_if_empty:NF \l__mjtopview_center_top_deposit_box
+                  {
+                    \bool_if:NT \l_tmpa_bool
+                      { \vskip \l__mjtopview_panel_gap_dim }
+                    \hbox_to_wd:nn
+                      { \l__mjtopview_stack_wd_dim }
+                      {
+                        \hss
+                        \box_use:N \l__mjtopview_center_top_deposit_box
+                        \hss
+                      }
+                    \bool_set_true:N \l_tmpa_bool
+                  }
+                \box_if_empty:NF \l__mjtopview_center_bottom_deposit_box
+                  {
+                    \bool_if:NT \l_tmpa_bool
+                      { \vskip \l__mjtopview_panel_gap_dim }
+                    \hbox_to_wd:nn
+                      { \l__mjtopview_stack_wd_dim }
+                      {
+                        \hss
+                        \box_use:N \l__mjtopview_center_bottom_deposit_box
+                        \hss
+                      }
+                    \bool_set_true:N \l_tmpa_bool
+                  }
+              }
+            \bool_if:NT \l__mjtopview_panel_measure_bool
+              {
+                \iow_term:x
+                  {
+                    PANEL-STACK= \dim_to_decimal_in_unit:nn
+                      { \box_ht:N \l__mjtopview_center_stack_box
+                        + \box_dp:N \l__mjtopview_center_stack_box } { 1pt }
+                    \space PANEL-BAND= \dim_to_decimal_in_unit:nn
+                      { \l__mjtopview_stack_band_dim } { 1pt }
+                  }
+                \dim_compare:nNnTF
+                  { \box_ht:N \l__mjtopview_center_stack_box
+                    + \box_dp:N \l__mjtopview_center_stack_box }
+                  > { \l__mjtopview_stack_band_dim }
+                  { \iow_term:n { PANEL-STACK-OVER-BAND } }
+                  { \iow_term:n { PANEL-STACK-WITHIN-BAND } }
+              }
+            \__mjtopview_put_centre:nnn
+              { \l__mjtopview_half_dim } { \l__mjtopview_half_dim }
+              { \l__mjtopview_center_stack_box }
+            \__mjtopview_center_labels:
+          \end{picture}
+        \end{minipage}
+      }
+    \endgroup
+  }
+
+\cs_new_protected:Npn \__mjtopview_set_size:
+  {
+    \tl_if_empty:NTF \l__mahjongkit_current_aspect_ratio_tl
+      {
+        \dim_set:Nn \l__mjtopview_tile_w_dim
+          { \l__mjtopview_tile_h_dim * \__mahjongkit_aspect_ratio: }
+      }
+      {
+        \dim_set:Nn \l__mjtopview_tile_w_dim
+          {
+            \fp_to_dim:n
+              {
+                \dim_to_fp:n { \l__mjtopview_tile_h_dim }
+                * \l__mahjongkit_current_aspect_ratio_tl
+              }
+          }
+      }
+    % Every length below is a fixed multiple of the tile height h
+    % (the tile width is w = aspect * h).  Nothing depends on the number
+    % of tiles in a hand or a river.
+    %   table side S = 2T + 2R + P = (13 + 6*aspect) h
+    %   centre panel P = 6w
+    %   hand band T = 1.5h
+    %   hand->panel channel R = 5h
+    %   river->panel gap C = stick thickness + 2*(h/10)
+    \dim_set:Nn \l__mjtopview_river_gap_dim    { \l__mjtopview_tile_h_dim / 40 }
+    \dim_set:Nn \l__mjtopview_meld_gap_dim     { \l__mjtopview_tile_w_dim / 2 }
+    \dim_set:Nn \l__mjtopview_stick_len_dim { \l__mjtopview_tile_w_dim * 5 }
+    \hbox_set:Nn \l__mjtopview_stick_box
+      { \resizebox{ \l__mjtopview_stick_len_dim } {!} { \mjstick{1000} } }
+    \dim_set:Nn \l__mjtopview_stick_t_dim
+      { \box_ht:N \l__mjtopview_stick_box + \box_dp:N \l__mjtopview_stick_box }
+    \dim_set:Nn \l__mjtopview_stick_gap_dim { \l__mjtopview_tile_h_dim / 10 }
+    \dim_set:Nn \l__mjtopview_core_gap_dim
+      { \l__mjtopview_stick_t_dim + \l__mjtopview_stick_gap_dim * 2 }
+    \dim_set:Nn \l__mjtopview_pad_dim          { \l__mjtopview_tile_h_dim / 2 }
+    \dim_set:Nn \l__mjtopview_outer_gap_dim    { \l__mjtopview_tile_h_dim / 3 }
+    \dim_set:Nn \l__mjtopview_center_w_dim     { \l__mjtopview_tile_w_dim * 6 }
+    \dim_set:Nn \l__mjtopview_hand_thick_dim   { \l__mjtopview_tile_h_dim * 3 / 2 }
+    \dim_set:Nn \l__mjtopview_chan_dim         { \l__mjtopview_tile_h_dim * 5 }
+    \dim_set:Nn \l__mjtopview_panel_dim        { \l__mjtopview_center_w_dim }
+    \dim_set:Nn \l__mjtopview_core_dim
+      { \l__mjtopview_panel_dim + \l__mjtopview_chan_dim * 2 }
+    \dim_set:Nn \l__mjtopview_side_dim
+      { \l__mjtopview_core_dim + \l__mjtopview_hand_thick_dim * 2 }
+  }
+
+\cs_new_protected:Npn \__mjtopview_order_seats:
+  {
+    \clist_set:Nn \l_tmpa_clist {east,south,west,north}
+    \int_zero:N \l_tmpa_int
+    \int_zero:N \l_tmpb_int
+    \clist_map_inline:Nn \l_tmpa_clist
+      {
+        \int_incr:N \l_tmpa_int
+        \tl_if_eq:NnT \l__mjtopview_view_tl {##1}
+          { \int_set:Nn \l_tmpb_int { \l_tmpa_int } }
+      }
+    \int_compare:nNnT \l_tmpb_int = {0}
+      { \int_set:Nn \l_tmpb_int {1} }
+    \clist_clear:N \l__mjtopview_seats_clist
+    \int_step_inline:nn {4}
+      {
+        \clist_put_right:Nx \l__mjtopview_seats_clist
+          {
+            \clist_item:Nn \l_tmpa_clist
+              { \int_mod:nn { \l_tmpb_int + ##1 - 2 } {4} + 1 }
+          }
+      }
+  }
+
+\box_new:N \l__mjtopview_stick_rot_box
+\cs_new_protected:Npn \__mjtopview_place_stick:nnn #1#2#3
+  {
+    \hbox_set:Nn \l__mjtopview_stick_rot_box
+      { \rotatebox[origin=c]{#1} { \box_use:N \l__mjtopview_stick_box } }
+    \put
+      ( \__mjtopview_pt:n { #2 - \box_wd:N \l__mjtopview_stick_rot_box / 2 },
+        \__mjtopview_pt:n { #3
+                   - ( \box_ht:N \l__mjtopview_stick_rot_box
+                       - \box_dp:N \l__mjtopview_stick_rot_box ) / 2 } )
+      { \box_use:N \l__mjtopview_stick_rot_box }
+  }
+
+\cs_new_protected:Npn \__mjtopview_interior_box:
+  {
+    \hbox_set:Nn \l__mjtopview_top_river_box
+      { \__mjtopview_river_box:Vn \l__mjtopview_top_tl {180} }
+    \hbox_set:Nn \l__mjtopview_bottom_river_box
+      { \__mjtopview_river_box:Vn \l__mjtopview_bottom_tl {0} }
+    \hbox_set:Nn \l__mjtopview_left_river_box
+      { \__mjtopview_river_box:Vn \l__mjtopview_left_tl {-90} }
+    \hbox_set:Nn \l__mjtopview_right_river_box
+      { \__mjtopview_river_box:Vn \l__mjtopview_right_tl {90} }
+    \bool_if:NT \l__mjtopview_three_bool
+      {
+        \tl_if_eq:NnT \l__mjtopview_top_tl {north} { \box_clear:N
+        \l__mjtopview_top_river_box }
+        \tl_if_eq:NnT \l__mjtopview_bottom_tl {north} { \box_clear:N
+        \l__mjtopview_bottom_river_box }
+        \tl_if_eq:NnT \l__mjtopview_left_tl {north} { \box_clear:N
+        \l__mjtopview_left_river_box }
+        \tl_if_eq:NnT \l__mjtopview_right_tl {north} { \box_clear:N
+        \l__mjtopview_right_river_box }
+      }
+    \hbox_set:Nn \l_tmpa_box { \__mjtopview_center_box: }
+    \hbox_set:Nn \l_tmpb_box
+      {
+        \begingroup
+        \setlength{\unitlength}{1pt}
+        \begin{picture}
+            ( \__mjtopview_pt:n { \l__mjtopview_core_dim }, \__mjtopview_pt:n { \l__mjtopview_core_dim } )
+          \put
+            ( \__mjtopview_pt:n { \l__mjtopview_chan_dim },
+              \__mjtopview_pt:n { \l__mjtopview_chan_dim + \box_dp:N \l_tmpa_box } )
+            { \box_use:N \l_tmpa_box }
+          \box_if_empty:NTF \l__mjtopview_top_river_box { }
+            {
+              % Rotated 180 for the top seat: the seat's local left is the
+              % global right, so the row flush edge sits on panel-right.
+              \__mjtopview_put_centre:nnn
+                { \l__mjtopview_chan_dim + \l__mjtopview_panel_dim
+                  - \box_wd:N \l__mjtopview_top_river_box / 2 }
+                { \l__mjtopview_chan_dim + \l__mjtopview_panel_dim + \l__mjtopview_core_gap_dim
+                  + ( \box_ht:N \l__mjtopview_top_river_box
+                      + \box_dp:N \l__mjtopview_top_river_box ) / 2 }
+                { \l__mjtopview_top_river_box }
+            }
+          \box_if_empty:NTF \l__mjtopview_bottom_river_box { }
+            {
+              % Bottom seat: local left is global left, flush to panel-left.
+              \__mjtopview_put_centre:nnn
+                { \l__mjtopview_chan_dim + \box_wd:N \l__mjtopview_bottom_river_box / 2 }
+                { \l__mjtopview_chan_dim - \l__mjtopview_core_gap_dim
+                  - ( \box_ht:N \l__mjtopview_bottom_river_box
+                      + \box_dp:N \l__mjtopview_bottom_river_box ) / 2 }
+                { \l__mjtopview_bottom_river_box }
+            }
+          \box_if_empty:NTF \l__mjtopview_left_river_box { }
+            {
+              % Rotated -90 for the left seat: local left is global top,
+              % flush to panel-top.
+              \__mjtopview_put_centre:nnn
+                { \l__mjtopview_chan_dim - \l__mjtopview_core_gap_dim
+                  - \box_wd:N \l__mjtopview_left_river_box / 2 }
+                { \l__mjtopview_chan_dim + \l__mjtopview_panel_dim
+                  - ( \box_ht:N \l__mjtopview_left_river_box
+                      + \box_dp:N \l__mjtopview_left_river_box ) / 2 }
+                { \l__mjtopview_left_river_box }
+            }
+          \box_if_empty:NTF \l__mjtopview_right_river_box { }
+            {
+              % Rotated 90 for the right seat: local left is global bottom,
+              % flush to panel-bottom.
+              \__mjtopview_put_centre:nnn
+                { \l__mjtopview_chan_dim + \l__mjtopview_panel_dim + \l__mjtopview_core_gap_dim
+                  + \box_wd:N \l__mjtopview_right_river_box / 2 }
+                { \l__mjtopview_chan_dim
+                  + ( \box_ht:N \l__mjtopview_right_river_box
+                      + \box_dp:N \l__mjtopview_right_river_box ) / 2 }
+                { \l__mjtopview_right_river_box }
+            }
+          \tl_set:Nx \l_tmpb_tl { \l__mjtopview_top_tl -riichi }
+          \prop_get:NVN \l__mjtopview_players_prop \l_tmpb_tl \l_tmpa_tl
+          \tl_if_eq:NnT \l_tmpa_tl {true}
+            {
+              \__mjtopview_place_stick:nnn {180}
+                { \l__mjtopview_chan_dim + \l__mjtopview_panel_dim / 2 }
+                { \l__mjtopview_chan_dim + \l__mjtopview_panel_dim
+                  + \l__mjtopview_stick_gap_dim + \l__mjtopview_stick_t_dim / 2 }
+            }
+          \tl_set:Nx \l_tmpb_tl { \l__mjtopview_bottom_tl -riichi }
+          \prop_get:NVN \l__mjtopview_players_prop \l_tmpb_tl \l_tmpa_tl
+          \tl_if_eq:NnT \l_tmpa_tl {true}
+            {
+              \__mjtopview_place_stick:nnn {0}
+                { \l__mjtopview_chan_dim + \l__mjtopview_panel_dim / 2 }
+                { \l__mjtopview_chan_dim
+                  - \l__mjtopview_stick_gap_dim - \l__mjtopview_stick_t_dim / 2 }
+            }
+          \tl_set:Nx \l_tmpb_tl { \l__mjtopview_left_tl -riichi }
+          \prop_get:NVN \l__mjtopview_players_prop \l_tmpb_tl \l_tmpa_tl
+          \tl_if_eq:NnT \l_tmpa_tl {true}
+            {
+              \__mjtopview_place_stick:nnn {-90}
+                { \l__mjtopview_chan_dim
+                  - \l__mjtopview_stick_gap_dim - \l__mjtopview_stick_t_dim / 2 }
+                { \l__mjtopview_chan_dim + \l__mjtopview_panel_dim / 2 }
+            }
+          \tl_set:Nx \l_tmpb_tl { \l__mjtopview_right_tl -riichi }
+          \prop_get:NVN \l__mjtopview_players_prop \l_tmpb_tl \l_tmpa_tl
+          \tl_if_eq:NnT \l_tmpa_tl {true}
+            {
+              \__mjtopview_place_stick:nnn {90}
+                { \l__mjtopview_chan_dim + \l__mjtopview_panel_dim
+                  + \l__mjtopview_stick_gap_dim + \l__mjtopview_stick_t_dim / 2 }
+                { \l__mjtopview_chan_dim + \l__mjtopview_panel_dim / 2 }
+            }
+        \end{picture}
+        \endgroup
+      }
+  }
+
+\cs_new_protected:Npn \__mjtopview_table_body:
+  {
+    \hbox_set:Nn \l__mjtopview_top_box { \__mjtopview_hand_box:Vn \l__mjtopview_top_tl {
+    \c_false_bool } }
+    \hbox_set:Nn \l__mjtopview_bottom_box { \__mjtopview_hand_box:Vn \l__mjtopview_bottom_tl {
+    \c_true_bool } }
+    \hbox_set:Nn \l__mjtopview_left_box { \__mjtopview_hand_box:Vn \l__mjtopview_left_tl {
+    \c_false_bool } }
+    \hbox_set:Nn \l__mjtopview_right_box { \__mjtopview_hand_box:Vn \l__mjtopview_right_tl {
+    \c_false_bool } }
+    \bool_if:NT \l__mjtopview_three_bool
+      {
+        \tl_if_eq:NnT \l__mjtopview_top_tl    {north} { \box_clear:N \l__mjtopview_top_box }
+        \tl_if_eq:NnT \l__mjtopview_bottom_tl {north} { \box_clear:N
+        \l__mjtopview_bottom_box }
+        \tl_if_eq:NnT \l__mjtopview_left_tl {north} { \box_clear:N \l__mjtopview_left_box
+        }
+        \tl_if_eq:NnT \l__mjtopview_right_tl {north} { \box_clear:N
+        \l__mjtopview_right_box }
+      }
+    \__mjtopview_interior_box:
+    \vbox
+      {
+        \offinterlineskip
+        \hbox to \l__mjtopview_side_dim
+          {
+            \hfil
+            \vbox to \l__mjtopview_hand_thick_dim
+              {
+                \vfil
+                \hbox { \rotatebox[origin=c]{180} { \box_use:N
+                \l__mjtopview_top_box } }
+                \vfil
+              }
+            \hfil
+          }
+        \hbox to \l__mjtopview_side_dim
+          {
+            \vbox to \l__mjtopview_core_dim
+              {
+                \vfil
+                \hbox to \l__mjtopview_hand_thick_dim
+                  { \hfil \rotatebox[origin=c]{-90} { \box_use:N
+                  \l__mjtopview_left_box } \hfil }
+                \vfil
+              }
+            \hfil
+            \vbox to \l__mjtopview_core_dim
+              { \vfil \hbox to \l__mjtopview_core_dim { \hfil \box_use:N
+              \l_tmpb_box \hfil } \vfil }
+            \hfil
+            \vbox to \l__mjtopview_core_dim
+              {
+                \vfil
+                \hbox to \l__mjtopview_hand_thick_dim
+                  { \hfil \rotatebox[origin=c]{90} { \box_use:N
+                  \l__mjtopview_right_box } \hfil }
+                \vfil
+              }
+          }
+        \hbox to \l__mjtopview_side_dim
+          {
+            \hfil
+            \vbox to \l__mjtopview_hand_thick_dim
+              {
+                \vfil
+                \hbox { \box_use:N \l__mjtopview_bottom_box }
+                \vfil
+              }
+            \hfil
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__mjtopview_typeset_table:
+  {
+    \hbox_set:Nn \l__mjtopview_body_box
+      {
+        \tl_if_empty:NTF \l__mjtopview_table_color_tl
+          { \__mjtopview_table_body: }
+          {
+            \tl_if_eq:NnTF \l__mjtopview_table_color_tl {none}
+              { \__mjtopview_table_body: }
+              { \colorbox{ \l__mjtopview_table_color_tl }{ \__mjtopview_table_body: } }
+          }
+      }
+    \tl_if_empty:NTF \l__mjtopview_dealer_tl
+      { \box_use:N \l__mjtopview_body_box }
+      { \__mjtopview_dealer_marker: }
+  }
+
+\cs_new_protected:Npn \__mjtopview_derive_dealer:
+  {
+    % Dealer for round r of wind w: index = (w + (r-1)) mod 4 over
+    % (east, south, west, north).  So East~1 -> east, East~2 -> south,
+    % East~3 -> west, East~4 -> north (and likewise for the other winds).
+    \int_set:Nn \l_tmpa_int
+      {
+        \str_case:VnF \l__mjtopview_round_wind_tl
+          { {E}{0} {S}{1} {W}{2} {N}{3} } {0}
+      }
+    \int_set:Nn \l_tmpa_int
+      {
+        \int_mod:nn
+          { \l_tmpa_int + ( \int_use:N \l__mjtopview_round_int - 1 ) }
+          {4}
+      }
+    \clist_set:Nn \l_tmpa_clist {east,south,west,north}
+    \tl_set:Nx \l__mjtopview_dealer_seat_tl
+      { \clist_item:Nn \l_tmpa_clist { \int_use:N \l_tmpa_int + 1 } }
+  }
+
+\cs_new_protected:Npn \__mjtopview_dealer_marker:
+  {
+    % The marker is the round-wind plate (\mjwind), placed in the corner
+    % on the dealer's right-hand side.  \texttt{dealer=auto} derives it
+    % from the round.
+    \tl_if_eq:NnTF \l__mjtopview_dealer_tl {auto}
+      { \__mjtopview_derive_dealer: }
+      {
+        \str_case:VnF \l__mjtopview_dealer_tl
+          {
+            {self}     { \__mjtopview_wind_at_offset:n {0}
+                         \tl_set_eq:NN \l__mjtopview_dealer_seat_tl \l_tmpa_tl }
+            {next}     { \__mjtopview_wind_at_offset:n {1}
+                         \tl_set_eq:NN \l__mjtopview_dealer_seat_tl \l_tmpa_tl }
+            {opposite} { \__mjtopview_wind_at_offset:n {2}
+                         \tl_set_eq:NN \l__mjtopview_dealer_seat_tl \l_tmpa_tl }
+            {prev}     { \__mjtopview_wind_at_offset:n {3}
+                         \tl_set_eq:NN \l__mjtopview_dealer_seat_tl \l_tmpa_tl }
+          }
+          { \tl_set_eq:NN \l__mjtopview_dealer_seat_tl \l__mjtopview_dealer_tl }
+      }
+    \bool_set_false:N \l__mjtopview_dealer_skip_bool
+    \bool_if:NT \l__mjtopview_three_bool
+      { \tl_if_eq:NnT \l__mjtopview_dealer_seat_tl {north}
+          { \msg_warning:nn {mahjongkit} {topview/sanma-dealer-empty}
+            \bool_set_true:N \l__mjtopview_dealer_skip_bool } }
+    \bool_if:NTF \l__mjtopview_dealer_skip_bool
+      { \box_use:N \l__mjtopview_body_box }
+      {
+    \tl_if_eq:NNTF \l__mjtopview_dealer_seat_tl \l__mjtopview_bottom_tl
+      { \tl_set:Nn \l_tmpa_tl {br} }
+      {
+        \tl_if_eq:NNTF \l__mjtopview_dealer_seat_tl \l__mjtopview_right_tl
+          { \tl_set:Nn \l_tmpa_tl {tr} }
+          {
+            \tl_if_eq:NNTF \l__mjtopview_dealer_seat_tl \l__mjtopview_top_tl
+              { \tl_set:Nn \l_tmpa_tl {tl} }
+              { \tl_set:Nn \l_tmpa_tl {bl} }
+          }
+      }
+    \tl_set:Nx \l_tmpb_tl { \__mjtopview_wind_name:V \l__mjtopview_round_wind_tl }
+    \dim_set:Nn \l__mjtopview_marker_h_dim { \l__mjtopview_tile_h_dim * 3 / 5 }
+    \hbox_set:Nn \l__mjtopview_marker_box
+      {
+        \resizebox { ! } { \l__mjtopview_marker_h_dim }
+          { \exp_args:NV \mjwind \l_tmpb_tl }
+      }
+    \dim_set:Nn \l__mjtopview_bw_dim { \box_wd:N \l__mjtopview_body_box }
+    \dim_set:Nn \l__mjtopview_inset_dim { \l__mjtopview_tile_h_dim / 16 }
+    \setlength { \unitlength } { 1pt }
+    % Keep the body as the reference: place it at the picture origin (its
+    % baseline) and declare the surrounding box's height/depth to match, so
+    % the marker is a pure overlay and the table keeps its exact size.
+    \hbox_set:Nn \l_tmpa_box
+      {
+        \begin{picture}
+          ( \__mjtopview_pt:n { \l__mjtopview_bw_dim } ,
+            \__mjtopview_pt:n { \box_ht:N \l__mjtopview_body_box } )
+          \put ( 0 , 0 ) { \box_use:N \l__mjtopview_body_box }
+          \str_if_eq:VnTF \l_tmpa_tl {tr}
+            {
+              \__mjtopview_put_centre:nnn
+                { \l__mjtopview_bw_dim - \l__mjtopview_inset_dim
+                  - \box_wd:N \l__mjtopview_marker_box / 2 }
+                { \box_ht:N \l__mjtopview_body_box - \l__mjtopview_inset_dim
+                  - ( \box_ht:N \l__mjtopview_marker_box
+                      + \box_dp:N \l__mjtopview_marker_box ) / 2 }
+                { \l__mjtopview_marker_box }
+            }
+            {
+              \str_if_eq:VnTF \l_tmpa_tl {bl}
+                {
+                  \__mjtopview_put_centre:nnn
+                    { \l__mjtopview_inset_dim
+                      + \box_wd:N \l__mjtopview_marker_box / 2 }
+                    { -\box_dp:N \l__mjtopview_body_box + \l__mjtopview_inset_dim
+                      + ( \box_ht:N \l__mjtopview_marker_box
+                          + \box_dp:N \l__mjtopview_marker_box ) / 2 }
+                    { \l__mjtopview_marker_box }
+                }
+                {
+                  \str_if_eq:VnTF \l_tmpa_tl {br}
+                    {
+                      \__mjtopview_put_centre:nnn
+                        { \l__mjtopview_bw_dim - \l__mjtopview_inset_dim
+                          - \box_wd:N \l__mjtopview_marker_box / 2 }
+                        { -\box_dp:N \l__mjtopview_body_box + \l__mjtopview_inset_dim
+                          + ( \box_ht:N \l__mjtopview_marker_box
+                              + \box_dp:N \l__mjtopview_marker_box ) / 2 }
+                        { \l__mjtopview_marker_box }
+                    }
+                    {
+                      \__mjtopview_put_centre:nnn
+                        { \l__mjtopview_inset_dim
+                          + \box_wd:N \l__mjtopview_marker_box / 2 }
+                        { \box_ht:N \l__mjtopview_body_box - \l__mjtopview_inset_dim
+                          - ( \box_ht:N \l__mjtopview_marker_box
+                              + \box_dp:N \l__mjtopview_marker_box ) / 2 }
+                        { \l__mjtopview_marker_box }
+                    }
+                }
+            }
+        \end{picture}
+      }
+    \box_set_ht:Nn \l_tmpa_box { \box_ht:N \l__mjtopview_body_box }
+    \box_set_dp:Nn \l_tmpa_box { \box_dp:N \l__mjtopview_body_box }
+    \box_use:N \l_tmpa_box
+      }
+  }
+
+\cs_new_protected:Npn \__mjtopview_outer_text:nn #1#2
+  {
+    \prop_get:NnN \l__mjtopview_players_prop {#1-outer} \l_tmpa_tl
+    \tl_if_empty:NF \l_tmpa_tl
+      {
+        \bool_if:NTF \l__mjtopview_outer_band_bool
+          {
+            % Fixed band as long as the visible table edge, so \hfill and edge
+            % alignment work; the band is centred on the edge midpoint.
+            \rotatebox[origin=c]{#2}
+              {
+                \parbox{\l__mjtopview_outer_band_dim}
+                  {
+                    \parindent=\z@ \leftskip=\z@ \rightskip=\z@
+                    \centering \let\newline\\
+                    \tl_use:N \l_tmpa_tl
+                  }
+              }
+          }
+          { \rotatebox[origin=c]{#2} { \tl_use:N \l_tmpa_tl } }
+      }
+  }
+\cs_generate_variant:Nn \__mjtopview_outer_text:nn { Vn }
+
+
+\cs_new_protected:Npn \__mjtopview_put_centre:nnn #1#2#3
+  {
+    \put
+      ( \dim_to_decimal_in_unit:nn
+          { #1 - \box_wd:N #3 / 2 } { 1pt } ,
+        \dim_to_decimal_in_unit:nn
+          { #2 - ( \box_ht:N #3 - \box_dp:N #3 ) / 2 } { 1pt } )
+      { \box_use:N #3 }
+  }
+
+
+\cs_new_protected:Npn \__mjtopview_outer_table:
+  {
+    \hbox_set:Nn \l__mjtopview_table_box { \__mjtopview_typeset_table: }
+    % Outer labels use the visible table width.  With table-color the
+    % colorbox adds \fboxsep on each side, so \l__mjtopview_side_dim would leave
+    % the band short by that padding; fall back to the nominal edge if the
+    % measured box is empty for any reason.
+    \dim_set:Nn \l__mjtopview_outer_band_dim { \box_wd:N \l__mjtopview_table_box }
+    \dim_compare:nNnT { \l__mjtopview_outer_band_dim } = { \c_zero_dim }
+      { \dim_set_eq:NN \l__mjtopview_outer_band_dim \l__mjtopview_side_dim }
+    \hbox_set:Nn \l__mjtopview_top_outer_box { \__mjtopview_outer_text:Vn \l__mjtopview_top_tl
+    {180} }
+    \hbox_set:Nn \l__mjtopview_bottom_outer_box { \__mjtopview_outer_text:Vn
+    \l__mjtopview_bottom_tl {0} }
+    \hbox_set:Nn \l__mjtopview_left_outer_box { \__mjtopview_outer_text:Vn \l__mjtopview_left_tl
+    {270} }
+    \hbox_set:Nn \l__mjtopview_right_outer_box { \__mjtopview_outer_text:Vn \l__mjtopview_right_tl
+    {90} }
+    \bool_set_false:N \l_tmpa_bool
+    \box_if_empty:NTF \l__mjtopview_top_outer_box
+      { } { \bool_set_true:N \l_tmpa_bool }
+    \box_if_empty:NTF \l__mjtopview_bottom_outer_box
+      { } { \bool_set_true:N \l_tmpa_bool }
+    \box_if_empty:NTF \l__mjtopview_left_outer_box
+      { } { \bool_set_true:N \l_tmpa_bool }
+    \box_if_empty:NTF \l__mjtopview_right_outer_box
+      { } { \bool_set_true:N \l_tmpa_bool }
+    \bool_if:NTF \l_tmpa_bool
+      { \__mjtopview_outer_frame: }
+      { \box_use:N \l__mjtopview_table_box }
+  }
+
+\cs_new_protected:Npn \__mjtopview_outer_frame:
+  {
+    \dim_set:Nn \l__mjtopview_table_ht_dim
+      { \box_ht:N \l__mjtopview_table_box + \box_dp:N \l__mjtopview_table_box }
+    \dim_set:Nn \l__mjtopview_table_wd_dim { \box_wd:N \l__mjtopview_table_box }
+    % Half-extents required so every label fits inside a square frame that is
+    % centred on the visible table.  Labels are centred on the table edge
+    % midpoints, never on the surrounding page.  Seed with the table's own
+    % half-width/half-height so the frame always encloses the table even when
+    % only some edges carry an outer label.
+    \dim_set:Nn \l_tmpa_dim { \l__mjtopview_table_wd_dim / 2 }
+    \dim_set:Nn \l_tmpb_dim { \l__mjtopview_table_ht_dim / 2 }
+    \box_if_empty:NF \l__mjtopview_left_outer_box
+      {
+        \dim_set:Nn \l_tmpa_dim
+          { \dim_max:nn { \l_tmpa_dim }
+              { \l__mjtopview_table_wd_dim / 2 + \l__mjtopview_outer_gap_dim
+                + \box_wd:N \l__mjtopview_left_outer_box } }
+        \dim_set:Nn \l_tmpb_dim
+          { \dim_max:nn { \l_tmpb_dim }
+              { ( \box_ht:N \l__mjtopview_left_outer_box
+                  + \box_dp:N \l__mjtopview_left_outer_box ) / 2 } }
+      }
+    \box_if_empty:NF \l__mjtopview_right_outer_box
+      {
+        \dim_set:Nn \l_tmpa_dim
+          { \dim_max:nn { \l_tmpa_dim }
+              { \l__mjtopview_table_wd_dim / 2 + \l__mjtopview_outer_gap_dim
+                + \box_wd:N \l__mjtopview_right_outer_box } }
+        \dim_set:Nn \l_tmpb_dim
+          { \dim_max:nn { \l_tmpb_dim }
+              { ( \box_ht:N \l__mjtopview_right_outer_box
+                  + \box_dp:N \l__mjtopview_right_outer_box ) / 2 } }
+      }
+    \box_if_empty:NF \l__mjtopview_top_outer_box
+      {
+        \dim_set:Nn \l_tmpa_dim
+          { \dim_max:nn { \l_tmpa_dim } { \box_wd:N \l__mjtopview_top_outer_box /
+          2 } }
+        \dim_set:Nn \l_tmpb_dim
+          { \dim_max:nn { \l_tmpb_dim }
+              { \l__mjtopview_table_ht_dim / 2 + \l__mjtopview_outer_gap_dim
+                + ( \box_ht:N \l__mjtopview_top_outer_box
+                    + \box_dp:N \l__mjtopview_top_outer_box ) } }
+      }
+    \box_if_empty:NF \l__mjtopview_bottom_outer_box
+      {
+        \dim_set:Nn \l_tmpa_dim
+          { \dim_max:nn { \l_tmpa_dim } { \box_wd:N \l__mjtopview_bottom_outer_box
+          / 2 } }
+        \dim_set:Nn \l_tmpb_dim
+          { \dim_max:nn { \l_tmpb_dim }
+              { \l__mjtopview_table_ht_dim / 2 + \l__mjtopview_outer_gap_dim
+                + ( \box_ht:N \l__mjtopview_bottom_outer_box
+                    + \box_dp:N \l__mjtopview_bottom_outer_box ) } }
+      }
+    \dim_set:Nn \l__mjtopview_frame_w_dim { \l_tmpa_dim }
+    \dim_compare:nNnT { \l_tmpb_dim } > { \l__mjtopview_frame_w_dim }
+      { \dim_set_eq:NN \l__mjtopview_frame_w_dim \l_tmpb_dim }
+    \dim_set:Nn \l__mjtopview_frame_w_dim { \l__mjtopview_frame_w_dim * 2 }
+    \group_begin:
+      \dim_set:Nn \l__mjtopview_cx_dim { \l__mjtopview_frame_w_dim / 2 }
+      \dim_set:Nn \l__mjtopview_cy_dim { \l__mjtopview_frame_w_dim / 2 }
+      \setlength { \unitlength } { 1pt }
+      \hbox_set:Nn \l_tmpa_box
+        {
+          \begin{picture}
+            ( \dim_to_decimal_in_unit:nn { \l__mjtopview_frame_w_dim } { 1pt } ,
+              \dim_to_decimal_in_unit:nn { \l__mjtopview_frame_w_dim } { 1pt } )
+            \__mjtopview_put_centre:nnn \l__mjtopview_cx_dim \l__mjtopview_cy_dim { \l__mjtopview_table_box
+            }
+            \box_if_empty:NF \l__mjtopview_left_outer_box
+              {
+                \__mjtopview_put_centre:nnn
+                  { \l__mjtopview_cx_dim - \l__mjtopview_table_wd_dim / 2
+                    - \l__mjtopview_outer_gap_dim - \box_wd:N \l__mjtopview_left_outer_box
+                    / 2 }
+                  { \l__mjtopview_cy_dim }
+                  { \l__mjtopview_left_outer_box }
+              }
+            \box_if_empty:NF \l__mjtopview_right_outer_box
+              {
+                \__mjtopview_put_centre:nnn
+                  { \l__mjtopview_cx_dim + \l__mjtopview_table_wd_dim / 2
+                    + \l__mjtopview_outer_gap_dim + \box_wd:N
+                    \l__mjtopview_right_outer_box / 2 }
+                  { \l__mjtopview_cy_dim }
+                  { \l__mjtopview_right_outer_box }
+              }
+            \box_if_empty:NF \l__mjtopview_top_outer_box
+              {
+                \__mjtopview_put_centre:nnn
+                  { \l__mjtopview_cx_dim }
+                  { \l__mjtopview_cy_dim + \l__mjtopview_table_ht_dim / 2
+                    + \l__mjtopview_outer_gap_dim
+                    + ( \box_ht:N \l__mjtopview_top_outer_box
+                        + \box_dp:N \l__mjtopview_top_outer_box ) / 2 }
+                  { \l__mjtopview_top_outer_box }
+              }
+            \box_if_empty:NF \l__mjtopview_bottom_outer_box
+              {
+                \__mjtopview_put_centre:nnn
+                  { \l__mjtopview_cx_dim }
+                  { \l__mjtopview_cy_dim - \l__mjtopview_table_ht_dim / 2
+                    - \l__mjtopview_outer_gap_dim
+                    - ( \box_ht:N \l__mjtopview_bottom_outer_box
+                        + \box_dp:N \l__mjtopview_bottom_outer_box ) / 2 }
+                  { \l__mjtopview_bottom_outer_box }
+              }
+          \end{picture}
+        }
+      \box_set_ht:Nn \l_tmpa_box { \l__mjtopview_frame_w_dim }
+      \box_set_dp:Nn \l_tmpa_box { 0pt }
+      \box_use:N \l_tmpa_box
+    \group_end:
+  }
+
+
+\cs_new_protected:Npn \__mjtopview_make:
+  {
+    \__mjtopview_set_size:
+    \__mjtopview_order_seats:
+    \tl_set:Nx \l__mjtopview_bottom_tl { \clist_item:Nn \l__mjtopview_seats_clist {1} }
+    \tl_set:Nx \l__mjtopview_right_tl  { \clist_item:Nn \l__mjtopview_seats_clist {2} }
+    \tl_set:Nx \l__mjtopview_top_tl    { \clist_item:Nn \l__mjtopview_seats_clist {3} }
+    \tl_set:Nx \l__mjtopview_left_tl   { \clist_item:Nn \l__mjtopview_seats_clist {4} }
+    \setlength{\fboxsep}{\l__mjtopview_pad_dim}
+    \bool_set_false:N \l_tmpa_bool
+    \clist_map_inline:nn {east,south,west,north}
+      {
+        \prop_get:NnN \l__mjtopview_players_prop {##1-outer} \l_tmpa_tl
+        \tl_if_empty:NF \l_tmpa_tl { \bool_set_true:N \l_tmpa_bool }
+      }
+    \tl_if_empty:NTF \l__mjtopview_scale_tl
+      {
+        \bool_if:NTF \l_tmpa_bool
+          {
+            \tl_if_empty:NTF \l__mjtopview_width_tl
+              { \__mjtopview_outer_table: }
+              { \resizebox{\l__mjtopview_width_tl}{!}{\__mjtopview_outer_table:} }
+          }
+          {
+            \tl_if_empty:NTF \l__mjtopview_width_tl
+              { \__mjtopview_typeset_table: }
+              { \resizebox{\l__mjtopview_width_tl}{!}{\__mjtopview_typeset_table:} }
+          }
+      }
+      {
+        \scalebox { \l__mjtopview_scale_tl }
+          {
+            \bool_if:NTF \l_tmpa_bool
+              { \__mjtopview_outer_table: }
+              { \__mjtopview_typeset_table: }
+          }
+      }
+  }
+
+
+\cs_new_protected:Npn \__mjtopview_setup:n #1
+  {
+    \dim_set:Nn \l__mjtopview_tile_h_dim {1.7ex}
+    \tl_set:Nn \l__mjtopview_view_tl {east}
+    \tl_clear:N \l__mjtopview_table_color_tl
+    \tl_set:Nn \l__mjtopview_wind_color_tl {white}
+    \tl_set:Nn \l__mjtopview_text_color_tl {black}
+    \tl_set:Nn \l__mjtopview_round_wind_tl {E}
+    \tl_clear:N \l__mjtopview_round_name_tl
+    \int_set:Nn \l__mjtopview_round_int {1}
+    \int_set:Nn \l__mjtopview_honba_int {0}
+    \int_set:Nn \l__mjtopview_kyoutaku_int {0}
+    \int_zero:N \l__mjtopview_total_tiles_int
+    \tl_clear:N \l__mjtopview_dora_tl
+    \tl_clear:N \l__mjtopview_uradora_tl
+    \tl_clear:N \l__mjtopview_center_text_tl
+    \tl_clear:N \l__mjtopview_width_tl
+    \tl_clear:N \l__mjtopview_scale_tl
+    \tl_clear:N \l__mjtopview_rel_self_tl
+    \tl_clear:N \l__mjtopview_rel_next_tl
+    \tl_clear:N \l__mjtopview_rel_opposite_tl
+    \tl_clear:N \l__mjtopview_rel_prev_tl
+    \bool_set_false:N \l__mjtopview_count_tiles_bool
+    \bool_set_true:N \l__mjtopview_deposits_bool
+    \bool_set_false:N \l__mjtopview_stick_deposits_bool
+    \int_set:Nn \l__mjtopview_players_int {4}
+    \tl_clear:N \l__mjtopview_dealer_tl
+    \bool_set_true:N \l__mjtopview_tilebg_bool
+    \bool_set_false:N \l__mjtopview_outer_band_bool
+    \prop_clear:N \l__mjtopview_players_prop
+    \__mjtopview_init_players:
+    \keys_set:nn { mjtopview / table } {#1}
+    \__mjtopview_check_indicator_count:V \l__mjtopview_dora_tl
+    \__mjtopview_check_indicator_count:V \l__mjtopview_uradora_tl
+    % Keep only the two supported table sizes; anything else is a typo.
+    \int_compare:nNnF { \l__mjtopview_players_int } = {3}
+      {
+        \int_compare:nNnF { \l__mjtopview_players_int } = {4}
+          {
+            \msg_warning:nnx {mahjongkit} {topview/bad-players}
+              { \int_use:N \l__mjtopview_players_int }
+            \int_set:Nn \l__mjtopview_players_int {4}
+          }
+      }
+    \bool_set:Nn \l__mjtopview_three_bool { \int_compare_p:nNn { \l__mjtopview_players_int
+    } = {3} }
+    % Resolve the relative seat lists only now that \texttt{view} and the
+    % player count are final, so the seat assignment does not depend on the
+    % order of \texttt{view} and \texttt{self}/\texttt{next}/....  In sanma a
+    % seat that resolves to the empty North position warns instead of silently
+    % dropping its data.
+    \tl_if_empty:NF \l__mjtopview_rel_self_tl
+      { \exp_args:NnV \__mjtopview_set_player_rel:nn {0} \l__mjtopview_rel_self_tl }
+    \tl_if_empty:NF \l__mjtopview_rel_next_tl
+      { \exp_args:NnV \__mjtopview_set_player_rel:nn {1} \l__mjtopview_rel_next_tl }
+    \tl_if_empty:NF \l__mjtopview_rel_opposite_tl
+      { \exp_args:NnV \__mjtopview_set_player_rel:nn {2} \l__mjtopview_rel_opposite_tl }
+    \tl_if_empty:NF \l__mjtopview_rel_prev_tl
+      { \exp_args:NnV \__mjtopview_set_player_rel:nn {3} \l__mjtopview_rel_prev_tl }
+    % A single scaling knob should be used; \texttt{scale} wins in \cs{__mjtopview_make:}.
+    \tl_if_empty:NF \l__mjtopview_width_tl
+      {
+        \tl_if_empty:NF \l__mjtopview_scale_tl
+          { \msg_warning:nn {mahjongkit} {topview/width-scale} }
+      }
+    \bool_if:NTF \l__mjtopview_tilebg_bool
+      { \keys_set:nn { mahjongkit } { tile-bg = true } }
+      { \keys_set:nn { mahjongkit } { tile-bg = false } }
+  }
+
+\NewDocumentCommand \mjtabletop { O{} }
+  {
+    \par\noindent
+    \group_begin:
+    \__mjtopview_setup:n {#1}
+    \__mjtopview_make:
+    \group_end:
+  }
+\NewDocumentCommand \mjsettablenames { m }
+  {
+    % Put, not set: omitted keys keep their English defaults.
+    % Validate keys so a typo warns instead of silently creating a dead entry.
+    \__mahjongkit_localisation_put:NNnn \g__mjtopview_tablenames_prop
+      \c__mjtopview_table_name_keys_clist {table~names} {#1}
+  }
+
+\ProcessKeyOptions
+\endinput
+%%
+%% End of file `mahjongkit.sty'.

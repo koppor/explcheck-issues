@@ -1,0 +1,829 @@
+%% cahierprof.sty -- Les commandes pour le cahier Professeur
+%% Version LaTeX3 (expl3) -- dernière modification le 2026-12-10
+\NeedsTeXFormat{LaTeX2e}[2022-06-01]
+\ProvidesExplPackage{cahierprof}{2026-12-10}{2.0}
+  {Les commandes pour le cahier Professeur}
+\cs_new:Npn \cahierprofversion { 2.0 }
+\cs_new:Npn \cahierprofdate { 10~décembre~2026 }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Sommaire
+% 0.1. Chargement des extensions
+% 0.2. Variables
+% 0.3. Options
+% 0.4. Commandes pour le calendrier
+% 0.5. Commandes pour les jours spéciaux (rentrée, fériés, examens)
+% 0.6. Commandes pour l'affichage de la semaine
+% 1. Commandes pour l'emploi du temps
+% 2. Commandes pour les tableaux des classes
+% 3. Commandes pour la liste des élèves
+% 4. Au début du document
+% 5. À la fin du document
+% 6. Divers
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Conventions : tout le code est écrit en expl3. Les commandes destinées à
+% l'utilisateur gardent leur nom historique ; tout le reste est préfixé par
+% __cahierprof_ (fonctions) ou _cahierprof_ (variables).
+%
+% Dépendances : nicematrix et tikz uniquement.
+%  ifthen, xstring, listofitems, microtype et les bibliothèques TikZ math et
+%  calc ne sont plus chargés. 
+%
+% Nécessite LaTeX 2022-06-01 ou plus récent (expl3 et hooks du noyau).
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 0.1. Chargement des extensions
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\RequirePackage { tikz }
+\RequirePackage { nicematrix }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 0.3. Variables (déclarées avant les options, qui les utilisent)
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Samedi dans l'emploi du temps ; nombre de colonnes jour du tableau
+\bool_new:N \g__cahierprof_samedi_bool
+\tl_new:N   \g__cahierprof_lastday_tl
+\tl_gset:Nn \g__cahierprof_lastday_tl { 5 }
+% Nombre de semaines affichées (36 par défaut)
+\int_new:N  \g__cahierprof_nbsem_int
+\int_gset:Nn \g__cahierprof_nbsem_int { 36 }
+% Date courante
+\int_new:N \g__cahierprof_day_int
+\int_new:N \g__cahierprof_month_int
+\int_new:N \g__cahierprof_year_int
+% Rentrée
+\int_new:N \g__cahierprof_rentree_day_int
+\int_new:N \g__cahierprof_rentree_month_int
+\int_new:N \g__cahierprof_rentree_year_int
+% Dernier jour de février (28 ou 29)
+\int_new:N \g__cahierprof_feb_int
+\int_gset:Nn \g__cahierprof_feb_int { 28 }
+% Début des vacances (samedi), codé 100*mois+jour ; 0 = non défini
+\int_new:N \g__cahierprof_toussaint_int
+\int_new:N \g__cahierprof_noel_int
+\int_new:N \g__cahierprof_hiver_int
+\int_new:N \g__cahierprof_printemps_int
+% Jours fériés variables, codés 100*mois+jour
+\int_new:N \g__cahierprof_paques_int
+\int_new:N \g__cahierprof_ascension_int
+\int_new:N \g__cahierprof_pont_int
+\int_new:N \g__cahierprof_pentecote_int
+% Liste des jours fériés (codés 100*mois+jour)
+\clist_new:N \g__cahierprof_ferie_clist
+% Dernier jour de classe (valeurs par défaut : jamais atteint)
+\int_new:N \g__cahierprof_fin_day_int
+\int_new:N \g__cahierprof_fin_month_int
+\int_gset:Nn \g__cahierprof_fin_day_int   { 32 }
+\int_gset:Nn \g__cahierprof_fin_month_int { 13 }
+% Épreuves d'examen : nom -> {nom}{couleur}{jour début}{jour fin}{mois}
+\prop_new:N \g__cahierprof_exam_prop
+% Liste des jours ouvrés de l'année : éléments {jour}{parité}{jour-mois}
+\seq_new:N \g__cahierprof_jours_seq
+% Flux de fichiers
+% Liste des élèves : construite pendant la compilation, stockée dans le .aux
+\tl_new:N \g__cahierprof_liste_tl
+% Variables locales
+\int_new:N  \l__cahierprof_key_int
+\int_new:N  \l__cahierprof_parite_int
+\int_new:N  \l__cahierprof_student_int
+\int_new:N  \l__cahierprof_nbtab_int
+\int_new:N  \l__cahierprof_save_day_int
+\int_new:N  \l__cahierprof_save_month_int
+\int_new:N  \l__cahierprof_save_year_int
+\bool_new:N \l__cahierprof_ferie_bool
+\bool_new:N \l__cahierprof_star_bool
+\bool_new:N \l__cahierprof_dated_bool
+\fp_new:N   \l__cahierprof_p_fp
+\tl_new:N   \l__cahierprof_week_tl
+\tl_new:N   \l__cahierprof_nbcol_tl
+\tl_new:N   \l__cahierprof_i_tl
+\tl_new:N   \l__cahierprof_pos_tl
+\tl_new:N   \l__cahierprof_tabledata_tl
+\seq_new:N  \l__cahierprof_spec_seq
+\seq_new:N  \l__cahierprof_class_dates_seq
+\clist_new:N \l__cahierprof_class_spec_clist
+% Variables du calcul de la date de Pâques
+\clist_map_inline:nn { y , n , c , u , s , t , p , q , e , b , d , l , h , m , j }
+  { \int_new:c { l__cahierprof_easter_ #1 _int } }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 0.2. Options
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Option samedi pour un emploi du temps du lundi au samedi
+\cs_new_protected:Npn \__cahierprof_set_samedi:
+  {
+    \bool_gset_true:N \g__cahierprof_samedi_bool
+    \tl_gset:Nn \g__cahierprof_lastday_tl { 6 }
+  }
+\DeclareOption { samedi } { \__cahierprof_set_samedi: }
+\ProcessOptions \relax
+% \setSamedi : déclare le samedi dans l'emploi du temps.
+\NewDocumentCommand \setSamedi { } { \__cahierprof_set_samedi: }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 0.4. Commandes pour le calendrier
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% - \nextday : passer au jour d'après
+% - \weekend : passer les week-ends ou les vacances scolaires
+% - \isFerie : si le jour est férié, la colonne est grisée
+% - \isExamen: si le jour est un jour d'examen, la colonne est colorée
+% - \getDate : afficher la date au format jour/mois/année
+% - \getWeek : afficher « Du lundi ... au vendredi/samedi ... »
+%
+% Nombre de jours d'un mois (le mois de février est donné par la rentrée).
+\cs_new:Npn \__cahierprof_days_in_month:n #1
+  {
+    \int_case:nnF {#1}
+      {
+        { 2 }  { \g__cahierprof_feb_int }
+        { 4 }  { 30 }
+        { 6 }  { 30 }
+        { 9 }  { 30 }
+        { 11 } { 30 }
+      }
+      { 31 }
+  }
+% Code d'une date : 100*mois+jour
+\cs_new:Npn \__cahierprof_current_key:
+  { \int_eval:n { 100 * \g__cahierprof_month_int + \g__cahierprof_day_int } }
+% Les compteurs sont modifiés globalement : \nextday est utilisable dans
+% une cellule de tableau.
+\NewDocumentCommand \nextday { }
+  {
+    \int_compare:nNnTF
+      { \g__cahierprof_day_int } <
+      { \__cahierprof_days_in_month:n { \g__cahierprof_month_int } }
+      { \int_gincr:N \g__cahierprof_day_int }
+      {
+        \int_gset:Nn \g__cahierprof_day_int { 1 }
+        \int_compare:nNnTF { \g__cahierprof_month_int } = { 12 }
+          {
+            \int_gset:Nn \g__cahierprof_month_int { 1 }
+            \int_gincr:N \g__cahierprof_year_int
+          }
+          { \int_gincr:N \g__cahierprof_month_int }
+      }
+  }
+% Positionner la date courante à partir d'un code 100*mois+jour
+\cs_new_protected:Npn \__cahierprof_set_date_from_key:n #1
+  {
+    \int_gset:Nn \g__cahierprof_month_int { \int_div_truncate:nn {#1} { 100 } }
+    \int_gset:Nn \g__cahierprof_day_int   { \int_mod:nn {#1} { 100 } }
+  }
+% Revenir au lundi de la rentrée
+\cs_new_protected:Npn \__cahierprof_reset_date:
+  {
+    \int_gset_eq:NN \g__cahierprof_day_int   \g__cahierprof_rentree_day_int
+    \int_gset_eq:NN \g__cahierprof_month_int \g__cahierprof_rentree_month_int
+    \int_gset_eq:NN \g__cahierprof_year_int  \g__cahierprof_rentree_year_int
+  }
+% Le samedi courant est-il le début de vacances ?
+\prg_new_conditional:Npnn \__cahierprof_if_vacation_start: { T , F , TF }
+  {
+    \int_set:Nn \l__cahierprof_key_int { \__cahierprof_current_key: }
+    \bool_if:nTF
+      {
+        \int_compare_p:nNn { \l__cahierprof_key_int } = { \g__cahierprof_toussaint_int } ||
+        \int_compare_p:nNn { \l__cahierprof_key_int } = { \g__cahierprof_noel_int }      ||
+        \int_compare_p:nNn { \l__cahierprof_key_int } = { \g__cahierprof_hiver_int }     ||
+        \int_compare_p:nNn { \l__cahierprof_key_int } = { \g__cahierprof_printemps_int }
+      }
+      { \prg_return_true: }
+      { \prg_return_false: }
+  }
+% Passer le week-end (sans texte)
+\cs_new_protected:Npn \__cahierprof_weekend_silent:
+  {
+    \__cahierprof_if_vacation_start:TF
+      { \prg_replicate:nn { 16 } { \nextday } }
+      { \nextday \nextday }
+  }
+% Passer le week-end ou les vacances, en annonçant les vacances.
+% Quinze jours de vacances, bien mérités !
+\NewDocumentCommand \weekend { }
+  {
+    \int_case:nnF { \__cahierprof_current_key: }
+      {
+        { \g__cahierprof_toussaint_int }
+          { \prg_replicate:nn { 16 } { \nextday } Vacances~de~la~Toussaint }
+        { \g__cahierprof_noel_int }
+          { \prg_replicate:nn { 16 } { \nextday } Vacances~de~Noël }
+        { \g__cahierprof_hiver_int }
+          { \prg_replicate:nn { 16 } { \nextday } Vacances~d'hiver }
+        { \g__cahierprof_printemps_int }
+          { \prg_replicate:nn { 16 } { \nextday } Vacances~de~printemps }
+      }
+      { \prg_replicate:nn { 2 } { \nextday } }
+  }
+% Jours fériés : la colonne est grisée.
+\cs_new_protected:Npn \__cahierprof_check_ferie:
+  {
+    \int_set:Nn \l__cahierprof_key_int { \__cahierprof_current_key: }
+    \clist_if_in:NVTF \g__cahierprof_ferie_clist \l__cahierprof_key_int
+      { \bool_set_true:N \l__cahierprof_ferie_bool }
+      { \bool_set_false:N \l__cahierprof_ferie_bool }
+  }
+\NewDocumentCommand \isFerie { }
+  {
+    \__cahierprof_check_ferie:
+    \bool_if:NT \l__cahierprof_ferie_bool { \columncolor { lightgray } }
+  }
+% Jours d'examens : la colonne est colorée.
+% #1 = nom ; #2 = couleur ; #3 = jour début ; #4 = jour fin ; #5 = mois
+\cs_new_protected:Npn \__cahierprof_exam_apply:nnnnn #1 #2 #3 #4 #5
+  {
+    \bool_if:nT
+      {
+        \int_compare_p:n { #3 <= \g__cahierprof_day_int <= #4 } &&
+        \int_compare_p:nNn { \g__cahierprof_month_int } = { #5 }
+      }
+      {
+        \columncolor {#2}
+        \str_if_eq:nnT {#1} { GO } { \Block [ r ] { 1-1 } { $ \star $ GO $ \star $ } }
+      }
+  }
+\cs_new_protected:Npn \__cahierprof_exam_try:n #1
+  {
+    \prop_get:NnNT \g__cahierprof_exam_prop {#1} \l_tmpa_tl
+      { \exp_last_unbraced:NV \__cahierprof_exam_apply:nnnnn \l_tmpa_tl }
+  }
+\NewDocumentCommand \isExamen { }
+  {
+    \__cahierprof_exam_try:n { DNB }
+    \__cahierprof_exam_try:n { Bac }
+    \__cahierprof_exam_try:n { BacPhilo }
+    \__cahierprof_exam_try:n { BacFrancais }
+    \__cahierprof_exam_try:n { GO }
+  }
+% Date dans la première ligne du tableau
+\NewDocumentCommand \getDate { }
+  {
+    \int_use:N \g__cahierprof_day_int /
+    \int_use:N \g__cahierprof_month_int /
+    \int_use:N \g__cahierprof_year_int
+    \isFerie
+    \isExamen
+  }
+% Nom du mois
+\cs_new:Npn \__cahierprof_month_name:n #1
+  {
+    \clist_item:nn
+      {
+        janvier , février , mars , avril , mai , juin , juillet , août ,
+        septembre , octobre , novembre , décembre
+      }
+      {#1}
+  }
+\cs_new_protected:Npn \__cahierprof_print_date:
+  {
+    \int_use:N \g__cahierprof_day_int \c_space_tl
+    \__cahierprof_month_name:n { \g__cahierprof_month_int } \c_space_tl
+    \int_use:N \g__cahierprof_year_int
+  }
+% Affichage de la semaine. La date courante est restaurée à la fin.
+\NewDocumentCommand \getWeek { }
+  {
+    \int_set_eq:NN \l__cahierprof_save_day_int   \g__cahierprof_day_int
+    \int_set_eq:NN \l__cahierprof_save_month_int \g__cahierprof_month_int
+    \int_set_eq:NN \l__cahierprof_save_year_int  \g__cahierprof_year_int
+    Du~lundi~ \__cahierprof_print_date: \c_space_tl au~
+    \prg_replicate:nn { 4 } { \nextday }
+    \bool_if:NTF \g__cahierprof_samedi_bool
+      { samedi \nextday }
+      { vendredi }
+    \c_space_tl \__cahierprof_print_date:
+    \int_gset_eq:NN \g__cahierprof_day_int   \l__cahierprof_save_day_int
+    \int_gset_eq:NN \g__cahierprof_month_int \l__cahierprof_save_month_int
+    \int_gset_eq:NN \g__cahierprof_year_int  \l__cahierprof_save_year_int
+  }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 0.5. Commandes pour les jours spéciaux (rentrée, fériés, examens)
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% - \setLundiRentree   : lundi de la rentrée (jour, mois, année)
+% - \setDebutToussaint : début (samedi) des vacances de Toussaint
+% - \setDebutNoel      : début (samedi) des vacances de Noël
+% - \setDebutHiver     : début (samedi) des vacances d'hiver
+% - \setDebutPrintemps : début (samedi) des vacances de printemps
+% - \setLundiPaques    : lundi de Pâques (jour, mois)
+% - \setDNB            : épreuves du DNB
+% - \setBac            : épreuves finales du Bac
+% - \setBacPhilo       : épreuve de philosophie
+% - \setBacFrancais    : épreuve de français
+% - \setGO             : Grand Oral
+% - \setFinCours       : dernier jour de cours
+%
+% Année bissextile ?
+\prg_new_conditional:Npnn \__cahierprof_if_leap:n #1 { p , T , F , TF }
+  {
+    \bool_if:nTF
+      {
+        \int_compare_p:nNn { \int_mod:nn {#1} { 4 } } = { 0 } &&
+        (
+          ! \int_compare_p:nNn { \int_mod:nn {#1} { 100 } } = { 0 } ||
+          \int_compare_p:nNn { \int_mod:nn {#1} { 400 } } = { 0 }
+        )
+      }
+      { \prg_return_true: }
+      { \prg_return_false: }
+  }
+\NewDocumentCommand \setLundiRentree { m m m }
+  {
+    \int_gset:Nn \g__cahierprof_rentree_day_int   {#1}
+    \int_gset:Nn \g__cahierprof_rentree_month_int {#2}
+    \int_gset:Nn \g__cahierprof_rentree_year_int  {#3}
+    % Février est celui de l'année civile suivant la rentrée.
+    \int_compare:nNnTF {#2} > { 2 }
+      { \int_gset:Nn \g__cahierprof_year_int { #3 + 1 } }
+      { \int_gset:Nn \g__cahierprof_year_int {#3} }
+    \__cahierprof_if_leap:nTF { \g__cahierprof_year_int }
+      { \int_gset:Nn \g__cahierprof_feb_int { 29 } }
+      { \int_gset:Nn \g__cahierprof_feb_int { 28 } }
+    \__cahierprof_reset_date:
+  }
+\NewDocumentCommand \setDebutToussaint { m m }
+  { \int_gset:Nn \g__cahierprof_toussaint_int { 100 * #2 + #1 } }
+\NewDocumentCommand \setDebutNoel { m m }
+  { \int_gset:Nn \g__cahierprof_noel_int { 100 * #2 + #1 } }
+\NewDocumentCommand \setDebutHiver { m m }
+  { \int_gset:Nn \g__cahierprof_hiver_int { 100 * #2 + #1 } }
+\NewDocumentCommand \setDebutPrintemps { m m }
+  { \int_gset:Nn \g__cahierprof_printemps_int { 100 * #2 + #1 } }
+\NewDocumentCommand \setLundiPaques { m m }
+  { \int_gset:Nn \g__cahierprof_paques_int { 100 * #2 + #1 } }
+\NewDocumentCommand \setFinCours { m m }
+  {
+    \int_gset:Nn \g__cahierprof_fin_day_int   {#1}
+    \int_gset:Nn \g__cahierprof_fin_month_int {#2}
+  }
+% Dimanche de Pâques, méthode de Butcher-Meeus, puis lundi de Pâques.
+\cs_new_protected:Npn \__cahierprof_compute_paques:
+  {
+    \group_begin:
+      \int_set:Nn \l__cahierprof_easter_y_int { \g__cahierprof_rentree_year_int + 1 }
+      % cycle de Méton
+      \int_set:Nn \l__cahierprof_easter_n_int { \int_mod:nn { \l__cahierprof_easter_y_int } { 19 } }
+      % centaine de l'année, rang de l'année
+      \int_set:Nn \l__cahierprof_easter_c_int { \int_div_truncate:nn { \l__cahierprof_easter_y_int } { 100 } }
+      \int_set:Nn \l__cahierprof_easter_u_int { \int_mod:nn { \l__cahierprof_easter_y_int } { 100 } }
+      % siècle bissextile
+      \int_set:Nn \l__cahierprof_easter_s_int { \int_div_truncate:nn { \l__cahierprof_easter_c_int } { 4 } }
+      \int_set:Nn \l__cahierprof_easter_t_int { \int_mod:nn { \l__cahierprof_easter_c_int } { 4 } }
+      % proemptose
+      \int_set:Nn \l__cahierprof_easter_p_int { \int_div_truncate:nn { \l__cahierprof_easter_c_int + 8 } { 25 } }
+      \int_set:Nn \l__cahierprof_easter_q_int
+        { \int_div_truncate:nn { \l__cahierprof_easter_c_int - \l__cahierprof_easter_p_int + 1 } { 3 } }
+      % épacte
+      \int_set:Nn \l__cahierprof_easter_e_int
+        {
+          \int_mod:nn
+            {
+              19 * \l__cahierprof_easter_n_int + \l__cahierprof_easter_c_int
+              - \l__cahierprof_easter_s_int - \l__cahierprof_easter_q_int + 15
+            }
+            { 30 }
+        }
+      % année bissextile
+      \int_set:Nn \l__cahierprof_easter_b_int { \int_div_truncate:nn { \l__cahierprof_easter_u_int } { 4 } }
+      \int_set:Nn \l__cahierprof_easter_d_int { \int_mod:nn { \l__cahierprof_easter_u_int } { 4 } }
+      % lettre dominicale
+      \int_set:Nn \l__cahierprof_easter_l_int
+        {
+          \int_mod:nn
+            {
+              2 * \l__cahierprof_easter_t_int + 2 * \l__cahierprof_easter_b_int
+              - \l__cahierprof_easter_e_int - \l__cahierprof_easter_d_int + 32
+            }
+            { 7 }
+        }
+      % correction
+      \int_set:Nn \l__cahierprof_easter_h_int
+        {
+          \int_div_truncate:nn
+            {
+              \l__cahierprof_easter_n_int + 11 * \l__cahierprof_easter_e_int
+              + 22 * \l__cahierprof_easter_l_int
+            }
+            { 451 }
+        }
+      % mois et jour du dimanche de Pâques
+      \int_set:Nn \l__cahierprof_easter_m_int
+        {
+          \int_div_truncate:nn
+            {
+              \l__cahierprof_easter_e_int + \l__cahierprof_easter_l_int
+              - 7 * \l__cahierprof_easter_h_int + 114
+            }
+            { 31 }
+        }
+      \int_set:Nn \l__cahierprof_easter_j_int
+        {
+          \int_mod:nn
+            {
+              \l__cahierprof_easter_e_int + \l__cahierprof_easter_l_int
+              - 7 * \l__cahierprof_easter_h_int + 114
+            }
+            { 31 }
+          + 1
+        }
+      \int_gset_eq:NN \g__cahierprof_year_int  \l__cahierprof_easter_y_int
+      \int_gset_eq:NN \g__cahierprof_month_int \l__cahierprof_easter_m_int
+      \int_gset_eq:NN \g__cahierprof_day_int   \l__cahierprof_easter_j_int
+    \group_end:
+    % Lundi de Pâques, immédiatement après le dimanche de Pâques.
+    \nextday
+    \int_gset:Nn \g__cahierprof_paques_int { \__cahierprof_current_key: }
+  }
+% Jours fériés variables (Pâques, Ascension, Pentecôte) et liste des fériés.
+\cs_new_protected:Npn \__cahierprof_set_feries:
+  {
+    \int_compare:nNnT { \g__cahierprof_paques_int } = { 0 }
+      { \__cahierprof_compute_paques: }
+    % On repart du lundi de Pâques.
+    \__cahierprof_set_date_from_key:n { \g__cahierprof_paques_int }
+    % Jeudi de l'Ascension = 38 jours après le lundi de Pâques.
+    \prg_replicate:nn { 38 } { \nextday }
+    \int_gset:Nn \g__cahierprof_ascension_int { \__cahierprof_current_key: }
+    % Vendredi, pont de l'Ascension.
+    \nextday
+    \int_gset:Nn \g__cahierprof_pont_int { \__cahierprof_current_key: }
+    % Lundi de Pentecôte = 10 jours après le vendredi de l'Ascension.
+    \prg_replicate:nn { 10 } { \nextday }
+    \int_gset:Nn \g__cahierprof_pentecote_int { \__cahierprof_current_key: }
+    % Fériés fixes : 1/1, 1/5, 8/5, 14/7, 15/8, 1/11, 11/11, 25/12.
+    \clist_gset:Nn \g__cahierprof_ferie_clist
+      { 101 , 501 , 508 , 714 , 815 , 1101 , 1111 , 1225 }
+    \clist_gput_right:Nx \g__cahierprof_ferie_clist
+      {
+        \int_use:N \g__cahierprof_paques_int ,
+        \int_use:N \g__cahierprof_ascension_int ,
+        \int_use:N \g__cahierprof_pont_int ,
+        \int_use:N \g__cahierprof_pentecote_int
+      }
+    \__cahierprof_reset_date:
+  }
+% Épreuves d'examen. #1 = nom ; #2 = couleur ; #3 = début ; #4 = fin ; #5 = mois
+\cs_new_protected:Npn \__cahierprof_set_exam:nnnnn #1 #2 #3 #4 #5
+  { \prop_gput:Nnn \g__cahierprof_exam_prop {#1} { {#1} {#2} {#3} {#4} {#5} } }
+\NewDocumentCommand \setDNB { O{lightgray} m m m }
+  { \__cahierprof_set_exam:nnnnn { DNB } {#1} {#2} {#3} {#4} }
+\NewDocumentCommand \setBac { O{lightgray} m m m }
+  { \__cahierprof_set_exam:nnnnn { Bac } {#1} {#2} {#3} {#4} }
+\NewDocumentCommand \setGO { O{lightgray} m m m }
+  { \__cahierprof_set_exam:nnnnn { GO } {#1} {#2} {#3} {#4} }
+\NewDocumentCommand \setBacPhilo { O{lightgray} m m }
+  { \__cahierprof_set_exam:nnnnn { BacPhilo } {#1} {#2} {#2} {#3} }
+\NewDocumentCommand \setBacFrancais { O{lightgray} m m }
+  { \__cahierprof_set_exam:nnnnn { BacFrancais } {#1} {#2} {#2} {#3} }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 0.6. Commandes pour l'affichage de la semaine
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% \Semaine : première ligne du tableau : Lundi jour/mois/année, etc.
+\NewDocumentCommand \Semaine { }
+  {
+    & Lundi~ \getDate \nextday
+    & Mardi~ \getDate \nextday
+    & Mercredi~ \getDate \nextday
+    & Jeudi~ \getDate \nextday
+    & Vendredi~ \getDate \nextday
+    \bool_if:NT \g__cahierprof_samedi_bool { & Samedi~ \getDate }
+  }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 1. Commandes pour l'emploi du temps
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% - \setNombreSemaines : nombre de semaines à afficher.
+% - \EmploiDuTemps     : afficher N fois le tableau hebdomadaire.
+% - \Sem               : séances bimensuelles.
+% - \DeuxH             : bloc de 2h de cours.
+% - \Heures            : bloc de plusieurs heures de cours.
+% - \TP                : bloc de 1h30 de cours.
+\NewDocumentCommand \setNombreSemaines { m }
+  { \int_gset:Nn \g__cahierprof_nbsem_int {#1} }
+% Affichage de l'emploi du temps
+\NewDocumentCommand \EmploiDuTemps { m }
+  {
+    \int_step_variable:nnnNn { 1 } { 1 } { \g__cahierprof_nbsem_int }
+      \l__cahierprof_week_tl
+      {
+        % \n : numéro de la semaine (compatibilité avec l'ancienne version)
+        \cs_set:Npn \n { \l__cahierprof_week_tl }
+        { \Large \textsc { Semaine~ \l__cahierprof_week_tl \c_space_tl ---~ \getWeek } }
+        \vfil
+        \begin{NiceTabularX}{ \linewidth }{ l || * { \g__cahierprof_lastday_tl } { X } }
+          [ hvlines ]
+          \CodeBefore [ create-cell-nodes ]
+          \Body
+          \Semaine \\
+          #1
+        \end{NiceTabularX}
+        \vfil
+        \hfil \weekend \hfil
+        \newpage
+      }
+  }
+% Séances bimensuelles : #1 en semaine impaire, #2 en semaine paire.
+\NewDocumentCommand \Sem { m m }
+  { \int_if_odd:nTF { \l__cahierprof_week_tl } {#1} {#2} }
+% Heures de cours multiples
+\NewDocumentCommand \DeuxH { m }
+  { \Block [ t , l ] { 2-1 } {#1} }
+\NewDocumentCommand \Heures { m m }
+  { \Block [ t , l ] { #1-1 } {#2} }
+% Bloc de 1h30
+\cs_new_protected:Npn \__cahierprof_filet_fin:nn #1 #2
+  {
+    \tikz \draw
+      ( \fp_eval:n { #1 + 1.5 } -| #2 ) --
+      ( \fp_eval:n { #1 + 1.5 } -| \int_eval:n { #2 + 1 } ) ;
+  }
+\NewDocumentCommand \FiletFin { }
+  {
+    \tl_gput_right:Nx \g_nicematrix_code_before_tl
+      { \__cahierprof_filet_fin:nn { \int_use:N \c@iRow } { \int_use:N \c@jCol } }
+  }
+\cs_new_protected:Npn \__cahierprof_filet_demi:nnn #1 #2 #3
+  {
+    \tikz \draw
+      ( \fp_eval:n { #1 + .5 } -| #2 ) --
+      ( \fp_eval:n { #1 + .5 } -| \int_eval:n { #2 + 1 } ) ;
+    \tikz \draw
+      ( \fp_eval:n { #1 + .5 } -| #2 ) node [ below = 5.5pt , right = 2.5pt ] {#3} ;
+  }
+\NewDocumentCommand \FiletDemi { m }
+  {
+    \tl_gput_right:Nx \g_nicematrix_code_before_tl
+      {
+        \__cahierprof_filet_demi:nnn
+          { \int_use:N \c@iRow } { \int_use:N \c@jCol } { \exp_not:n {#1} }
+      }
+  }
+\NewDocumentCommand \TP { s m }
+  {
+    \IfBooleanTF {#1}
+      {
+        \Block [ t , l ] { 2-1 } { }
+        \FiletDemi {#2}
+      }
+      {
+        \Block [ t , l ] { 2-1 } {#2}
+        \FiletFin
+      }
+  }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 2. Commandes pour les tableaux des classes
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Liste des dates où l'on voit la classe, dans \l__cahierprof_class_dates_seq.
+% #1 = jour ; #2 = parité ; #3 = date ; #4 = élément de la liste #3 de \Classe
+\cs_new_protected:Npn \__cahierprof_class_match:nnnn #1 #2 #3 #4
+  {
+    \bool_if:NTF \l__cahierprof_star_bool
+      {
+        % Élément de la forme jour/parité (parité 0 = toutes les semaines).
+        \seq_set_split:Nnn \l__cahierprof_spec_seq { / } {#4}
+        \str_if_eq:eeT {#1} { \seq_item:Nn \l__cahierprof_spec_seq { 1 } }
+          {
+            \bool_if:nT
+              {
+                \str_if_eq_p:ee { \seq_item:Nn \l__cahierprof_spec_seq { 2 } } { 0 } ||
+                \str_if_eq_p:ee { \seq_item:Nn \l__cahierprof_spec_seq { 2 } } {#2}
+              }
+              { \seq_put_right:Nn \l__cahierprof_class_dates_seq {#3} }
+          }
+      }
+      {
+        \str_if_eq:nnT {#1} {#4}
+          { \seq_put_right:Nn \l__cahierprof_class_dates_seq {#3} }
+      }
+  }
+\cs_new_protected:Npn \__cahierprof_class_day:nnn #1 #2 #3
+  {
+    \clist_map_inline:Nn \l__cahierprof_class_spec_clist
+      { \__cahierprof_class_match:nnnn {#1} {#2} {#3} {##1} }
+  }
+% Place la date numéro #2 dans la colonne #1 de la première ligne.
+\cs_new_protected:Npn \__cahierprof_put_date:nn #1 #2
+  {
+    \tl_set:Nx \l__cahierprof_pos_tl { \int_eval:n {#1} }
+    \tikz [ remember~picture , overlay ]
+      \path ( 1 - \l__cahierprof_pos_tl ) node { \tiny #2 } ;
+  }
+% Dates du tableau numéro \l__cahierprof_i_tl.
+\cs_new_protected:Npn \__cahierprof_put_dates:
+  {
+    \int_step_inline:nnnn
+      { \l__cahierprof_i_tl * \l__cahierprof_nbcol_tl + 1 }
+      { 1 }
+      {
+        \int_min:nn
+          { ( \l__cahierprof_i_tl + 1 ) * \l__cahierprof_nbcol_tl }
+          { \seq_count:N \l__cahierprof_class_dates_seq }
+      }
+      {
+        \__cahierprof_put_date:nn
+          { ##1 + 1 - \l__cahierprof_i_tl * \l__cahierprof_nbcol_tl }
+          { \seq_item:Nn \l__cahierprof_class_dates_seq {##1} }
+      }
+  }
+% Tableaux de classe.
+% #1 = \c_true_bool si \Classe* (séances bimensuelles), \c_false_bool sinon ;
+% #2 = nombre de colonnes ; #3 = nom de la classe ;
+% #4 = nombre de séances par semaine, ou liste de jours (L,M,W,J,V,S),
+%      ou liste jour/parité (avec étoile) ; 
+% #5 = liste des élèves.
+\cs_new_protected:Npn \__cahierprof_classe:Nnnnn #1 #2 #3 #4 #5
+  {
+    \group_begin:
+      \bool_set_eq:NN \l__cahierprof_star_bool #1
+      \tl_set:Nx \l__cahierprof_nbcol_tl { \int_eval:n {#2} }
+      \tl_clear:N \l__cahierprof_tabledata_tl
+      \int_zero:N \l__cahierprof_student_int
+      % Nom de la classe et des élèves : écrits pour \ListeEleves.
+      \tl_gput_right:Nn \g__cahierprof_liste_tl
+        { \subsection* {#3} \begin {enumerate} }
+      \clist_map_inline:nn {#5}
+        {
+          \int_incr:N \l__cahierprof_student_int
+          \tl_gput_right:Nn \g__cahierprof_liste_tl { \item ##1 }
+          \tl_put_right:Nx \l__cahierprof_tabledata_tl
+            {
+              { \exp_not:N \tiny \int_use:N \l__cahierprof_student_int . ~ \exp_not:n { ##1 } }
+              \prg_replicate:nn { \l__cahierprof_nbcol_tl } { & }
+              \exp_not:N \\
+            }
+        }
+      \tl_gput_right:Nn \g__cahierprof_liste_tl { \end {enumerate} }
+      % Nombre de tableaux à imprimer
+      \regex_match:nnTF { \A [0-9]* [.]? [0-9]+ \Z } {#4}
+        {
+          % #4 est un nombre : séances par semaine, tableau sans date.
+          \bool_set_false:N \l__cahierprof_dated_bool
+          \int_set:Nn \l__cahierprof_nbtab_int
+            {
+              \fp_to_int:n
+                { ceil ( #4 * \g__cahierprof_nbsem_int / \l__cahierprof_nbcol_tl ) }
+              - 1
+            }
+        }
+        {
+          \bool_set_true:N \l__cahierprof_dated_bool
+          \clist_set:Nn \l__cahierprof_class_spec_clist {#4}
+          \bool_if:NTF \l__cahierprof_star_bool
+            {
+              % Liste du type L/1,M/2,W/0 : 0 -> 1 séance, sinon une demie.
+              \fp_zero:N \l__cahierprof_p_fp
+              \clist_map_inline:nn {#4}
+                {
+                  \seq_set_split:Nnn \l__cahierprof_spec_seq { / } {##1}
+                  \str_if_eq:eeTF { \seq_item:Nn \l__cahierprof_spec_seq { 2 } } { 0 }
+                    { \fp_add:Nn \l__cahierprof_p_fp { 1 } }
+                    { \fp_add:Nn \l__cahierprof_p_fp { 0.5 } }
+                }
+              \int_set:Nn \l__cahierprof_nbtab_int
+                {
+                  \fp_to_int:n
+                    {
+                      ceil
+                        ( \l__cahierprof_p_fp * \g__cahierprof_nbsem_int
+                          / \l__cahierprof_nbcol_tl )
+                    }
+                  - 1
+                }
+            }
+            {
+              % Liste du type L,M,W
+              \int_set:Nn \l__cahierprof_nbtab_int
+                {
+                  \fp_to_int:n
+                    {
+                      ceil
+                        ( \clist_count:n {#4} * \g__cahierprof_nbsem_int
+                          / \l__cahierprof_nbcol_tl )
+                    }
+                  - 1
+                }
+            }
+          % Dates où l'on voit la classe.
+          \seq_clear:N \l__cahierprof_class_dates_seq
+          \seq_map_inline:Nn \g__cahierprof_jours_seq
+            { \__cahierprof_class_day:nnn ##1 }
+        }
+      % Impression des tableaux.
+      \int_step_variable:nnnNn { 0 } { 1 } { \l__cahierprof_nbtab_int }
+        \l__cahierprof_i_tl
+        {
+          \begin{NiceTabularX}{ \linewidth }{ l * { \l__cahierprof_nbcol_tl } { X | } }
+            [ hvlines ]
+            \CodeBefore
+            % Alternance des couleurs du tableau blanc/gris.
+            \rowcolors { 2 } { lightgray } { }
+            \Body
+            \rowcolor { lightgray } { \Large \strut #3 }
+            \prg_replicate:nn { \l__cahierprof_nbcol_tl } { & \NotEmpty } \\
+            \l__cahierprof_tabledata_tl
+            \CodeAfter
+            \bool_if:NT \l__cahierprof_dated_bool { \__cahierprof_put_dates: }
+          \end{NiceTabularX}
+          \par
+          \vspace{ 4ex }
+        }
+    \group_end:
+  }
+\NewDocumentCommand \Classe { s O{18} m m m }
+  {
+    \IfBooleanTF {#1}
+      { \__cahierprof_classe:Nnnnn \c_true_bool }
+      { \__cahierprof_classe:Nnnnn \c_false_bool }
+      {#2} {#3} {#4} {#5}
+  }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 3. Commandes pour la liste des élèves
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% - \ListeEleves{} affiche la liste des élèves construite par les \Classe de la
+%   compilation précédente (stockée dans le fichier .aux : deux passes sont
+%   nécessaires). 
+% - \ListeEleves{fichier} insère le fichier personnel « fichier ».
+\NewDocumentCommand \ListeEleves { m }
+  {
+    \tl_if_blank:nTF {#1}
+      { \cs_if_exist_use:c { cahierprof@liste } }
+      { \file_if_exist_input:n {#1} }
+  }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 4. Au début du document
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Ajoute le jour #1 (L, M, W, J, V, S) à la liste des jours ouvrés, sauf s'il
+% est férié, dernier jour de cours ou postérieur à la fin des cours.
+\cs_new_protected:Npn \__cahierprof_add_day:n #1
+  {
+    \__cahierprof_check_ferie:
+    \bool_if:nF
+      {
+        \l__cahierprof_ferie_bool ||
+        \int_compare_p:nNn { \l__cahierprof_key_int } =
+          { 100 * \g__cahierprof_fin_month_int + \g__cahierprof_fin_day_int } ||
+        (
+          \int_compare_p:nNn { \g__cahierprof_fin_month_int } < { 13 } &&
+          (
+            (
+              \int_compare_p:nNn { \g__cahierprof_day_int } > { \g__cahierprof_fin_day_int } &&
+              \int_compare_p:nNn { \g__cahierprof_month_int } = { \g__cahierprof_fin_month_int }
+            ) ||
+            (
+              \int_compare_p:nNn { \g__cahierprof_month_int } > { \g__cahierprof_fin_month_int } &&
+              \int_compare_p:nNn { \g__cahierprof_month_int } < { \g__cahierprof_rentree_month_int }
+            )
+          )
+        )
+      }
+      {
+        \seq_gput_right:Nx \g__cahierprof_jours_seq
+          {
+            { #1 }
+            { \int_use:N \l__cahierprof_parite_int }
+            { \int_use:N \g__cahierprof_day_int - \int_use:N \g__cahierprof_month_int }
+          }
+      }
+  }
+% Une semaine : lundi à vendredi, puis samedi et passage au lundi suivant.
+\cs_new_protected:Npn \__cahierprof_one_week:n #1
+  {
+    % Semaine impaire : parité 1 ; paire : parité 2.
+    \int_set:Nn \l__cahierprof_parite_int { 2 - \int_mod:nn {#1} { 2 } }
+    \clist_map_inline:nn { L , M , W , J , V }
+      { \__cahierprof_add_day:n {##1} \nextday }
+    \__cahierprof_add_day:n { S }
+    \__cahierprof_weekend_silent:
+  }
+\cs_new_protected:Npn \__cahierprof_build_days:
+  {
+    \seq_gclear:N \g__cahierprof_jours_seq
+    \int_step_inline:nnnn { 1 } { 1 } { \g__cahierprof_nbsem_int }
+      { \__cahierprof_one_week:n {##1} }
+  }
+\cs_new_protected:Npn \__cahierprof_at_begin:
+  {
+    \__cahierprof_set_feries:
+    \__cahierprof_reset_date:
+    \__cahierprof_build_days:
+    \__cahierprof_reset_date:
+  }
+\hook_gput_code:nnn { begindocument } { cahierprof } { \__cahierprof_at_begin: }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 5. À la fin du document
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% La liste des élèves est écrite dans le .aux sous forme d'une macro, relue au
+% début de la compilation suivante (aucun fichier supplémentaire).
+\cs_new_protected:Npn \__cahierprof_at_end:
+  {
+    \tl_if_empty:NF \g__cahierprof_liste_tl
+      {
+        \iow_now:Nx \@auxout
+          {
+            \exp_not:N \global \exp_not:N \@namedef { cahierprof@liste }
+              { \exp_not:V \g__cahierprof_liste_tl }
+          }
+      }
+  }
+\hook_gput_code:nnn { enddocument } { cahierprof } { \__cahierprof_at_end: }
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% 6. Divers
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Pas d'indentation des paragraphes
+\dim_zero:N \parindent
+\endinput

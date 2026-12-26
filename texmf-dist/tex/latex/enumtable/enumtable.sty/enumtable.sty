@@ -1,0 +1,861 @@
+% enumtable.sty -- tables whose rows are numbered automatically,
+% like the items of an enumerate list.
+%
+% Copyright (C) 2026 Fajar Suryawan <fajar.suryawan@ums.ac.id>
+%
+% This work may be distributed and/or modified under the
+% conditions of the LaTeX Project Public License, either version 1.3c
+% of this license or (at your option) any later version.
+% The latest version of this license is in
+%   https://www.latex-project.org/lppl.txt
+% and version 1.3c or later is part of all distributions of LaTeX
+% version 2008 or later.
+%
+% This work has the LPPL maintenance status `maintained'.
+%
+% The Current Maintainer of this work is Fajar Suryawan.
+%
+% This work consists of the files enumtable.sty, enumtable-doc.tex and
+% README.md, and the derived file enumtable-doc.pdf.
+%
+% Usage:
+%   \enumtablesettings{widths = {3cm, *, 1.5cm}, align = {l, j, c}}
+%   \enumtablehead{No.}{Name}{Fruit}{Qty}
+%   \begin{enumtable}[<local settings>]
+%     \itemrow{Alice}{Lemon}{9}
+%     \itemrow{Bob}{Durian}{6}
+%     \itemrow*{(not numbered)}{--}{--}
+%   \end{enumtable}
+%
+% The number column can be put elsewhere (num position = last, or = 3),
+% or left out altogether (numbered = false), which gives an ordinary
+% table with the same interface.  `head = false' leaves out the head row.
+%
+% Every cell is typeset in a minipage of the column width, so a cell may
+% hold paragraphs, displayed equations, lists, figures, nested tabulars...
+% (verbatim material is not possible, as with any macro argument).
+%
+\NeedsTeXFormat{LaTeX2e}[2021/11/15]
+\ProvidesPackage{enumtable}[2026/12/23 v1.4 Automatically numbered table rows]
+
+\RequirePackage{array}
+\RequirePackage{longtable}
+\RequirePackage{booktabs}
+
+\newcounter{enumtablerow}
+\newcounter{enumtable}   % counts the tables, for unique hyperref anchors
+\def\theHenumtablerow{\arabic{enumtable}.\arabic{enumtablerow}}
+
+\ExplSyntaxOn
+
+% ----------------------------------------------------------------------
+% Variables
+% ----------------------------------------------------------------------
+\int_new:N   \l__enumtable_cols_int      % data columns
+\int_new:N   \l__enumtable_total_int     % all columns (data + number column)
+\int_new:N   \l__enumtable_numpos_int    % position of the number column, 1..cols+1
+\int_new:N   \l__enumtable_headcount_int % arguments \enumtablehead reads
+\seq_new:N   \l__enumtable_widths_seq    % width specs as given by the user
+\seq_new:N   \l__enumtable_dims_seq      % computed column widths
+\seq_new:N   \l__enumtable_align_seq
+\seq_new:N   \l__enumtable_args_seq      % cells grabbed by \itemrow
+\seq_new:N   \l__enumtable_cells_seq     % cells of the row being built
+\seq_new:N   \l__enumtable_tmp_seq
+\seq_new:N   \g__enumtable_head_seq      % heads of the data columns
+\tl_new:N    \g__enumtable_numhead_tl    % head of the number column
+\tl_new:N    \l__enumtable_numcell_tl    % number cell of the row being built
+\tl_new:N    \l__enumtable_row_tl
+\tl_new:N    \l__enumtable_tmp_tl
+\tl_new:N    \l__enumtable_spec_tl
+\tl_new:N    \l__enumtable_pos_tl
+\tl_new:N    \l__enumtable_top_tl        % rule above the head
+\tl_new:N    \l__enumtable_headrule_tl   % rule below the head
+\tl_new:N    \l__enumtable_rowrule_tl    % rule after every body row
+\tl_new:N    \l__enumtable_bottom_tl     % rule closing the table / every page
+\tl_new:N    \l__enumtable_position_tl
+\dim_new:N   \l__enumtable_hpad_dim
+\dim_new:N   \l__enumtable_vpad_dim
+\dim_new:N   \l__enumtable_numw_dim
+\dim_new:N   \l__enumtable_avail_dim
+\dim_new:N   \l__enumtable_saved_ext_dim
+\dim_new:N   \l__enumtable_saved_tabcolsep_dim
+\fp_new:N    \l__enumtable_weight_fp
+\bool_new:N  \l__enumtable_vrules_bool
+\bool_new:N  \l__enumtable_inside_bool
+\bool_new:N  \l__enumtable_star_bool
+
+% ----------------------------------------------------------------------
+% Settings
+% ----------------------------------------------------------------------
+% Rule styles (defined before the keys, whose initial values use them)
+\cs_new_protected:cpn { __enumtable_rules_grid: }
+  {
+    \bool_set_true:N \l__enumtable_vrules_bool
+    \tl_set:Nn \l__enumtable_top_tl { \hline }
+    \tl_set:Nn \l__enumtable_headrule_tl { \hline }
+    \tl_set:Nn \l__enumtable_rowrule_tl { \hline }
+    \tl_clear:N \l__enumtable_bottom_tl
+  }
+\cs_new_protected:cpn { __enumtable_rules_hlines: }
+  {
+    \use:c { __enumtable_rules_grid: }
+    \bool_set_false:N \l__enumtable_vrules_bool
+  }
+\cs_new_protected:cpn { __enumtable_rules_booktabs: }
+  {
+    \bool_set_false:N \l__enumtable_vrules_bool
+    \tl_set:Nn \l__enumtable_top_tl { \toprule }
+    \tl_set:Nn \l__enumtable_headrule_tl { \midrule }
+    \tl_clear:N \l__enumtable_rowrule_tl
+    \tl_set:Nn \l__enumtable_bottom_tl { \bottomrule }
+  }
+\cs_new_protected:cpn { __enumtable_rules_none: }
+  {
+    \bool_set_false:N \l__enumtable_vrules_bool
+    \tl_clear:N \l__enumtable_top_tl
+    \tl_clear:N \l__enumtable_headrule_tl
+    \tl_clear:N \l__enumtable_rowrule_tl
+    \tl_clear:N \l__enumtable_bottom_tl
+  }
+
+\keys_define:nn { enumtable }
+  {
+    % one entry per data column: a length, or a weight such as *, 2*, 0.5*
+    % (starred columns share the space left over from `width')
+    widths .code:n =
+      {
+        \seq_set_from_clist:Nn \l__enumtable_widths_seq {#1}
+        \int_set:Nn \l__enumtable_cols_int { \seq_count:N \l__enumtable_widths_seq }
+      } ,
+    widths .initial:n = { * , * , * } ,
+    % l, c, r or j (justified); the last entry is reused for later columns
+    align .code:n = \seq_set_from_clist:Nn \l__enumtable_align_seq {#1} ,
+    align .initial:n = l ,
+    width .tl_set:N = \l__enumtable_width_tl ,
+    width .initial:n = \linewidth ,
+    % false: no number column at all (an ordinary table)
+    numbered .bool_set:N = \l__enumtable_numbered_bool ,
+    numbered .default:n = true ,
+    numbered .initial:n = true ,
+    % first, last, or the column number k (1 = first, cols + 1 = last)
+    num~position .tl_set:N = \l__enumtable_numpos_tl ,
+    num~position .initial:n = first ,
+    num~width .tl_set:N = \l__enumtable_numwidth_tl ,
+    num~width .initial:n = 2em ,
+    num~align .tl_set:N = \l__enumtable_numalign_tl ,
+    num~align .initial:n = c ,
+    label .tl_set:N = \l__enumtable_label_tl ,
+    label .initial:n = \arabic{enumtablerow} ,
+    start .int_set:N = \l__enumtable_start_int ,
+    start .initial:n = 1 ,
+    resume .bool_set:N = \l__enumtable_resume_bool ,
+    resume .default:n = true ,
+    resume .initial:n = false ,
+    valign .choices:nn = { t , m , b }
+      {
+        \tl_set:Nx \l__enumtable_pos_tl
+          { \str_case:Vn \l_keys_choice_tl { t {t} m {c} b {b} } }
+      } ,
+    valign .initial:n = t ,
+    rules .choices:nn = { grid , hlines , booktabs , none }
+      { \use:c { __enumtable_rules_ \l_keys_choice_tl : } } ,
+    rules .initial:n = grid ,
+    % false: no head row, even if \enumtablehead has defined one (it is
+    % kept for later tables)
+    head .bool_set:N = \l__enumtable_head_bool ,
+    head .default:n = true ,
+    head .initial:n = true ,
+    head~font .tl_set:N = \l__enumtable_headfont_tl ,
+    head~font .initial:n = \bfseries ,
+    % empty = use the alignment of each column
+    head~align .tl_set:N = \l__enumtable_headalign_tl ,
+    head~align .initial:n = c ,
+    font .tl_set:N = \l__enumtable_font_tl ,
+    font .initial:n = ,
+    hpad .tl_set:N = \l__enumtable_hpad_tl ,
+    hpad .initial:n = 4pt ,
+    vpad .tl_set:N = \l__enumtable_vpad_tl ,
+    vpad .initial:n = 3pt ,
+    parskip .tl_set:N = \l__enumtable_parskip_tl ,
+    parskip .initial:n = 0.5\baselineskip ,
+    long .bool_set:N = \l__enumtable_long_bool ,
+    long .default:n = true ,
+    long .initial:n = true ,
+    position .choices:nn = { left , center , right }
+      { \tl_set_eq:NN \l__enumtable_position_tl \l_keys_choice_tl } ,
+    position .initial:n = center ,
+  }
+
+\NewDocumentCommand \enumtablesettings { m }
+  { \keys_set:nn { enumtable } {#1} }
+
+% ----------------------------------------------------------------------
+% Messages
+% ----------------------------------------------------------------------
+\msg_new:nnn { enumtable } { outside }
+  { \token_to_str:N \itemrow \ used~ outside~ an~ enumtable~ environment. }
+\msg_new:nnn { enumtable } { missing }
+  { A~ row~ has~ fewer~ than~ #1~ cells;~ the~ missing~ cells~ are~ left~ empty. }
+\msg_new:nnn { enumtable } { head }
+  {
+    The~ table~ head~ has~ #1~ data~ cells~ but~ the~ table~ has~ #2~ data~
+    columns.~ Call~ \token_to_str:N \enumtablehead \ after~ setting~ `widths'.
+  }
+\msg_new:nnn { enumtable } { num-position }
+  {
+    Invalid~ `num~ position'~ `#1'~ (use~ first,~ last~ or~ a~ number~
+    from~ 1~ to~ #2);~ using~ #3.
+  }
+\msg_new:nnn { enumtable } { too-wide }
+  {
+    The~ fixed~ columns~ already~ exceed~ the~ table~ width;~
+    starred~ columns~ get~ no~ room.
+  }
+\msg_new:nnn { enumtable } { align }
+  { Unknown~ alignment~ `#1'~ (use~ l,~ c,~ r~ or~ j). }
+
+% ----------------------------------------------------------------------
+% Head
+% ----------------------------------------------------------------------
+% Position of the number column, from `num position', into \l__enumtable_numpos_int.
+\regex_const:Nn \c__enumtable_int_regex { \A \s* [+\-]? \d+ \s* \Z }
+\cs_new_protected:Npn \__enumtable_resolve_numpos:
+  {
+    \str_case_e:nnF { \tl_trim_spaces:o { \l__enumtable_numpos_tl } }
+      {
+        { first } { \int_set:Nn \l__enumtable_numpos_int { 1 } }
+        { last }  { \int_set:Nn \l__enumtable_numpos_int { \l__enumtable_cols_int + 1 } }
+      }
+      {
+        \exp_args:NNV \regex_match:NnTF \c__enumtable_int_regex \l__enumtable_numpos_tl
+          {
+            \int_set:Nn \l__enumtable_numpos_int { \l__enumtable_numpos_tl }
+            \int_compare:nNnT \l__enumtable_numpos_int < 1
+              { \__enumtable_bad_numpos:n { 1 } }
+            \int_compare:nNnT \l__enumtable_numpos_int > { \l__enumtable_cols_int + 1 }
+              { \__enumtable_bad_numpos:n { \l__enumtable_cols_int + 1 } }
+          }
+          { \__enumtable_bad_numpos:n { 1 } }
+      }
+  }
+\cs_new_protected:Npn \__enumtable_bad_numpos:n #1
+  {
+    \int_set:Nn \l__enumtable_numpos_int {#1}
+    \msg_warning:nnxxx { enumtable } { num-position }
+      { \tl_to_str:N \l__enumtable_numpos_tl }
+      { \int_eval:n { \l__enumtable_cols_int + 1 } }
+      { \int_use:N \l__enumtable_numpos_int }
+  }
+
+% \enumtablehead takes one argument per column, in the order in which the
+% columns appear: (number of data columns + 1), or just the number of data
+% columns if `numbered = false'.  The head of the number column is stored
+% apart, so a table may move or drop the number column later.
+\NewDocumentCommand \enumtablehead { }
+  {
+    \seq_gclear:N \g__enumtable_head_seq
+    \tl_gclear:N \g__enumtable_numhead_tl
+    \int_set:Nn \l__enumtable_headcount_int
+      { \l__enumtable_cols_int + \bool_if:NTF \l__enumtable_numbered_bool { 1 } { 0 } }
+    \__enumtable_head_loop:
+  }
+\cs_new_protected:Npn \__enumtable_head_loop:
+  {
+    \int_compare:nNnTF
+      { \seq_count:N \g__enumtable_head_seq } < \l__enumtable_headcount_int
+      { \__enumtable_head_add:n }
+      { \__enumtable_head_done: }
+  }
+\cs_new_protected:Npn \__enumtable_head_add:n #1
+  {
+    \seq_gput_right:Nn \g__enumtable_head_seq {#1}
+    \__enumtable_head_loop:
+  }
+\cs_new_protected:Npn \__enumtable_head_done:
+  {
+    \bool_if:NT \l__enumtable_numbered_bool
+      {
+        \__enumtable_resolve_numpos:
+        \seq_clear:N \l__enumtable_tmp_seq
+        \seq_map_indexed_inline:Nn \g__enumtable_head_seq
+          {
+            \int_compare:nNnTF {##1} = \l__enumtable_numpos_int
+              { \tl_gset:Nn \g__enumtable_numhead_tl {##2} }
+              { \seq_put_right:Nn \l__enumtable_tmp_seq {##2} }
+          }
+        \seq_gset_eq:NN \g__enumtable_head_seq \l__enumtable_tmp_seq
+      }
+  }
+\NewDocumentCommand \noenumtablehead { }
+  {
+    \seq_gclear:N \g__enumtable_head_seq
+    \tl_gclear:N \g__enumtable_numhead_tl
+  }
+
+% ----------------------------------------------------------------------
+% Geometry
+% ----------------------------------------------------------------------
+% Weight of a starred width spec, left in \l__enumtable_tmp_tl.
+\cs_new_protected:Npn \__enumtable_weight:n #1
+  {
+    \tl_set:Nn \l__enumtable_tmp_tl {#1}
+    \tl_remove_all:Nn \l__enumtable_tmp_tl { * }
+    \tl_if_blank:VT \l__enumtable_tmp_tl { \tl_set:Nn \l__enumtable_tmp_tl { 1 } }
+  }
+
+\cs_new_protected:Npn \__enumtable_compute:
+  {
+    \dim_set:Nn \l__enumtable_hpad_dim { \l__enumtable_hpad_tl }
+    \dim_set:Nn \l__enumtable_vpad_dim { \l__enumtable_vpad_tl }
+    \bool_if:NTF \l__enumtable_numbered_bool
+      {
+        \dim_set:Nn \l__enumtable_numw_dim { \l__enumtable_numwidth_tl }
+        \int_set:Nn \l__enumtable_total_int { \l__enumtable_cols_int + 1 }
+        \__enumtable_resolve_numpos:
+      }
+      {
+        \dim_zero:N \l__enumtable_numw_dim
+        \int_set_eq:NN \l__enumtable_total_int \l__enumtable_cols_int
+      }
+    \dim_set:Nn \l__enumtable_avail_dim
+      {
+        \l__enumtable_width_tl - \l__enumtable_numw_dim
+        - \l__enumtable_hpad_dim * \int_eval:n { 2 * \l__enumtable_total_int }
+      }
+    \bool_if:NT \l__enumtable_vrules_bool
+      {
+        \dim_sub:Nn \l__enumtable_avail_dim
+          { \arrayrulewidth * \int_eval:n { \l__enumtable_total_int + 1 } }
+      }
+    \fp_zero:N \l__enumtable_weight_fp
+    \seq_map_inline:Nn \l__enumtable_widths_seq
+      {
+        \tl_if_in:nnTF {##1} { * }
+          {
+            \__enumtable_weight:n {##1}
+            \fp_add:Nn \l__enumtable_weight_fp { \l__enumtable_tmp_tl }
+          }
+          { \dim_sub:Nn \l__enumtable_avail_dim {##1} }
+      }
+    \bool_lazy_and:nnT
+      { \fp_compare_p:nNn \l__enumtable_weight_fp > 0 }
+      { \dim_compare_p:nNn \l__enumtable_avail_dim < \c_zero_dim }
+      {
+        \msg_warning:nn { enumtable } { too-wide }
+        \dim_zero:N \l__enumtable_avail_dim
+      }
+    \seq_clear:N \l__enumtable_dims_seq
+    \seq_map_inline:Nn \l__enumtable_widths_seq
+      {
+        \tl_if_in:nnTF {##1} { * }
+          {
+            \__enumtable_weight:n {##1}
+            \seq_put_right:Nx \l__enumtable_dims_seq
+              {
+                \fp_to_dim:n
+                  {
+                    \l__enumtable_avail_dim * \l__enumtable_tmp_tl
+                    / \l__enumtable_weight_fp
+                  }
+              }
+          }
+          { \seq_put_right:Nx \l__enumtable_dims_seq { \dim_eval:n {##1} } }
+      }
+    % every cell is a box of known width, so plain l columns suffice
+    \tl_set:Nx \l__enumtable_spec_tl
+      {
+        \bool_if:NT \l__enumtable_vrules_bool { | }
+        \prg_replicate:nn { \l__enumtable_total_int }
+          { l \bool_if:NT \l__enumtable_vrules_bool { | } }
+      }
+  }
+
+% Alignment letter of data column #1.
+\cs_new:Npn \__enumtable_align:n #1
+  {
+    \int_compare:nNnTF { \seq_count:N \l__enumtable_align_seq } = 0
+      { l }
+      {
+        \seq_item:Nn \l__enumtable_align_seq
+          { \int_min:nn {#1} { \seq_count:N \l__enumtable_align_seq } }
+      }
+  }
+
+\cs_new_protected:Npn \__enumtable_halign:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        { l } { \raggedright }
+        { c } { \centering }
+        { r } { \raggedleft }
+        { j } { }
+      }
+      { \msg_error:nnn { enumtable } { align } {#1} }
+  }
+
+% ----------------------------------------------------------------------
+% Cells
+% ----------------------------------------------------------------------
+% #1 width, #2 alignment letter, #3 content.  The kerns give the vertical
+% padding; with [t] the leading kern also puts the reference point at the
+% very top of the box, so the tops of all cells in a row line up.
+\cs_new_protected:Npn \__enumtable_cell:nnn #1#2#3
+  {
+    \begin{minipage}[\l__enumtable_pos_tl]{#1}
+      % undo the table-level settings for anything nested in the cell
+      \cs_set_eq:NN \arraystretch \__enumtable_saved_arraystretch
+      \dim_set_eq:NN \extrarowheight \l__enumtable_saved_ext_dim
+      \dim_set_eq:NN \tabcolsep \l__enumtable_saved_tabcolsep_dim
+      \skip_set:Nn \parskip { \l__enumtable_parskip_tl }
+      \kern \l__enumtable_vpad_dim
+      \__enumtable_halign:n {#2}
+      \tl_set:Nn \l__enumtable_cur_align_tl {#2}   % default for \sidebyside
+      % a strut on the first and last line keeps baselines aligned
+      \everypar { \@minipagefalse \strut \everypar { } }
+      % the unmatched brace hides `&' in the content (e.g. align*) from the
+      % outer alignment without opening a group
+      \if_false: { \fi:
+      #3
+      \if_false: } \fi:
+      % (no strut if the paragraph is empty, e.g. right after a display)
+      \mode_if_horizontal:T
+        {
+          \unskip
+          \int_compare:nNnF { \tex_lastnodetype:D } = { -1 } { \strut }
+        }
+      \par
+      \__enumtable_unskip:   % e.g. the space below a display or a list
+      \kern \l__enumtable_vpad_dim
+    \end{minipage}
+  }
+
+\cs_new_protected:Npn \__enumtable_unskip:
+  {
+    \bool_lazy_or:nnT
+      { ! \skip_if_eq_p:nn { \tex_lastskip:D } { \c_zero_skip } }
+      { \int_compare_p:n { \tex_lastpenalty:D != 0 } }
+      { \tex_unskip:D \tex_unpenalty:D \__enumtable_unskip: }
+  }
+
+% Emit the cells in \l__enumtable_cells_seq as one table row.
+\cs_new_protected:Npn \__enumtable_emit:
+  {
+    \tl_set:Nx \l__enumtable_row_tl
+      {
+        \seq_use:Nn \l__enumtable_cells_seq { & }
+        \exp_not:N \tabularnewline
+        \exp_not:V \l__enumtable_rowrule_tl
+        \exp_not:N \__enumtable_skip_pars:
+      }
+    \tl_use:N \l__enumtable_row_tl
+  }
+
+% Blank lines between rows would otherwise open a new (empty) row.
+\cs_new:Npn \__enumtable_skip_pars: #1
+  {
+    \tl_if_single_token:nTF {#1}
+      { \token_if_eq_meaning:NNTF #1 \par { \__enumtable_skip_pars: } {#1} }
+      { {#1} }
+  }
+\cs_new:Npn \__enumtable_stop: { }
+
+% ----------------------------------------------------------------------
+% Two blocks side by side (in a cell, or anywhere else)
+% ----------------------------------------------------------------------
+%   \sidebyside[<keys> or <ratio>]{<left>}{<right>}
+% The two blocks are minipages that fill \linewidth together with the gap.
+\tl_new:N    \l__enumtable_cur_align_tl
+\tl_set:Nn   \l__enumtable_cur_align_tl { j }   % outside a table: justified
+\tl_new:N    \l__enumtable_sbs_pos_tl
+\tl_new:N    \l__enumtable_sbs_a_align_tl
+\tl_new:N    \l__enumtable_sbs_b_align_tl
+\seq_new:N   \l__enumtable_sbs_align_seq
+\box_new:N   \l__enumtable_sbs_a_box
+\box_new:N   \l__enumtable_sbs_b_box
+\dim_new:N   \l__enumtable_sbs_a_dim
+\dim_new:N   \l__enumtable_sbs_b_dim
+\dim_new:N   \l__enumtable_sbs_gap_dim
+
+\keys_define:nn { enumtable / sidebyside }
+  {
+    % fraction of the available width (\linewidth minus gap) for the left block
+    ratio .tl_set:N = \l__enumtable_sbs_ratio_tl ,
+    ratio .initial:n = 0.5 ,
+    gap .tl_set:N = \l__enumtable_sbs_gap_tl ,
+    gap .initial:n = 1em ,
+    valign .choices:nn = { t , m , b }
+      {
+        \tl_set:Nx \l__enumtable_sbs_pos_tl
+          { \str_case:Vn \l_keys_choice_tl { t {t} m {c} b {b} } }
+      } ,
+    valign .initial:n = t ,
+    % one entry for both blocks, or {left, right}; empty = the cell's alignment
+    align .code:n = \seq_set_from_clist:Nn \l__enumtable_sbs_align_seq {#1} ,
+    align .initial:n = ,
+  }
+% defaults for all \sidebyside: \enumtablesettings{sidebyside = {...}}
+\keys_define:nn { enumtable }
+  { sidebyside .code:n = \keys_set:nn { enumtable / sidebyside } {#1} }
+
+\msg_new:nnn { enumtable } { ratio }
+  {
+    The~ \token_to_str:N \sidebyside \ ratio~ must~ lie~ between~ 0~
+    and~ 1~ (got~ `#1');~ using~ 0.5.
+  }
+
+\cs_generate_variant:Nn \__enumtable_halign:n { V }
+
+% A depth-only strut at the end, so that a block ending with text has a
+% full last line, while a picture gets no extra space below it.
+\cs_new_protected:Npn \__enumtable_sbs_endstrut:
+  {
+    % no strut after nothing (-1), a box (1, 2) or a rule (3)
+    \int_case:nnF { \tex_lastnodetype:D }
+      { { -1 } { } { 1 } { } { 2 } { } { 3 } { } }
+      { \tex_vrule:D height \c_zero_dim depth \box_dp:N \strutbox width \c_zero_dim }
+  }
+
+% #1 width, #2 alignment tl variable, #3 content
+\cs_new_protected:Npn \__enumtable_sbs_side:nNn #1#2#3
+  {
+    \begin{minipage}[\l__enumtable_sbs_pos_tl]{#1}
+      \__enumtable_halign:V #2
+      #3
+      \mode_if_horizontal:T { \unskip \__enumtable_sbs_endstrut: }
+      \par
+      \__enumtable_unskip:
+    \end{minipage}
+  }
+
+\NewDocumentCommand \sidebyside { O{} +m +m }
+  {
+    \group_begin:
+      \tl_if_in:nnTF {#1} { = }
+        { \keys_set:nn { enumtable / sidebyside } {#1} }
+        { \tl_if_blank:nF {#1} { \tl_set:Nn \l__enumtable_sbs_ratio_tl {#1} } }
+      \__enumtable_sbs:nn {#2} {#3}
+    \group_end:
+  }
+
+\cs_new_protected:Npn \__enumtable_sbs:nn #1#2
+  {
+    \bool_lazy_and:nnF
+      { \fp_compare_p:nNn { \l__enumtable_sbs_ratio_tl } > { 0 } }
+      { \fp_compare_p:nNn { \l__enumtable_sbs_ratio_tl } < { 1 } }
+      {
+        \msg_error:nnx { enumtable } { ratio } { \l__enumtable_sbs_ratio_tl }
+        \tl_set:Nn \l__enumtable_sbs_ratio_tl { 0.5 }
+      }
+    % widths
+    \dim_set:Nn \l__enumtable_sbs_gap_dim { \l__enumtable_sbs_gap_tl }
+    \dim_set:Nn \l__enumtable_sbs_a_dim
+      {
+        \fp_to_dim:n
+          { \l__enumtable_sbs_ratio_tl * ( \linewidth - \l__enumtable_sbs_gap_dim ) }
+      }
+    \dim_set:Nn \l__enumtable_sbs_b_dim
+      { \linewidth - \l__enumtable_sbs_gap_dim - \l__enumtable_sbs_a_dim }
+    % alignments
+    \int_case:nnF { \seq_count:N \l__enumtable_sbs_align_seq }
+      {
+        { 0 }
+          {
+            \tl_set_eq:NN \l__enumtable_sbs_a_align_tl \l__enumtable_cur_align_tl
+            \tl_set_eq:NN \l__enumtable_sbs_b_align_tl \l__enumtable_cur_align_tl
+          }
+        { 1 }
+          {
+            \tl_set:Nx \l__enumtable_sbs_a_align_tl
+              { \seq_item:Nn \l__enumtable_sbs_align_seq { 1 } }
+            \tl_set_eq:NN \l__enumtable_sbs_b_align_tl \l__enumtable_sbs_a_align_tl
+          }
+      }
+      {
+        \tl_set:Nx \l__enumtable_sbs_a_align_tl
+              { \seq_item:Nn \l__enumtable_sbs_align_seq { 1 } }
+        \tl_set:Nx \l__enumtable_sbs_b_align_tl
+          { \seq_item:Nn \l__enumtable_sbs_align_seq { 2 } }
+      }
+    % Start the paragraph first: LaTeX removes the \parskip above the first
+    % paragraph of a minipage (the cell) only while \if@minipage is true,
+    % and the minipages built below would reset it.
+    \mode_if_horizontal:T { \par }
+    \noindent
+    % the blocks
+    \hbox_set:Nn \l__enumtable_sbs_a_box
+      {
+        \__enumtable_sbs_side:nNn
+          { \l__enumtable_sbs_a_dim } \l__enumtable_sbs_a_align_tl {#1}
+      }
+    \hbox_set:Nn \l__enumtable_sbs_b_box
+      {
+        \__enumtable_sbs_side:nNn
+          { \l__enumtable_sbs_b_dim } \l__enumtable_sbs_b_align_tl {#2}
+      }
+    % valign = t: the first baselines line up (as for text); a block whose
+    % first line is taller than a text line (a picture) is lowered so that
+    % its top is level with the top of a text line.  Text, pictures and the
+    % row number of the table then all start at the same height.
+    \str_if_eq:VnT \l__enumtable_sbs_pos_tl { t }
+      {
+        \__enumtable_sbs_lower:N \l__enumtable_sbs_a_box
+        \__enumtable_sbs_lower:N \l__enumtable_sbs_b_box
+      }
+    \box_use_drop:N \l__enumtable_sbs_a_box
+    \skip_horizontal:N \l__enumtable_sbs_gap_dim
+    \box_use_drop:N \l__enumtable_sbs_b_box
+  }
+\cs_new_protected:Npn \__enumtable_sbs_lower:N #1
+  {
+    \dim_compare:nNnT { \box_ht:N #1 } > { \box_ht:N \strutbox }
+      {
+        \hbox_set:Nn #1
+          { \box_move_down:nn { \box_ht:N #1 - \box_ht:N \strutbox } { \box_use:N #1 } }
+      }
+  }
+
+% ----------------------------------------------------------------------
+% Rows
+% ----------------------------------------------------------------------
+% \l__enumtable_cells_seq holds the data cells of a row: put the number cell
+% \l__enumtable_numcell_tl in at position \l__enumtable_numpos_int (unless the table is
+% not numbered).
+\cs_new_protected:Npn \__enumtable_insert_num:
+  {
+    \bool_if:NT \l__enumtable_numbered_bool
+      {
+        \seq_clear:N \l__enumtable_tmp_seq
+        \seq_map_indexed_inline:Nn \l__enumtable_cells_seq
+          {
+            \int_compare:nNnT {##1} = \l__enumtable_numpos_int
+              { \seq_put_right:NV \l__enumtable_tmp_seq \l__enumtable_numcell_tl }
+            \seq_put_right:Nn \l__enumtable_tmp_seq {##2}
+          }
+        \int_compare:nNnT \l__enumtable_numpos_int > \l__enumtable_cols_int
+          { \seq_put_right:NV \l__enumtable_tmp_seq \l__enumtable_numcell_tl }
+        \seq_set_eq:NN \l__enumtable_cells_seq \l__enumtable_tmp_seq
+      }
+  }
+
+\cs_new_protected:Npn \__enumtable_head_row:
+  {
+    \seq_clear:N \l__enumtable_cells_seq
+    \int_step_inline:nn { \l__enumtable_cols_int }
+      {
+        \seq_put_right:Nx \l__enumtable_cells_seq
+          {
+            \exp_not:N \__enumtable_cell:nnn
+              { \seq_item:Nn \l__enumtable_dims_seq {##1} }
+              {
+                \tl_if_empty:NTF \l__enumtable_headalign_tl
+                  { \__enumtable_align:n {##1} }
+                  { \l__enumtable_headalign_tl }
+              }
+              {
+                \exp_not:V \l__enumtable_headfont_tl
+                \seq_item:Nn \g__enumtable_head_seq {##1}
+              }
+          }
+      }
+    \tl_set:Nx \l__enumtable_numcell_tl
+      {
+        \exp_not:N \__enumtable_cell:nnn
+          { \dim_use:N \l__enumtable_numw_dim }
+          {
+            \tl_if_empty:NTF \l__enumtable_headalign_tl
+              { \l__enumtable_numalign_tl }
+              { \l__enumtable_headalign_tl }
+          }
+          {
+            \exp_not:V \l__enumtable_headfont_tl
+            \exp_not:V \g__enumtable_numhead_tl
+          }
+      }
+    \__enumtable_insert_num:
+    % the head row is not followed by the body-row rule
+    \tl_clear:N \l__enumtable_rowrule_tl
+    \__enumtable_emit:
+  }
+
+\NewDocumentCommand \itemrow { s }
+  {
+    \bool_if:NF \l__enumtable_inside_bool
+      { \msg_error:nn { enumtable } { outside } }
+    \IfBooleanTF {#1}
+      { \bool_set_true:N \l__enumtable_star_bool }
+      { \bool_set_false:N \l__enumtable_star_bool }
+    \seq_clear:N \l__enumtable_args_seq
+    \__enumtable_grab_loop:
+  }
+
+\cs_new_protected:Npn \__enumtable_grab_loop:
+  {
+    \int_compare:nNnTF { \seq_count:N \l__enumtable_args_seq } < \l__enumtable_cols_int
+      {
+        \peek_remove_spaces:n
+          {
+            \peek_meaning:NTF \itemrow
+              { \__enumtable_missing: }
+              {
+                \peek_meaning:NTF \__enumtable_stop:
+                  { \__enumtable_missing: } { \__enumtable_grab:n }
+              }
+          }
+      }
+      { \__enumtable_item_row: }
+  }
+\cs_new_protected:Npn \__enumtable_grab:n #1
+  {
+    \seq_put_right:Nn \l__enumtable_args_seq {#1}
+    \__enumtable_grab_loop:
+  }
+\cs_new_protected:Npn \__enumtable_missing:
+  {
+    \msg_warning:nnx { enumtable } { missing } { \int_use:N \l__enumtable_cols_int }
+    \seq_put_right:Nn \l__enumtable_args_seq { }
+    \__enumtable_grab_loop:
+  }
+
+% Step the counter.  Each cell is a group, so make the label information
+% global: a \label in any cell of the row then refers to this row.
+\cs_new_protected:Npn \__enumtable_step:
+  {
+    \refstepcounter { enumtablerow }
+    \protected@xdef \@currentlabel { \p@enumtablerow \theenumtablerow }
+    \cs_if_exist:NT \@currentHref
+      { \cs_gset_eq:NN \@currentHref \@currentHref }
+    \cs_if_exist:NT \cref@currentlabel
+      { \cs_gset_eq:NN \cref@currentlabel \cref@currentlabel }
+    % recent LaTeX/hyperref make cleveref read \@currentcounter, which
+    % longtable has set (locally) to `table'
+    \cs_if_exist:NT \@currentcounter
+      { \cs_gset_eq:NN \@currentcounter \@currentcounter }
+  }
+
+\cs_new_protected:Npn \__enumtable_item_row:
+  {
+    \seq_clear:N \l__enumtable_cells_seq
+    \bool_if:NT \l__enumtable_numbered_bool
+      {
+        \bool_if:NF \l__enumtable_star_bool { \__enumtable_step: }
+        \tl_set:Nx \l__enumtable_numcell_tl
+          {
+            \exp_not:N \__enumtable_cell:nnn
+              { \dim_use:N \l__enumtable_numw_dim }
+              { \l__enumtable_numalign_tl }
+              {
+                \bool_if:NF \l__enumtable_star_bool
+                  { \exp_not:V \l__enumtable_label_tl }
+              }
+          }
+      }
+    \int_step_inline:nn { \l__enumtable_cols_int }
+      {
+        \seq_put_right:Nx \l__enumtable_cells_seq
+          {
+            \exp_not:N \__enumtable_cell:nnn
+              { \seq_item:Nn \l__enumtable_dims_seq {##1} }
+              { \__enumtable_align:n {##1} }
+              { \seq_item:Nn \l__enumtable_args_seq {##1} }
+          }
+      }
+    \__enumtable_insert_num:
+    \__enumtable_emit:
+  }
+
+% ----------------------------------------------------------------------
+% The environment
+% ----------------------------------------------------------------------
+\NewDocumentEnvironment { enumtable } { O{} +b }
+  {
+    \keys_set:nn { enumtable } {#1}
+    \stepcounter { enumtable }
+    \__enumtable_compute:
+    \bool_set_true:N \l__enumtable_inside_bool
+    % an unnumbered table leaves the counter alone, so that a later
+    % `resume' continues from the last numbered table
+    \bool_lazy_or:nnF { \l__enumtable_resume_bool } { ! \l__enumtable_numbered_bool }
+      { \setcounter { enumtablerow } { \int_eval:n { \l__enumtable_start_int - 1 } } }
+    % (the head of the number column is used or dropped as needed)
+    \bool_lazy_and:nnT
+      { \l__enumtable_head_bool }
+      { ! \seq_if_empty_p:N \g__enumtable_head_seq }
+      {
+        \int_compare:nNnF
+          { \seq_count:N \g__enumtable_head_seq } = \l__enumtable_cols_int
+          {
+            \msg_warning:nnxx { enumtable } { head }
+              { \seq_count:N \g__enumtable_head_seq }
+              { \int_use:N \l__enumtable_cols_int }
+          }
+      }
+    % The cells carry their own vertical padding: drop the array struts.
+    \cs_set_eq:NN \__enumtable_saved_arraystretch \arraystretch
+    \dim_set_eq:NN \l__enumtable_saved_ext_dim \extrarowheight
+    \dim_set_eq:NN \l__enumtable_saved_tabcolsep_dim \tabcolsep
+    \cs_set:Npn \arraystretch { 0 }
+    \dim_zero:N \extrarowheight
+    \dim_set_eq:NN \tabcolsep \l__enumtable_hpad_dim
+    \l__enumtable_font_tl
+    \bool_if:NTF \l__enumtable_long_bool
+      { \__enumtable_longtable:n {#2} }
+      { \__enumtable_tabular:n {#2} }
+  }
+  { }
+
+% Everything is assembled into one token list before the alignment
+% starts: at the beginning of a row TeX only accepts expandable material
+% (rules), so no protected code may sit between the rows.
+\cs_new:Npn \__enumtable_head:
+  {
+    \exp_not:V \l__enumtable_top_tl
+    \bool_lazy_and:nnT
+      { \l__enumtable_head_bool }
+      { ! \seq_if_empty_p:N \g__enumtable_head_seq }
+      { \exp_not:N \__enumtable_head_row: \exp_not:V \l__enumtable_headrule_tl }
+  }
+
+\cs_new_protected:Npn \__enumtable_longtable:n #1
+  {
+    \str_case:Vn \l__enumtable_position_tl
+      {
+        { left }   { \skip_zero:N \LTleft \skip_set:Nn \LTright { 0pt plus 1fill } }
+        { center }
+          {
+            \skip_set:Nn \LTleft { 0pt plus 1fill }
+            \skip_set_eq:NN \LTright \LTleft
+          }
+        { right }  { \skip_set:Nn \LTleft { 0pt plus 1fill } \skip_zero:N \LTright }
+      }
+    % longtable steps (and anchors) the table counter even without a
+    % \caption; undo that afterwards and keep the anchor names unique
+    \cs_set:Npn \theHtable { enumtable.\arabic { enumtable } }
+    \use:x
+      {
+        \exp_not:N \begin { longtable } { \l__enumtable_spec_tl }
+          \__enumtable_head: \exp_not:N \endhead
+          \tl_if_empty:NF \l__enumtable_bottom_tl
+            {
+              \exp_not:V \l__enumtable_bottom_tl \exp_not:N \endfoot
+              \exp_not:V \l__enumtable_bottom_tl \exp_not:N \endlastfoot
+            }
+          \exp_not:n { \__enumtable_skip_pars: #1 \__enumtable_stop: }
+        \exp_not:N \end { longtable }
+      }
+\addtocounter { table } { -1 }
+  }
+
+\cs_new_protected:Npn \__enumtable_tabular:n #1
+  {
+    \use:x
+      {
+        \exp_not:N \begin { tabular } { \l__enumtable_spec_tl }
+          \__enumtable_head:
+          \exp_not:n { \__enumtable_skip_pars: #1 \__enumtable_stop: }
+          \exp_not:V \l__enumtable_bottom_tl
+        \exp_not:N \end { tabular }
+      }
+  }
+
+\ExplSyntaxOff
+\endinput

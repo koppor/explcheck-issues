@@ -1,0 +1,369 @@
+%%
+%% graphicxpdf.sty
+%% ===============
+%% Include PDF files with graphicx from the initial graphics state.
+%%
+%% Copyright (c) 2026 Munehiro Yamamoto <munepixyz@gmail.com>
+%%
+%% This package is licensed under the conditions of the LaTeX Project
+%% Public License, either version 1.3c of this license or (at your
+%% option) any later version.  The latest version of this license is in
+%%   https://www.latex-project.org/lppl.txt
+%%
+%% This work has the LPPL maintenance status `maintained'.
+%% The Current Maintainer of this work is Munehiro Yamamoto.
+%%
+%% Background
+%%   The content stream of a PDF page is written for the initial
+%%   graphics state: an operator that would set a parameter to its
+%%   initial value may be left out.  Adobe Illustrator, for one, does
+%%   not write "1 w" for a line of 1bp.
+%%   pdfTeX, LuaTeX, dvipdfmx and XeTeX (xdvipdfmx) make a form XObject
+%%   of an included page and paint it with the operator Do.  A form
+%%   XObject starts with the graphics state at the time of Do (PDF
+%%   Reference, sixth edition, 4.9; ISO 32000-1, 8.10), so what the
+%%   surrounding material has set leaks into the included page.  PGF
+%%   sets the line width to 0.4pt at the start of every picture, which
+%%   its driver writes as "0.3985 w": in a tcolorbox, which is such a
+%%   picture with its text put into it, or in a node of TikZ, the line
+%%   of 1bp of the Illustrator file gets 0.3985bp wide.
+%%
+%% References
+%%   Adobe Systems Incorporated: PDF Reference, sixth edition: Adobe
+%%   Portable Document Format version 1.7.  October 2006.
+%%     https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf
+%%   ISO 32000-1:2008, Document management -- Portable document format
+%%   -- Part 1: PDF 1.7 (the copy that Adobe provides under an
+%%   agreement with ISO).
+%%     https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf
+%%
+%% What this package does
+%%   It wraps \Ginclude@pdf, the macro of the graphics driver that
+%%   includes a PDF file, so that the output of each inclusion is
+%%       q <the initial graphics state> <the original output> Q
+%%   with q and Q in the same \hbox (pdfTeX, LuaTeX: by \pdfsave and
+%%   \pdfrestore at the same place).  This is done with
+%%     resetgstate=true   (default) the parameters that have operators:
+%%                        line width, cap, join, miter limit, dash,
+%%                        colours (DeviceGray, black), the text state
+%%                        but the font, rendering intent and flatness;
+%%     resetgstate=full   in addition the parameters that can only be
+%%                        set with an ExtGState dictionary: opacity,
+%%                        blend mode, soft mask, overprint, stroke
+%%                        adjustment, alpha source and text knockout;
+%%     resetgstate=false  nothing: the output of the driver as it is.
+%%   The key can be given as a package option, with \graphicxpdfsetup
+%%   and as a key of \includegraphics.
+%%   "full" is not the default: an opacity that is set around
+%%   \includegraphics on purpose would no longer apply to a PDF file.
+%%   The tests that compare the rendered pages cover its parameters
+%%   but stroke adjustment and alpha source (and the stroking alpha
+%%   with XeTeX only).  The way it is done may change.
+%%   A known limitation with pdfTeX and LuaTeX: the PDF renderer of
+%%   macOS (seen with 27.2.1) misplaces a soft mask that is set in a
+%%   form XObject that is not a transparency group, as the form below
+%%   is; an included file that uses a soft mask may vanish there.
+%%   The page resources are not touched for it:
+%%     dvipdfmx, XeTeX   the specials pdf:bxgstate and pdf:exgstate;
+%%     pdfTeX, LuaTeX    the included page is put into one more form
+%%                       XObject that has the ExtGState dictionary in
+%%                       its own resources.
+%%   It also makes .ai and .AI (Adobe Illustrator, PDF compatible)
+%%   file extensions of the type pdf for pdftex and luatex, as they
+%%   are for dvipdfmx and xetex.
+%%
+%% Limitations
+%%   * Only the type pdf is wrapped: the output for bitmap images
+%%     (PNG, JPEG, ...) is not changed, and MetaPost (pdfTeX, LuaTeX)
+%%     and EPS files are not handled.
+%%   * The current transformation matrix and the clipping path are
+%%     inherited, as they have to be.  The font has no initial value.
+%%   * A line of the width 0 inside the included file ("0 w") is still
+%%     drawn as the thinnest line of the device.
+%%
+%% Supported drivers: pdftex, luatex, dvipdfmx and xetex, i.e.
+%% pdfLaTeX, LuaLaTeX, XeLaTeX and (u)pLaTeX or LaTeX (+ dvipdfmx).
+%% Tested with TeX Live 2025 (frozen: LaTeX 2025-11-01) and TeX Live
+%% 2026 (LaTeX 2026-11-01), graphics-def 2025/09/29 and 2025/11/01.
+%%
+%% Internal macros of graphics/graphics-def that are redefined or
+%% wrapped
+%%   \Ginclude@pdf, \Gin@rule@.ai and \Gin@rule@.AI (if they are
+%%   not defined) and, locally with resetgstate=full (pdftex, luatex),
+%%   \Ginclude@@pdftex.
+%%
+\NeedsTeXFormat{LaTeX2e}[2025-11-01]
+\ProvidesExplPackage{graphicxpdf}
+  {2026/12/17}{0.2}{Include PDF files with graphicx from the initial graphics state}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% 1. Messages
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\msg_new:nnn { graphicxpdf } { no-graphicx }
+  { Please~load~'graphicxpdf'~package~after~loading~'graphicx'~package. }
+
+\msg_new:nnnn { graphicxpdf } { unsupported-driver }
+  { The~graphics~driver~'#1'~is~not~supported. }
+  {
+    Supported~drivers:~pdftex,~luatex,~dvipdfmx,~xetex. \\
+    If~the~driver~file~works~like~one~of~them,~give~its~name~as~an~
+    option~of~'graphicxpdf'. \\
+    The~inclusion~of~PDF~files~is~left~as~it~is.
+  }
+
+\msg_new:nnnn { graphicxpdf } { unknown-value }
+  { Unknown~value~'#1'~for~the~key~'resetgstate'. }
+  { The~values~are~'false',~'true'~and~'full'.~The~key~is~left~as~it~is. }
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% 2. Keys and options
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% \l__gfxpdf_reset_int: 0 = false, 1 = true, 2 = full
+\int_new:N \l__gfxpdf_reset_int
+\tl_new:N  \l__gfxpdf_option_tl
+\tl_new:N  \l__gfxpdf_driver_tl
+\tl_new:N  \l__gfxpdf_image_tl
+\tl_new:N  \l__gfxpdf_xform_tl
+\prop_new:N \g__gfxpdf_xform_prop
+\box_new:N \l__gfxpdf_image_box
+\box_new:N \l__gfxpdf_wrap_box
+
+%% The value of resetgstate is expanded and its case does not matter,
+%% as for the keys of graphicx that take true or false.
+\cs_new_protected:Npn \__gfxpdf_set_reset:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        { false } { \int_set:Nn \l__gfxpdf_reset_int { 0 } }
+        { true }  { \int_set:Nn \l__gfxpdf_reset_int { 1 } }
+        { full }  { \int_set:Nn \l__gfxpdf_reset_int { 2 } }
+      }
+      { \msg_error:nnn { graphicxpdf } { unknown-value } {#1} }
+  }
+\cs_generate_variant:Nn \__gfxpdf_set_reset:n { e }
+
+\keys_define:nn { graphicxpdf }
+  {
+    resetgstate .code:n =
+      { \__gfxpdf_set_reset:e { \str_lowercase:f {#1} } },
+    resetgstate .default:n = true,
+    resetgstate .initial:n = true,
+
+    %% the graphics drivers, as for graphicx: only looked at if the
+    %% driver file of graphicx is not one of these
+    dvipdfmx .code:n = { \tl_set:Nn \l__gfxpdf_option_tl { dvipdfmx } },
+    xetex    .code:n = { \tl_set:Nn \l__gfxpdf_option_tl { dvipdfmx } },
+    luatex   .code:n = { \tl_set:Nn \l__gfxpdf_option_tl { pdftex } },
+    pdftex   .code:n = { \tl_set:Nn \l__gfxpdf_option_tl { pdftex } },
+  }
+
+\ProcessKeyOptions [ graphicxpdf ]
+
+%% the drivers are options of the package only
+\keys_define:nn { graphicxpdf }
+  {
+    dvipdfmx .undefine:,
+    xetex    .undefine:,
+    luatex   .undefine:,
+    pdftex   .undefine:,
+  }
+
+\NewDocumentCommand \graphicxpdfsetup { m }
+  { \keys_set:nn { graphicxpdf } {#1} }
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% 3. graphicx: its key, the extension .ai and the driver
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% (\Ginclude@pdf cannot be asked for: a driver such as dvips.def
+%% does not have it)
+\IfPackageLoadedF { graphicx }
+  { \msg_fatal:nn { graphicxpdf } { no-graphicx } }
+
+%% \includegraphics[resetgstate=<false|true|full>]: the keys of
+%% \includegraphics are set in a group, so this is for one inclusion
+\define@key { Gin } { resetgstate } [ true ]
+  { \keys_set:nn { graphicxpdf } { resetgstate = {#1} } }
+
+%% support the extension .ai
+%% dvipdfmx.def and xetex.def have these rules, as {pdf}{.xbb}{#1}:
+%% the bounding box is taken from the .xbb file or from extractbb.
+%% They are kept: with {pdf}{.ai}{#1}, dvipdfmx.def would look for a
+%% %%BoundingBox line in the .ai file itself.
+\cs_if_exist:cF { Gin@rule@.ai }
+  { \cs_set:cpn { Gin@rule@.ai } #1 { {pdf}{.ai}{#1} } }
+\cs_if_exist:cF { Gin@rule@.AI }
+  { \cs_set:cpn { Gin@rule@.AI } #1 { {pdf}{.AI}{#1} } }
+
+%% pdftex.def and luatex.def write to the PDF file themselves,
+%% dvipdfmx.def and xetex.def with the specials of (x)dvipdfmx
+\str_case_e:nnF { \Gin@driver }
+  {
+    { pdftex.def }   { \tl_set:Nn \l__gfxpdf_driver_tl { pdftex } }
+    { luatex.def }   { \tl_set:Nn \l__gfxpdf_driver_tl { pdftex } }
+    { dvipdfmx.def } { \tl_set:Nn \l__gfxpdf_driver_tl { dvipdfmx } }
+    { xetex.def }    { \tl_set:Nn \l__gfxpdf_driver_tl { dvipdfmx } }
+  }
+  { \tl_set_eq:NN \l__gfxpdf_driver_tl \l__gfxpdf_option_tl }
+
+\tl_if_empty:NT \l__gfxpdf_driver_tl
+  {
+    \msg_error:nne { graphicxpdf } { unsupported-driver } { \Gin@driver }
+    \file_input_stop:
+  }
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% 4. The initial graphics state
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% The parameters that have operators (PDF Reference, sixth edition,
+%% tables 4.2, 4.3 and 5.2; ISO 32000-1, tables 52, 53 and 105):
+%% line width, cap, join, miter limit and dash; the colours; the text
+%% state but the font (it has no initial value) -- these operators are
+%% allowed outside BT ... ET; rendering intent and flatness.
+\tl_const:Nn \c__gfxpdf_operators_tl
+  {
+    1~w~0~J~0~j~10~M~[]~0~d~
+    0~g~0~G~
+    0~Tc~0~Tw~100~Tz~0~TL~0~Tr~0~Ts~
+    /RelativeColorimetric~ri~1~i
+  }
+
+%% The parameters that can only be set with an ExtGState dictionary
+%% (PDF Reference, sixth edition, table 4.8; ISO 32000-1, table 58):
+%% stroking and nonstroking alpha, blend mode, soft mask, overprint
+%% and overprint mode, stroke adjustment, alpha source (the initial
+%% values of tables 4.2 and 4.3; ISO: tables 52 and 53) and text
+%% knockout (section 5.2.7; ISO: 9.3.8).  Those whose initial value
+%% is "installation-dependent" (black generation, undercolor removal,
+%% transfer function, halftone, smoothness) are not set.
+\tl_const:Nn \c__gfxpdf_extgstate_tl
+  {
+    <<~/Type~/ExtGState~/CA~1~/ca~1~/BM~/Normal~/SMask~/None~
+    /OP~false~/op~false~/OPM~0~/SA~false~/AIS~false~/TK~true~>>
+  }
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% 5. The drivers
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% \__gfxpdf_wrap:n {<material>}
+%%   An \hbox of the size of <material> with
+%%       q <the initial graphics state> <material> Q
+%%   q and Q are in the same \hbox: they cannot get apart at a line
+%%   or page break.
+\str_if_eq:VnTF \l__gfxpdf_driver_tl { dvipdfmx }
+  {
+    %% (x)dvipdfmx places each object with a transformation of its
+    %% own inside q ... Q, so q and Q can be written where they are.
+    %% With resetgstate=full, pdf:bxgstate writes "/DPX_GS<n> gs" and
+    %% puts the dictionary into the resources of the page (or of the
+    %% form) on its own; pdf:exgstate ends it for (x)dvipdfmx.
+    \cs_new_protected:Npn \__gfxpdf_wrap:n #1
+      {
+        \tex_hbox:D
+          {
+            \tex_special:D { pdf:code~q~\c__gfxpdf_operators_tl }
+            \int_compare:nNnTF \l__gfxpdf_reset_int = 2
+              {
+                \tex_special:D { pdf:bxgstate~\c__gfxpdf_extgstate_tl }
+                #1
+                \tex_special:D { pdf:exgstate }
+              }
+              {#1}
+            \tex_special:D { pdf:code~Q }
+          }
+      }
+  }
+  {
+    %% pdfTeX and LuaTeX move the origin with "cm" operators that add
+    %% up, and keep track of it.  A Q that undoes such a move leaves
+    %% them with a wrong origin, so q and Q have to be written at the
+    %% same place by \pdfsave and \pdfrestore, as \Gscale@box and
+    %% \rotatebox of pdftex.def do: the material is put to the right
+    %% of that place without moving on.
+    \sys_if_engine_luatex:TF
+      {
+        \cs_new_protected:Npn \__gfxpdf_save:
+          { \tex_pdfextension:D save \scan_stop: }
+        \cs_new_protected:Npn \__gfxpdf_restore:
+          { \tex_pdfextension:D restore \scan_stop: }
+        \cs_new_protected:Npn \__gfxpdf_literal:n #1
+          { \tex_pdfextension:D literal~page { #1 } }
+      }
+      {
+        \cs_new_protected:Npn \__gfxpdf_save: { \tex_pdfsave:D }
+        \cs_new_protected:Npn \__gfxpdf_restore: { \tex_pdfrestore:D }
+        \cs_new_protected:Npn \__gfxpdf_literal:n #1
+          { \tex_pdfliteral:D page { #1 } }
+      }
+    \cs_new_protected:Npn \__gfxpdf_wrap:n #1
+      {
+        \tex_setbox:D \l__gfxpdf_wrap_box \tex_hbox:D
+          {
+            \int_compare:nNnT \l__gfxpdf_reset_int = 2
+              { \__gfxpdf_full: }
+            #1
+          }
+        \tex_hbox:D to \box_wd:N \l__gfxpdf_wrap_box
+          {
+            \__gfxpdf_save:
+            \__gfxpdf_literal:n { \c__gfxpdf_operators_tl }
+            \tex_hbox:D to \c_zero_dim
+              { \box_use_drop:N \l__gfxpdf_wrap_box \tex_hss:D }
+            \__gfxpdf_restore:
+            \tex_hss:D
+          }
+      }
+    %% resetgstate=full: \Ginclude@pdf of pdftex.def and of luatex.def
+    %% is
+    %%   \Ginclude@@pdftex{\pdfrefximage <n>}
+    %% (\useimageresource <n>), which scales, shifts and clips the
+    %% image.  Here the image itself, at its natural size, is put
+    %% into a form XObject with the ExtGState dictionary in its
+    %% resources: one form for each image, kept for the next time.
+    %% The page resources are not touched.
+    %% (\tex_pdfxform:D, \tex_pdfrefxform:D and \tex_pdflastxform:D
+    %% are \saveboxresource, \useboxresource and
+    %% \lastsavedboxresourceindex with LuaTeX.)
+    \cs_new_protected:Npn \__gfxpdf_full:
+      {
+        \cs_set_eq:NN \__gfxpdf_orig_inner:n \Ginclude@@pdftex
+        \cs_set:Npn \Ginclude@@pdftex ##1
+          { \__gfxpdf_orig_inner:n { \__gfxpdf_image:n {##1} } }
+      }
+    \cs_new_protected:Npn \__gfxpdf_image:n #1
+      {
+        \tl_set:Ne \l__gfxpdf_image_tl {#1}
+        \prop_get:NVNF \g__gfxpdf_xform_prop \l__gfxpdf_image_tl
+          \l__gfxpdf_xform_tl
+          {
+            \tex_setbox:D \l__gfxpdf_image_box \tex_hbox:D
+              {
+                \__gfxpdf_literal:n { /GfxPdfGS~gs }
+                \l__gfxpdf_image_tl
+              }
+            \tex_pdfxform:D
+              resources { /ExtGState~<<~/GfxPdfGS~\c__gfxpdf_extgstate_tl~>> }
+              \l__gfxpdf_image_box
+            \tl_set:Ne \l__gfxpdf_xform_tl
+              { \tex_pdfrefxform:D \tex_the:D \tex_pdflastxform:D }
+            \prop_gput:NVV \g__gfxpdf_xform_prop
+              \l__gfxpdf_image_tl \l__gfxpdf_xform_tl
+          }
+        \l__gfxpdf_xform_tl
+      }
+  }
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% 6. \Ginclude@pdf
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% \Gin@setfile of graphics puts \Ginclude@pdf{<file>} into an \hbox
+%% and sets the size of that box afterwards, so one more \hbox around
+%% it does not change the size or the reference point.
+\cs_new_eq:NN \__gfxpdf_orig_include:n \Ginclude@pdf
+\cs_set_protected:Npn \Ginclude@pdf #1
+  {
+    \int_compare:nNnTF \l__gfxpdf_reset_int = 0
+      { \__gfxpdf_orig_include:n {#1} }
+      { \__gfxpdf_wrap:n { \__gfxpdf_orig_include:n {#1} } }
+  }
+
+\endinput
