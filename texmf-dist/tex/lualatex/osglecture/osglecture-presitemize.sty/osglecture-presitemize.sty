@@ -1,0 +1,710 @@
+%%
+%% This is file `osglecture-presitemize.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osglecture.dtx  (with options: `presitemize')
+%% 
+%% ========================================================================
+%%  osglecture - profile-driven lecture documents
+%% 
+%%  (C) 2022-2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+
+\ProvidesExplPackage
+  {osglecture-presitemize}
+  {2026-12-21}
+  {v0.7.0}
+  {Prose-aware presentation lists for osglecture}
+
+\RequirePackage{osgmodes}
+
+\ExplSyntaxOn
+
+\bool_new:N \l__osglecture_pres_longform_bool
+\bool_new:N \l__osglecture_pres_subordinate_bool
+\bool_new:N \l__osglecture_pres_has_item_bool
+\bool_new:N \l__osglecture_pres_auto_punctuation_bool
+\bool_new:N \l__osglecture_pres_normalize_whitespace_bool
+\tl_new:N \l__osglecture_pres_language_tl
+\tl_new:N \l__osglecture_pres_language_override_tl
+\tl_new:N \l__osglecture_pres_join_tl
+\tl_new:N \l__osglecture_pres_finite_tl
+\tl_new:N \l__osglecture_pres_relation_tl
+\tl_new:N \l__osglecture_pres_initial_tl
+\prop_new:N \g__osglecture_pres_language_alias_prop
+\prop_new:N \g__osglecture_pres_relation_prop
+\prop_new:N \g__osglecture_pres_initial_command_prop
+\cs_generate_variant:Nn \prop_get:NnNTF {NVNTF}
+\cs_new_eq:NN \__osglecture_pres_par_token: \par
+
+\prg_new_conditional:Npnn \__osglecture_pres_ends_with_punctuation: { TF }
+  {
+    \int_compare:nNnTF
+      {
+        \lua_now:e
+          {
+            local\c_space_tl n=tex.nest[tex.nest.ptr].tail;
+            local\c_space_tl punctuation=
+              { [33]=true, [44]=true, [46]=true,
+                [58]=true, [59]=true, [63]=true };
+            while\c_space_tl n\c_space_tl and\c_space_tl
+              not\c_space_tl(n.id==node.id("glyph"))\c_space_tl do\c_space_tl
+              n=n.prev;
+            end;
+            tex.sprint
+              (n\c_space_tl and\c_space_tl n.id==node.id("glyph")
+                \c_space_tl and\c_space_tl punctuation[n.char]
+                \c_space_tl and\c_space_tl 1\c_space_tl or\c_space_tl 0)
+          }
+      }
+      = { 1 }
+      { \prg_return_true: }
+      { \prg_return_false: }
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_punctuate:n #1
+  {
+    \unskip
+    \__osglecture_pres_ends_with_punctuation:TF { } {#1}
+  }
+
+\msg_new:nnnn { osglecture-presitemize } { unsupported-language }
+  { Language~'#1'~has~no~presitemize~profile. }
+  { Falling~back~to~English.~Use~language=de,~en,~or~fr. }
+\msg_new:nnnn { osglecture-presitemize } { initial-not-letter }
+  { Cannot~change~the~case~of~the~first~token~'#1'. }
+  {
+    Use~initial=keep,~\token_to_str:N \preskeepcase,~or~
+    \token_to_str:N \prescase.
+  }
+\msg_new:nnnn { osglecture-presitemize } { duplicate-finite }
+  { More~than~one~finite~verb~was~marked~in~one~subordinate~item. }
+  { Combine~the~verb~cluster~in~one~\token_to_str:N \finite\ argument. }
+
+\cs_new_protected:Npn \__osglecture_pres_alias:nn #1#2
+  { \prop_gput:Nnn \g__osglecture_pres_language_alias_prop {#1} {#2} }
+
+\clist_map_inline:nn {de,de-de,de-at,de-ch,german,ngerman}
+  { \__osglecture_pres_alias:nn {#1} {de} }
+\clist_map_inline:nn
+  {en,en-gb,en-us,en-au,english,british,american,australian}
+  { \__osglecture_pres_alias:nn {#1} {en} }
+\clist_map_inline:nn {fr,fr-fr,fr-ca,french,francais}
+  { \__osglecture_pres_alias:nn {#1} {fr} }
+
+\cs_new_protected:Npn \__osglecture_pres_declare_relation:nnnn #1#2#3#4
+  {
+    \prop_gput:Nnn \g__osglecture_pres_relation_prop {#1/#2/join} {#3}
+    \prop_gput:Nnn \g__osglecture_pres_relation_prop {#1/#2/finite} {#4}
+  }
+
+\__osglecture_pres_declare_relation:nnnn {de}{sentence}
+  {\__osglecture_pres_punctuate:n {.}\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {de}{and}
+  {\__osglecture_pres_punctuate:n {}\c_space_tl und\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {de}{but}
+  {\__osglecture_pres_punctuate:n {,}\c_space_tl aber\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {de}{therefore}
+  {\__osglecture_pres_punctuate:n {,}\c_space_tl weshalb\c_space_tl}{final}
+\__osglecture_pres_declare_relation:nnnn {de}{comma}
+  {\__osglecture_pres_punctuate:n {,}\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {de}{colon}
+  {\__osglecture_pres_punctuate:n {\c_colon_str}\c_space_tl}{inplace}
+
+\__osglecture_pres_declare_relation:nnnn {en}{sentence}
+  {\__osglecture_pres_punctuate:n {.}\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {en}{and}
+  {\__osglecture_pres_punctuate:n {}\c_space_tl and\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {en}{but}
+  {\__osglecture_pres_punctuate:n {,}\c_space_tl but\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {en}{therefore}
+  {\__osglecture_pres_punctuate:n {,}\c_space_tl so\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {en}{comma}
+  {\__osglecture_pres_punctuate:n {,}\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {en}{colon}
+  {\__osglecture_pres_punctuate:n {\c_colon_str}\c_space_tl}{inplace}
+
+\__osglecture_pres_declare_relation:nnnn {fr}{sentence}
+  {\__osglecture_pres_punctuate:n {.}\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {fr}{and}
+  {\__osglecture_pres_punctuate:n {}\c_space_tl et\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {fr}{but}
+  {\__osglecture_pres_punctuate:n {,}\c_space_tl mais\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {fr}{therefore}
+  {\__osglecture_pres_punctuate:n {,}\c_space_tl donc\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {fr}{comma}
+  {\__osglecture_pres_punctuate:n {,}\c_space_tl}{inplace}
+\__osglecture_pres_declare_relation:nnnn {fr}{colon}
+  {\__osglecture_pres_punctuate:n {\c_colon_str}\c_space_tl}{inplace}
+
+\keys_define:nn { osglecture/presitemize }
+  {
+    language .tl_set:N = \l__osglecture_pres_language_override_tl,
+    punctuation .choice:,
+    punctuation / auto .code:n =
+      { \bool_set_true:N \l__osglecture_pres_auto_punctuation_bool },
+    punctuation / manual .code:n =
+      { \bool_set_false:N \l__osglecture_pres_auto_punctuation_bool },
+    punctuation .initial:n = auto,
+    whitespace .choice:,
+    whitespace / normalize .code:n =
+      { \bool_set_true:N \l__osglecture_pres_normalize_whitespace_bool },
+    whitespace / preserve .code:n =
+      { \bool_set_false:N \l__osglecture_pres_normalize_whitespace_bool },
+    whitespace .initial:n = normalize,
+  }
+
+\keys_define:nn { osglecture/presitem }
+  {
+    relation .choices:nn = {sentence,and,but,therefore,comma,colon}
+      { \tl_set:NV \l__osglecture_pres_relation_tl \l_keys_choice_tl },
+    relation .initial:n = sentence,
+    initial .choices:nn = {auto,keep}
+      { \tl_set:NV \l__osglecture_pres_initial_tl \l_keys_choice_tl },
+    initial .initial:n = auto,
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_normalize_language:
+  {
+    \tl_set:Ne \l__osglecture_pres_language_tl
+      { \text_lowercase:n {\tl_use:N \l__osglecture_pres_language_tl} }
+    \tl_trim_spaces:N \l__osglecture_pres_language_tl
+    \regex_replace_all:nnN { _ } {-} \l__osglecture_pres_language_tl
+    \prop_get:NVNTF \g__osglecture_pres_language_alias_prop
+      \l__osglecture_pres_language_tl \l_tmpa_tl
+      { \tl_set_eq:NN \l__osglecture_pres_language_tl \l_tmpa_tl }
+      {
+        \msg_warning:nnV {osglecture-presitemize}{unsupported-language}
+          \l__osglecture_pres_language_tl
+        \tl_set:Nn \l__osglecture_pres_language_tl {en}
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_resolve_language:
+  {
+    \tl_if_empty:NTF \l__osglecture_pres_language_override_tl
+      {
+        \cs_if_exist:cTF {ver@babel.sty}
+          {
+            \cs_if_exist:NTF \localename
+              { \tl_set:Ne \l__osglecture_pres_language_tl {\localename} }
+              { \tl_set:Ne \l__osglecture_pres_language_tl {\languagename} }
+          }
+          {
+            \cs_if_exist:cTF {ver@polyglossia.sty}
+              {
+                \tl_set:Ne \l__osglecture_pres_language_tl {\languagename}
+              }
+              {
+                \cs_if_exist:NTF \olsTargetLanguage
+                  { \tl_set:Ne \l__osglecture_pres_language_tl
+                      {\olsTargetLanguage} }
+                  {
+                    \cs_if_exist:NTF \OsgLectureLanguage
+                      { \tl_set:Ne \l__osglecture_pres_language_tl
+                          {\OsgLectureLanguage} }
+                      { \tl_set:Nn \l__osglecture_pres_language_tl {en} }
+                  }
+              }
+          }
+      }
+      {
+        \tl_set_eq:NN \l__osglecture_pres_language_tl
+          \l__osglecture_pres_language_override_tl
+      }
+    \tl_if_empty:NT \l__osglecture_pres_language_tl
+      { \tl_set:Nn \l__osglecture_pres_language_tl {en} }
+    \__osglecture_pres_normalize_language:
+  }
+
+\NewDocumentCommand \longform {m}
+  { \bool_if:NT \l__osglecture_pres_longform_bool {#1} }
+\NewDocumentCommand \slides {m}
+  { \bool_if:NF \l__osglecture_pres_longform_bool {#1} }
+\NewDocumentCommand \longslides {mm}
+  { \bool_if:NTF \l__osglecture_pres_longform_bool {#1} {#2} }
+\NewDocumentCommand \prescase {mm}
+  { \bool_if:NTF \l__osglecture_pres_longform_bool {#2} {#1} }
+\NewDocumentCommand \preskeepcase {m} {#1}
+
+\NewDocumentCommand \DeclarePresInitialTransparentCommand { m }
+  {
+    \prop_gput:Nee \g__osglecture_pres_initial_command_prop
+      { \cs_to_str:N #1 } { transparent }
+  }
+\NewDocumentCommand \DeclarePresInitialBranchingCommand { m m }
+  {
+    \int_case:nnF {#2}
+      {
+        {2}
+          {
+            \prop_gput:Nee \g__osglecture_pres_initial_command_prop
+              { \cs_to_str:N #1 } { branches/2 }
+          }
+        {3}
+          {
+            \prop_gput:Nee \g__osglecture_pres_initial_command_prop
+              { \cs_to_str:N #1 } { branches/3 }
+          }
+      }
+      {
+        \msg_error:nnn { osglecture-presitemize }
+          { invalid-initial-branch-count } {#2}
+      }
+  }
+
+\msg_new:nnnn { osglecture-presitemize } { invalid-initial-branch-count }
+  { An~initial-transparent~branching~command~needs~two~or~three~branches,~not~'#1'. }
+  { Use~2~for~a~bilingual~and~3~for~a~trilingual~selection~command. }
+
+\clist_map_inline:nn
+  { \emph,\textbf,\textit,\textsl,\textrm,\textsf,\texttt,\textnormal }
+  { \DeclarePresInitialTransparentCommand #1 }
+
+\msg_new:nnn {osglecture-presitemize} {outside-environment}
+  {
+    Command~'#1'~may~only~be~used~inside~a~presitemize~environment.
+  }
+
+\NewDocumentCommand \presitem {O{} d<> o}
+  {
+    \msg_error:nnn {osglecture-presitemize} {outside-environment}
+      {\token_to_str:N \presitem}
+  }
+\NewDocumentCommand \anditem {d<> o}
+  {
+    \msg_error:nnn {osglecture-presitemize} {outside-environment}
+      {\token_to_str:N \anditem}
+  }
+\NewDocumentCommand \butitem {d<> o}
+  {
+    \msg_error:nnn {osglecture-presitemize} {outside-environment}
+      {\token_to_str:N \butitem}
+  }
+\NewDocumentCommand \thereforeitem {d<> o}
+  {
+    \msg_error:nnn {osglecture-presitemize} {outside-environment}
+      {\token_to_str:N \thereforeitem}
+  }
+\NewDocumentCommand \commaitem {d<> o}
+  {
+    \msg_error:nnn {osglecture-presitemize} {outside-environment}
+      {\token_to_str:N \commaitem}
+  }
+\NewDocumentCommand \colonitem {d<> o}
+  {
+    \msg_error:nnn {osglecture-presitemize} {outside-environment}
+      {\token_to_str:N \colonitem}
+  }
+
+\NewDocumentCommand \finite {m}
+  {
+    \bool_if:nTF
+      {
+        \l__osglecture_pres_longform_bool
+        && \l__osglecture_pres_subordinate_bool
+      }
+      {
+        % The call site keeps its surrounding source spaces on both sides,
+        % but this branch prints nothing of its own between them; without
+        % removing one, two interword glues would land back to back. Trimming
+        % the list rather than peeking ahead for a following space keeps this
+        % correct regardless of how the surrounding item text gets replayed.
+        \unskip
+        \tl_if_empty:NF \l__osglecture_pres_finite_tl
+          { \msg_warning:nn {osglecture-presitemize}{duplicate-finite} }
+        \tl_set:Nn \l__osglecture_pres_finite_tl {#1}
+      }
+      {#1}
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_flush_finite:
+  {
+    \tl_if_empty:NF \l__osglecture_pres_finite_tl
+      {
+        \unskip
+        \c_space_tl
+        \tl_use:N \l__osglecture_pres_finite_tl
+        \tl_clear:N \l__osglecture_pres_finite_tl
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_case_transparent:Nn #1#2
+  { #1 { \__osglecture_pres_change_initial:n #2 } }
+
+\NewDocumentCommand \__osglecture_pres_lower_two_branches: { m s +m +m }
+  {
+    \IfBooleanTF{#2}
+      {
+        #1*
+          { \__osglecture_pres_change_initial:n #3 }
+          { \__osglecture_pres_change_initial:n #4 }
+      }
+      {
+        #1
+          { \__osglecture_pres_change_initial:n #3 }
+          { \__osglecture_pres_change_initial:n #4 }
+      }
+  }
+
+\NewDocumentCommand \__osglecture_pres_lower_three_branches: { m s +m +m +m }
+  {
+    \IfBooleanTF{#2}
+      {
+        #1*
+          { \__osglecture_pres_change_initial:n #3 }
+          { \__osglecture_pres_change_initial:n #4 }
+          { \__osglecture_pres_change_initial:n #5 }
+      }
+      {
+        #1
+          { \__osglecture_pres_change_initial:n #3 }
+          { \__osglecture_pres_change_initial:n #4 }
+          { \__osglecture_pres_change_initial:n #5 }
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_change_initial:n #1
+  {
+    \token_if_eq_meaning:NNTF #1 \preskeepcase
+      { \preskeepcase }
+      {
+        \token_if_eq_meaning:NNTF #1 \prescase
+          { \prescase }
+          {
+            \prop_get:NeNTF \g__osglecture_pres_initial_command_prop
+              { \cs_to_str:N #1 } \l_tmpa_tl
+              {
+                \str_if_eq:VnTF \l_tmpa_tl { transparent }
+                  { \__osglecture_pres_case_transparent:Nn #1 }
+                  {
+                    \str_if_eq:VnTF \l_tmpa_tl { branches/2 }
+                      { \__osglecture_pres_lower_two_branches: #1 }
+                      { \__osglecture_pres_lower_three_branches: #1 }
+                  }
+              }
+              {
+                \token_if_letter:NTF #1
+                  { \text_uppercase:n {#1} }
+                  {
+                    \msg_warning:nnn {osglecture-presitemize}
+                      {initial-not-letter}{#1}
+                    #1
+                  }
+              }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_upper_initial:n #1
+  { \__osglecture_pres_change_initial:n #1 }
+
+\cs_new_protected:Npn \__osglecture_pres_set_relation:n #1
+  {
+    \prop_get:NeN \g__osglecture_pres_relation_prop
+      {\l__osglecture_pres_language_tl/#1/join}
+      \l__osglecture_pres_join_tl
+    \prop_get:NeN \g__osglecture_pres_relation_prop
+      {\l__osglecture_pres_language_tl/#1/finite}
+      \l_tmpa_tl
+    \str_if_eq:VnTF \l_tmpa_tl {final}
+      { \bool_set_true:N \l__osglecture_pres_subordinate_bool }
+      { \bool_set_false:N \l__osglecture_pres_subordinate_bool }
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_original_item:nn #1#2
+  {
+    \IfNoValueTF{#2}
+      { \__osglecture_pres_original_item: }
+      { \__osglecture_pres_original_item: [#2] }
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_item:nnnn #1#2#3#4
+  {
+    \__osglecture_pres_flush_finite:
+    \keys_set:nn {osglecture/presitem}
+      {relation=sentence,initial=auto,#1}
+    \bool_if:NTF \l__osglecture_pres_auto_punctuation_bool
+      { \exp_args:NV \__osglecture_pres_set_relation:n
+          \l__osglecture_pres_relation_tl }
+      { \tl_set:Nn \l__osglecture_pres_join_tl {\c_space_tl} }
+    \__osglecture_pres_original_item:nn {#2}{#3}
+    \bool_set_true:N \l__osglecture_pres_has_item_bool
+    \bool_if:NT \l__osglecture_pres_normalize_whitespace_bool
+      { \ignorespaces }
+    \str_if_eq:VnTF \l__osglecture_pres_initial_tl {keep}
+      {#4}
+      {
+        \str_if_eq:VnTF \l__osglecture_pres_relation_tl {sentence}
+          { \__osglecture_pres_upper_initial:n #4 }
+          {#4}
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_compact_item:nnnn #1#2#3#4
+  { \__osglecture_pres_item:nnnn {relation=#1}{#2}{#3}{#4} }
+
+\cs_new_protected:Npn \__osglecture_pres_begin_item:nnn #1#2#3
+  {
+    \bool_if:NTF \l__osglecture_pres_normalize_whitespace_bool
+      {
+        \peek_remove_spaces:n
+          { \__osglecture_pres_skip_pars:nnn {#1}{#2}{#3} }
+      }
+      { \__osglecture_pres_item:nnnn {#1}{#2}{#3} }
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_skip_pars:nnn #1#2#3
+  {
+    \peek_meaning_remove:NTF \__osglecture_pres_par_token:
+      {
+        \peek_remove_spaces:n
+          { \__osglecture_pres_skip_pars:nnn {#1}{#2}{#3} }
+      }
+      { \__osglecture_pres_item:nnnn {#1}{#2}{#3} }
+  }
+
+\cs_new_protected:Npn \__osglecture_pres_begin_compact_item:nnn #1#2#3
+  { \__osglecture_pres_begin_item:nnn {relation=#1}{#2}{#3} }
+
+\bool_new:N \l__osglecture_pres_inside_bool
+\IfLectureModeTF{longform}
+  {
+    \bool_set_true:N \l__osglecture_pres_longform_bool
+
+    % \ldeen{\cs{prespar} beginnt in der Langform einen neuen Absatz, auf
+    % Folien bewirkt es nichts. Innerhalb von \env{presitemize} ist
+    % \cs{par} zu einem Leerzeichen umdefiniert, damit Leerzeilen zwischen
+    % Items den Fließtext nicht zerreißen; ein gewollter Absatzwechsel
+    % braucht deshalb einen eigenen Befehl. Er schließt den laufenden Satz
+    % wie das Umgebungsende ab (zurückgestelltes finites Verb, Satzzeichen)
+    % und setzt den Satzanfang zurück, sodass das nächste Item ohne
+    % Verbindungswort und großgeschrieben beginnt.}{\cs{prespar} starts a
+    % new paragraph in long-form output and does nothing on slides. Inside
+    % \env{presitemize}, \cs{par} is redefined to a space so that blank
+    % lines between items do not tear the prose apart; a deliberate
+    % paragraph break therefore needs a command of its own. It closes the
+    % running sentence like the end of the environment does (deferred
+    % finite verb, punctuation) and resets the sentence start, so the next
+    % item begins without a joining word and capitalised.}
+    \NewDocumentCommand \prespar { } { \__osglecture_pres_par_token: }
+    \cs_new_protected:Npn \__osglecture_pres_close_sentence:
+      {
+        \__osglecture_pres_flush_finite:
+        \bool_if:nT
+          {
+            \l__osglecture_pres_has_item_bool
+            && \l__osglecture_pres_auto_punctuation_bool
+          }
+          { \__osglecture_pres_punctuate:n {.} }
+        \bool_set_false:N \l__osglecture_pres_has_item_bool
+      }
+
+    % \ldeen{Gewöhnliche Listen innerhalb von \env{presitemize} bleiben
+    % Listen. Vor der inneren Liste wird der laufende Satz abgeschlossen;
+    % in ihr gelten wieder das ursprüngliche \cs{item} und \cs{par}. Die
+    % Hooks greifen nur unmittelbar innerhalb der Langform-Umgebung; tiefer
+    % verschachtelte Listen sehen den Schalter nicht mehr.}{Ordinary lists
+    % inside \env{presitemize} remain lists. The running sentence is closed
+    % before the inner list; inside it the original \cs{item} and \cs{par}
+    % apply again. The hooks only act directly inside the long-form
+    % environment; lists nested more deeply no longer see the switch.}
+    \NewCommandCopy \__osglecture_pres_saved_item: \item
+    \cs_new_protected:Npn \__osglecture_pres_before_inner_list:
+      {
+        \bool_if:NT \l__osglecture_pres_inside_bool
+          { \__osglecture_pres_close_sentence: }
+      }
+    \cs_new_protected:Npn \__osglecture_pres_begin_inner_list:
+      {
+        \bool_if:NT \l__osglecture_pres_inside_bool
+          {
+            \bool_set_false:N \l__osglecture_pres_inside_bool
+            \DeclareCommandCopy \item \__osglecture_pres_saved_item:
+            \cs_set_eq:NN \par \__osglecture_pres_par_token:
+          }
+      }
+    \clist_map_inline:nn { itemize, enumerate, description }
+      {
+        \AddToHook { env/#1/before } { \__osglecture_pres_before_inner_list: }
+        \AddToHook { env/#1/begin }  { \__osglecture_pres_begin_inner_list: }
+      }
+    % \ldeen{Auch \env{center}, \env{quote} und Verwandte sind intern
+    % (Trivial-)Listen und rufen \cs{item} auf. Sie stehen oft mitten im
+    % Satz (eine abgesetzte Formel), deshalb wird hier nur das
+    % ursprüngliche \cs{item} wiederhergestellt und der Satz nicht
+    % abgeschlossen.}{\env{center}, \env{quote} and their relatives are
+    % (trivial) lists internally, too, and call \cs{item}. They often sit
+    % in the middle of a sentence (a displayed formula), so only the
+    % original \cs{item} is restored here and the sentence is not closed.}
+    \clist_map_inline:nn
+      { center, flushleft, flushright, quote, quotation, verse, verbatim }
+      { \AddToHook { env/#1/begin } { \__osglecture_pres_begin_inner_list: } }
+
+    \NewDocumentEnvironment{presitemize}{O{}}
+      {
+        % \ldeen{Ein verschachteltes \env{presitemize} schließt wie eine
+        % innere Liste zuerst den laufenden Satz der äußeren Umgebung
+        % ab.}{A nested \env{presitemize}, like an inner list, first closes
+        % the running sentence of the outer environment.}
+        \bool_if:NT \l__osglecture_pres_inside_bool
+          { \__osglecture_pres_close_sentence: }
+        \group_begin:
+        \tl_clear:N \l__osglecture_pres_language_override_tl
+        \bool_set_true:N \l__osglecture_pres_auto_punctuation_bool
+        \bool_set_true:N \l__osglecture_pres_normalize_whitespace_bool
+        \keys_set:nn {osglecture/presitemize}{#1}
+        \__osglecture_pres_resolve_language:
+        \tl_clear:N \l__osglecture_pres_finite_tl
+        \tl_clear:N \l__osglecture_pres_join_tl
+        \bool_set_false:N \l__osglecture_pres_subordinate_bool
+        \bool_set_false:N \l__osglecture_pres_has_item_bool
+        \bool_if:NT \l__osglecture_pres_normalize_whitespace_bool
+          {
+            \cs_set_protected:cpn { par }
+              {
+                \bool_if:NT \l__osglecture_pres_has_item_bool
+                  { \unskip \c_space_tl }
+              }
+          }
+        % \ldeen{Die Langform ist semantischer Fließtext, keine Inline-Liste.
+        % Der Verzicht auf eine Listenumgebung erlaubt es der \LaTeX-Tagging-
+        % Schicht außerdem, das Ergebnis als gewöhnlichen Absatzinhalt zu
+        % taggen.}{Longform is semantic prose, not an inline list. Keeping
+        % it out of a list environment also lets the \LaTeX\ tagging layer
+        % tag the result as ordinary paragraph content.}
+        % \ldeen{Im vertikalen Modus -- nach einer inneren Liste oder
+        % einer abgesetzten Zeile -- beginnt das Item einen neuen Absatz;
+        % das Verbindungsstück des vorigen Satzes gehört dann nicht an
+        % dessen Anfang.}{In vertical mode -- after an inner list or a
+        % displayed line -- the item starts a new paragraph; the joining
+        % text of the previous sentence does not belong at its start.}
+        \cs_set_protected:Npn \__osglecture_pres_original_item:
+          {
+            \bool_if:NT \l__osglecture_pres_has_item_bool
+              { \mode_if_vertical:F { \tl_use:N \l__osglecture_pres_join_tl } }
+          }
+        \bool_if:NF \l__osglecture_pres_inside_bool
+          { \DeclareCommandCopy \__osglecture_pres_saved_item: \item }
+        \bool_set_true:N \l__osglecture_pres_inside_bool
+        \RenewDocumentCommand \prespar { }
+          {
+            \__osglecture_pres_close_sentence:
+            \unskip
+            \__osglecture_pres_par_token:
+          }
+        \RenewDocumentCommand \item {d<> o}
+          {
+            \__osglecture_pres_begin_item:nnn
+              {relation=sentence}{##1}{##2}
+          }
+        \RenewDocumentCommand \presitem {O{} d<> o}
+          { \__osglecture_pres_begin_item:nnn {##1}{##2}{##3} }
+        \RenewDocumentCommand \anditem {d<> o}
+          { \__osglecture_pres_begin_compact_item:nnn {and}{##1}{##2} }
+        \RenewDocumentCommand \butitem {d<> o}
+          { \__osglecture_pres_begin_compact_item:nnn {but}{##1}{##2} }
+        \RenewDocumentCommand \thereforeitem {d<> o}
+          { \__osglecture_pres_begin_compact_item:nnn {therefore}{##1}{##2} }
+        \RenewDocumentCommand \commaitem {d<> o}
+          { \__osglecture_pres_begin_compact_item:nnn {comma}{##1}{##2} }
+        \RenewDocumentCommand \colonitem {d<> o}
+          { \__osglecture_pres_begin_compact_item:nnn {colon}{##1}{##2} }
+      }
+      {
+        \__osglecture_pres_flush_finite:
+        \bool_if:nT
+          {
+            \l__osglecture_pres_has_item_bool
+            && \l__osglecture_pres_auto_punctuation_bool
+          }
+          { \__osglecture_pres_punctuate:n {.} }
+        \group_end:
+      }
+  }
+  {
+    \bool_set_false:N \l__osglecture_pres_longform_bool
+    \NewDocumentCommand \prespar { } { }
+    \cs_new_protected:Npn \__osglecture_pres_presentation_item:nnn #1#2#3
+      {
+        \keys_set:nn {osglecture/presitem}
+          {relation=sentence,initial=auto,#1}
+        \IfNoValueTF{#2}
+          {
+            \IfNoValueTF{#3}
+              {\__osglecture_pres_original_item:}
+              {\__osglecture_pres_original_item:[#3]}
+          }
+          {
+            \IfNoValueTF{#3}
+              {\__osglecture_pres_original_item:<#2>}
+              {\__osglecture_pres_original_item:<#2>[#3]}
+          }
+        \str_if_eq:VnF \l__osglecture_pres_initial_tl {keep}
+          { \__osglecture_pres_upper_initial:n }
+      }
+    \NewDocumentEnvironment{presitemize}{O{}}
+      {
+        \group_begin:
+        \tl_clear:N \l__osglecture_pres_language_override_tl
+        \bool_set_true:N \l__osglecture_pres_auto_punctuation_bool
+        \bool_set_true:N \l__osglecture_pres_normalize_whitespace_bool
+        \keys_set:nn {osglecture/presitemize}{#1}
+        \__osglecture_pres_resolve_language:
+        \begin{itemize}
+        % \ldeen{Kopie mit \cs{DeclareCommandCopy}, nicht mit
+        % \cs{cs_set_eq:NN}: Ist \cs{item} selbst mit
+        % \cs{RenewDocumentCommand} definiert (wie unter \cls*{ltx-talk}),
+        % kopierte \cs{cs_set_eq:NN} nur die äußere Hülle; das folgende
+        % \cs{RenewDocumentCommand} überschriebe deren gemeinsamen
+        % Innenteil, und die \enquote{Originalfassung} riefe sich endlos
+        % selbst auf.}{Copied with \cs{DeclareCommandCopy}, not with
+        % \cs{cs_set_eq:NN}: if \cs{item} is itself defined with
+        % \cs{RenewDocumentCommand} (as under \cls*{ltx-talk}),
+        % \cs{cs_set_eq:NN} would copy only the outer wrapper; the
+        % following \cs{RenewDocumentCommand} would overwrite their shared
+        % inner part, and the \enquote{original} would call itself
+        % forever.}
+        % \ldeen{In einem verschachtelten \env{presitemize} ist \cs{item}
+        % bereits die Präsentationsfassung; sie erneut als
+        % \enquote{Original} zu kopieren, ließe sie sich selbst
+        % aufrufen.}{Inside a nested \env{presitemize}, \cs{item} already is
+        % the presentation version; copying it again as the
+        % \enquote{original} would make it call itself.}
+        \bool_if:NF \l__osglecture_pres_inside_bool
+          { \DeclareCommandCopy \__osglecture_pres_original_item: \item }
+        \bool_set_true:N \l__osglecture_pres_inside_bool
+        \RenewDocumentCommand \item {d<> o}
+          { \__osglecture_pres_presentation_item:nnn {} {##1}{##2} }
+        \RenewDocumentCommand \presitem {O{} d<> o}
+          { \__osglecture_pres_presentation_item:nnn {##1}{##2}{##3} }
+        \RenewDocumentCommand \anditem {d<> o}
+          { \__osglecture_pres_presentation_item:nnn {} {##1}{##2} }
+        \RenewDocumentCommand \butitem {d<> o}
+          { \__osglecture_pres_presentation_item:nnn {} {##1}{##2} }
+        \RenewDocumentCommand \thereforeitem {d<> o}
+          { \__osglecture_pres_presentation_item:nnn {} {##1}{##2} }
+        \RenewDocumentCommand \commaitem {d<> o}
+          { \__osglecture_pres_presentation_item:nnn {} {##1}{##2} }
+        \RenewDocumentCommand \colonitem {d<> o}
+          { \__osglecture_pres_presentation_item:nnn {} {##1}{##2} }
+      }
+      {
+        \end{itemize}
+        \group_end:
+      }
+  }
+
+\ExplSyntaxOff
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `osglecture-presitemize.sty'.

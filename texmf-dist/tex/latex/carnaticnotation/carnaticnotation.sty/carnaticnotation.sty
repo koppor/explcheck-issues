@@ -1,0 +1,4328 @@
+%%
+%% carnaticnotation.sty -- Carnatic music notation for LaTeX
+%% Version 0.1.0 (2026/12/27)
+%%
+%% Typesets Carnatic notation: svara lines with tala bars generated from a
+%% beat count (any tala, jati, gati, eduppu), kalai underlines, gamaka marks
+%% over single svaras or spans, any number of sahitya / jati lines in any
+%% script, continuation marks (P., A.P., ...), custom holds and symbols.
+%%
+%% Works with pdfLaTeX, XeLaTeX and LuaLaTeX (expl3; needs xparse, xcolor,
+%% graphicx and pict2e, all part of a standard TeX distribution).
+%% See carnaticnotation-manual.pdf for the documentation.
+%%
+%% Licence: LaTeX Project Public License 1.3c.
+%%
+%% Layout of this file
+%%   0 messages          1 variables        2 keys
+%%   3 talas             4 svara names / schemes / scripts
+%%   5 symbols, bars, continuation text      6 defaults
+%%   7 gamaka marks (pict2e drawings)        8 the parser
+%%   9 directives (\ul \tup \gam \cnmark ...)  10 sahitya
+%%  11 layout engine    12 line breaking and the environment
+%%
+\ProvidesExplPackage {carnaticnotation} {2026/12/27} {0.1.0}
+  {Carnatic music notation: tala-aware svara and sahitya typesetting}
+
+\RequirePackage { xparse }
+\RequirePackage { xcolor }
+\RequirePackage { graphicx }
+\RequirePackage { pict2e }
+
+% ====================================================================
+% 0.  Messages
+% ====================================================================
+\msg_new:nnn { carnatic } { unknown-tala }
+  { Unknown~tala~`#1'.~Define~it~with~\token_to_str:N \cndefinetala . }
+\msg_new:nnn { carnatic } { bad-anga }
+  { Cannot~read~anga~`#1'~in~a~tala~definition. }
+\msg_new:nnn { carnatic } { unknown-svara }
+  { Unknown~svara~`#1'~(ignored). }
+\msg_new:nnn { carnatic } { stray-digit }
+  { Digit~`#1'~without~a~preceding~svara~(ignored). }
+\msg_new:nnn { carnatic } { unknown-char }
+  { Character~`#1'~is~not~a~svara~or~a~declared~symbol;~it~is~typeset~as~a~marker. }
+\msg_new:nnn { carnatic } { bar-check }
+  { Bar~`#1'~is~not~at~a~tala~boundary~(avartana~#2,~after~#3~aksharas). }
+\msg_new:nnn { carnatic } { cross }
+  { A~symbol~crosses~a~tala~boundary~(avartana~#1,~after~#2~aksharas). }
+\msg_new:nnn { carnatic } { incomplete }
+  { The~last~avartana~is~incomplete:~#1~of~#2~aksharas~written. }
+\msg_new:nnn { carnatic } { extra-syl }
+  { More~syllables~than~svaras~in~\token_to_str:N \sahitya\ (first~surplus:~`#1'). }
+\msg_new:nnn { carnatic } { no-svara }
+  { \token_to_str:N \sahitya\ used~before~any~svara. }
+\msg_new:nnn { carnatic } { unit }
+  { A~slot~duration~is~not~a~whole~number~of~ticks;~increase~`ticks'. }
+\msg_new:nnn { carnatic } { script }
+  { Svara~scheme~`#1'~needs~XeLaTeX~or~LuaLaTeX~and~a~suitable~font. }
+\msg_new:nnn { carnatic } { scheme }
+  { Unknown~svara~scheme~`#1'. }
+\msg_new:nnn { carnatic } { gamaka-type }
+  { Unknown~gamaka~type~`#1'. }
+\msg_new:nnn { carnatic } { no-gamaka }
+  { Unknown~gamaka~`#1'. }
+\msg_new:nnn { carnatic } { sang-pos }
+  { \token_to_str:N \cnsangati\ should~start~at~the~beginning~of~an~avartana. }
+\msg_new:nnn { carnatic } { sang-unknown }
+  { Unknown~sangati~`#1'. }
+\msg_new:nnn { carnatic } { overfull }
+  { An~anga~is~wider~than~the~line. }
+
+% ====================================================================
+% 1.  Variables
+% ====================================================================
+% length-like settings are stored as token lists holding dimension
+% expressions so that "em" is evaluated where the notation is typeset
+\clist_map_inline:nn
+  {
+    tala , eduppu , eduppubeats , justify , width ,
+    aw , cs , mcw , sq , bs , bw , brs , bh , bd , rht , rdp ,
+    ulgap , ulsep , ulth , ultrim , gsep , tsep , sygap , sylg , lskip ,
+    indent , above , below , avsep , blw , ou , od , odot , odsep ,
+    supr , sups , sf , syf , hf , cf , fb , sa , syal , syov , align ,
+    cform , syht , sydp , mf , maxs ,
+    bpl , sqf , pgap , psep , gsq , glc , gld , glg , glw , gls , syh , sysk ,
+    ditm , ditw , anf , dsep , gmf , svc , syc , bgp , scf , cbo , cbc , restg
+  }
+  { \tl_new:c { l__cn_#1_tl } }
+\bool_new:N \l__cn_repbars_bool
+\bool_new:N \l__cn_strictl_bool
+\bool_new:N \l__cn_cbr_bool
+\bool_new:N \l__cn_showg_bool
+\int_new:N \l__cn_jati_int
+\int_new:N \l__cn_spa_int
+\int_new:N \l__cn_ticks_int
+\int_new:N \l__cn_apl_int
+\bool_new:N \l__cn_hyph_bool
+\tl_new:N \l__cn_syfit_tl
+\bool_new:N \l__cn_strict_bool
+\str_new:N \l__cn_ouc_str
+\str_new:N \l__cn_odc_str
+\tl_new:N \l__cn_octcode_tl
+
+% scratch
+\tl_new:N \l__cn_tmpa_tl
+\tl_new:N \l__cn_tmpb_tl
+\tl_new:N \l__cn_tmpc_tl
+\tl_new:N \l__cn_key_tl
+\str_new:N \l__cn_chr_str
+\int_new:N \l__cn_tmpa_int
+\int_new:N \l__cn_tmpb_int
+\dim_new:N \l__cn_tmpa_dim
+\dim_new:N \l__cn_tmpb_dim
+\int_new:N \l__cn_room_int
+\dim_new:N \l__cn_room_dim
+\bool_new:N \l__cn_room_bool
+\box_new:N \l__cn_room_box
+\seq_new:N \l__cn_tmpa_seq
+\seq_new:N \l__cn_tmpb_seq
+\box_new:N \l__cn_tmpa_box
+
+% ====================================================================
+% 2.  Keys
+% ====================================================================
+\cs_new_protected:Npn \__cn_set_jati:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        { tisra }    { \int_set:Nn \l__cn_jati_int { 3 } }
+        { chatusra } { \int_set:Nn \l__cn_jati_int { 4 } }
+        { catusra }  { \int_set:Nn \l__cn_jati_int { 4 } }
+        { khanda }   { \int_set:Nn \l__cn_jati_int { 5 } }
+        { misra }    { \int_set:Nn \l__cn_jati_int { 7 } }
+        { sankirna } { \int_set:Nn \l__cn_jati_int { 9 } }
+      }
+      { \int_set:Nn \l__cn_jati_int {#1} }
+  }
+\int_new:N \l__cn_gspa_int
+\cs_new_protected:Npn \__cn_gati_spa:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        { tisra }    { \int_set:Nn \l__cn_gspa_int { 3 } }
+        { chatusra } { \int_set:Nn \l__cn_gspa_int { 1 } }
+        { catusra }  { \int_set:Nn \l__cn_gspa_int { 1 } }
+        { khanda }   { \int_set:Nn \l__cn_gspa_int { 5 } }
+        { misra }    { \int_set:Nn \l__cn_gspa_int { 7 } }
+        { sankirna } { \int_set:Nn \l__cn_gspa_int { 9 } }
+      }
+      { \int_set:Nn \l__cn_gspa_int {#1} }
+  }
+\cs_new_protected:Npn \__cn_set_gati:n #1
+  { \__cn_gati_spa:n {#1} \int_set_eq:NN \l__cn_spa_int \l__cn_gspa_int }
+
+\keys_define:nn { carnatic }
+  {
+    % ---- tala and time
+    tala .tl_set:N = \l__cn_tala_tl ,
+    jati .code:n = \__cn_set_jati:n {#1} ,
+    gati .code:n = \__cn_set_gati:n {#1} ,
+    svaras~per~akshara .int_set:N = \l__cn_spa_int ,
+    ticks .int_set:N = \l__cn_ticks_int ,
+    eduppu .tl_set:N = \l__cn_eduppu_tl ,
+    eduppu~beats .tl_set:N = \l__cn_eduppubeats_tl ,
+    % ---- line layout
+    avartanas~per~line .int_set:N = \l__cn_apl_int ,
+    justify .choices:nn = { false , true , all }
+      { \tl_set:NV \l__cn_justify_tl \l_keys_choice_tl } ,
+    align .choices:nn = { left , center }
+      { \tl_set:NV \l__cn_align_tl \l_keys_choice_tl } ,
+    indent .tl_set:N = \l__cn_indent_tl ,
+    max~stretch .tl_set:N = \l__cn_maxs_tl ,
+    line~skip .tl_set:N = \l__cn_lskip_tl ,
+    above~skip .tl_set:N = \l__cn_above_tl ,
+    below~skip .tl_set:N = \l__cn_below_tl ,
+    first~bar .tl_set:N = \l__cn_fb_tl ,
+    % ---- widths
+    width .choices:nn = { natural , fixed , pseudo }
+      { \tl_set:NV \l__cn_width_tl \l_keys_choice_tl } ,
+    akshara~width .tl_set:N = \l__cn_aw_tl ,
+    cell~sep .tl_set:N = \l__cn_cs_tl ,
+    avartana~sep .tl_set:N = \l__cn_avsep_tl ,
+    min~cell~width .tl_set:N = \l__cn_mcw_tl ,
+    squeeze .tl_set:N = \l__cn_sq_tl ,
+    blank~width .tl_set:N = \l__cn_blw_tl ,
+    % ---- bars
+    bar~sep .tl_set:N = \l__cn_bs_tl ,
+    bar~width .tl_set:N = \l__cn_bw_tl ,
+    bar~rule~sep .tl_set:N = \l__cn_brs_tl ,
+    bar~height .tl_set:N = \l__cn_bh_tl ,
+    bar~depth .tl_set:N = \l__cn_bd_tl ,
+    % ---- vertical metrics
+    row~height .tl_set:N = \l__cn_rht_tl ,
+    row~depth .tl_set:N = \l__cn_rdp_tl ,
+    underline~gap .tl_set:N = \l__cn_ulgap_tl ,
+    underline~sep .tl_set:N = \l__cn_ulsep_tl ,
+    underline~thickness .tl_set:N = \l__cn_ulth_tl ,
+    underline~trim .tl_set:N = \l__cn_ultrim_tl ,
+    gamaka~sep .tl_set:N = \l__cn_gsep_tl ,
+    tier~sep .tl_set:N = \l__cn_tsep_tl ,
+    sahitya~gap .tl_set:N = \l__cn_sygap_tl ,
+    sahitya~height .tl_set:N = \l__cn_syht_tl ,
+    sahitya~depth .tl_set:N = \l__cn_sydp_tl ,
+    syllable~gap .tl_set:N = \l__cn_sylg_tl ,
+    % ---- octave marks and podi superscripts
+    octave~up~char .str_set:N = \l__cn_ouc_str ,
+    octave~down~char .str_set:N = \l__cn_odc_str ,
+    octave~up .tl_set:N = \l__cn_ou_tl ,
+    octave~down .tl_set:N = \l__cn_od_tl ,
+    octave~dot .tl_set:N = \l__cn_odot_tl ,
+    octave~dot~sep .tl_set:N = \l__cn_odsep_tl ,
+    octave~code .code:n = \cs_set_protected:Npn \__cn_octave_custom:nn ##1 ##2 {#1} ,
+    octave~style .choices:nn = { dots , custom , none }
+      { \tl_set:NV \l__cn_octcode_tl \l_keys_choice_tl } ,
+    sup~raise .tl_set:N = \l__cn_supr_tl ,
+    sup~scale .tl_set:N = \l__cn_sups_tl ,
+    % ---- fonts
+    svara~font .tl_set:N = \l__cn_sf_tl ,
+    sahitya~font .tl_set:N = \l__cn_syf_tl ,
+    symbol~font .tl_set:N = \l__cn_hf_tl ,
+    marker~font .tl_set:N = \l__cn_mf_tl ,
+    continue~font .tl_set:N = \l__cn_cf_tl ,
+    svara~align .choices:nn = { left , center }
+      { \tl_set:NV \l__cn_sa_tl \l_keys_choice_tl } ,
+    sahitya~align .choices:nn = { left , center , right }
+      { \tl_set:NV \l__cn_syal_tl \l_keys_choice_tl } ,
+    sahitya~overflow .choices:nn = { expand , overlap }
+      { \tl_set:NV \l__cn_syov_tl \l_keys_choice_tl } ,
+    sahitya~hyphen .bool_set:N = \l__cn_hyph_bool ,
+    continue~form .choices:nn = { short , full }
+      { \tl_set:NV \l__cn_cform_tl \l_keys_choice_tl } ,
+    svara~scheme .code:n = \__cn_use_scheme:n {#1} ,
+    strict .bool_set:N = \l__cn_strict_bool ,
+    repeat~bars .bool_set:N = \l__cn_repbars_bool ,
+    strict~lines .bool_set:N = \l__cn_strictl_bool ,
+    beats~per~line .tl_set:N = \l__cn_bpl_tl ,
+    squeeze~factor .tl_set:N = \l__cn_sqf_tl ,
+    podi~gap .tl_set:N = \l__cn_pgap_tl ,
+    podi~sep .tl_set:N = \l__cn_psep_tl ,
+    group~squeeze .tl_set:N = \l__cn_gsq_tl ,
+    group~line~color .tl_set:N = \l__cn_glc_tl ,
+    group~line~dash .tl_set:N = \l__cn_gld_tl ,
+    group~line~gap .tl_set:N = \l__cn_glg_tl ,
+    group~line~width .tl_set:N = \l__cn_glw_tl ,
+    group~line~sep .tl_set:N = \l__cn_gls_tl ,
+    sahitya~holds .choices:nn = { blank , copy }
+      { \tl_set:NV \l__cn_syh_tl \l_keys_choice_tl } ,
+    sahitya~skip~mark .tl_set:N = \l__cn_sysk_tl ,
+    sahitya~fit .choices:nn = { spread , squeeze }
+      { \tl_set:NV \l__cn_syfit_tl \l_keys_choice_tl } ,
+    ditto~mark .tl_set:N = \l__cn_ditm_tl ,
+    ditto~width .tl_set:N = \l__cn_ditw_tl ,
+    continue~brackets .bool_set:N = \l__cn_cbr_bool ,
+    continue~open .tl_set:N = \l__cn_cbo_tl ,
+    continue~close .tl_set:N = \l__cn_cbc_tl ,
+    anchor~font .tl_set:N = \l__cn_anf_tl ,
+    deco~sep .tl_set:N = \l__cn_dsep_tl ,
+    show~gati .bool_set:N = \l__cn_showg_bool ,
+    gati~mark~font .tl_set:N = \l__cn_gmf_tl ,
+    svara~color .tl_set:N = \l__cn_svc_tl ,
+    sahitya~color .tl_set:N = \l__cn_syc_tl ,
+    highlight~pad .tl_set:N = \l__cn_bgp_tl ,
+    script~font .tl_set:N = \l__cn_scf_tl ,
+  }
+
+\NewDocumentCommand \cnsetup { m } { \keys_set:nn { carnatic } {#1} }
+\keys_define:nn { carnatic } { rest~glyph .tl_set:N = \l__cn_restg_tl }
+
+% ====================================================================
+% 3.  Talas
+% ====================================================================
+\prop_new:N \l__cn_tala_prop
+\NewDocumentCommand \cndefinetala { m m }
+  { \prop_put:Nnn \l__cn_tala_prop {#1} {#2} }
+
+% anga letters:  I L = laghu (jati)   O D = drutam (2)   U A = anudrutam (1)
+%                G V = guru (8)       P = plutam (12)    K = kakapada (16)
+% an integer gives the number of aksharas directly; "I4" overrides the jati;
+% a suffix ":name" selects the bar that follows the anga.
+\cndefinetala { dhruva }  { I , O , I , I }
+\cndefinetala { matya }   { I , O , I }
+\cndefinetala { rupaka }  { O , I }
+\cndefinetala { jhampa }  { I , U , O }
+\cndefinetala { triputa } { I , O , O }
+\cndefinetala { ata }     { I , I , O , O }
+\cndefinetala { eka }     { I }
+\cndefinetala { adi }     { I4 , O , O }
+\cndefinetala { rupakam } { O , I4 }
+\cndefinetala { khandachapu }   { 2 , 3 }
+\cndefinetala { mishrachapu }   { 3 , 2 , 2 }
+\cndefinetala { sankirnachapu } { 4 , 2 , 3 }
+
+\seq_new:N \l__cn_bounds_seq
+\seq_new:N \l__cn_kinds_seq
+\seq_new:N \l__cn_gatis_seq
+\bool_new:N \l__cn_anygati_bool
+\int_new:N \l__cn_alen_int
+\int_new:N \l__cn_nang_int
+\int_new:N \l__cn_cum_int
+\int_new:N \l__cn_len_int
+\tl_new:N \l__cn_spec_tl
+\tl_new:N \l__cn_gtmp_tl
+\clist_new:N \l__cn_speclist_clist
+\tl_new:N \l__cn_letter_tl
+\tl_new:N \l__cn_digits_tl
+\seq_new:N \l__cn_tmpc_seq
+
+\cs_new_protected:Npn \__cn_setup_tala:
+  {
+    \prop_get:NVNF \l__cn_tala_prop \l__cn_tala_tl \l__cn_spec_tl
+      {
+        \msg_error:nnV { carnatic } { unknown-tala } \l__cn_tala_tl
+        \tl_set:Nn \l__cn_spec_tl { 4 , 2 , 2 }
+      }
+    \seq_clear:N \l__cn_bounds_seq
+    \seq_clear:N \l__cn_kinds_seq
+    \seq_clear:N \l__cn_gatis_seq
+    \bool_set_false:N \l__cn_anygati_bool
+    \int_zero:N \l__cn_cum_int
+    \clist_set:NV \l__cn_speclist_clist \l__cn_spec_tl
+    \clist_map_inline:Nn \l__cn_speclist_clist { \__cn_add_anga:n {##1} }
+    \seq_pop_right:NN \l__cn_kinds_seq \l__cn_tmpa_tl
+    \seq_put_right:Nn \l__cn_kinds_seq { v }
+    \int_set_eq:NN \l__cn_alen_int \l__cn_cum_int
+    \int_set:Nn \l__cn_nang_int { \seq_count:N \l__cn_bounds_seq }
+  }
+
+\cs_new_protected:Npn \__cn_add_anga:n #1
+  {
+    \regex_extract_once:nnNTF
+      { \A ( [A-Za-z]? ) ( [0-9]* ) (?: \: ( [A-Za-z0-9]* ) )? (?: @ ( [A-Za-z0-9]* ) )? \Z }
+      {#1} \l__cn_tmpa_seq
+      {
+        \tl_set:Ne \l__cn_letter_tl { \seq_item:Nn \l__cn_tmpa_seq { 2 } }
+        \tl_set:Ne \l__cn_digits_tl { \seq_item:Nn \l__cn_tmpa_seq { 3 } }
+        \tl_set:Ne \l__cn_tmpc_tl { \seq_item:Nn \l__cn_tmpa_seq { 4 } }
+        \tl_if_empty:NT \l__cn_tmpc_tl { \tl_set:Nn \l__cn_tmpc_tl { a } }
+        \tl_set:Ne \l__cn_gtmp_tl { \seq_item:Nn \l__cn_tmpa_seq { 5 } }
+        \tl_if_empty:NF \l__cn_gtmp_tl { \bool_set_true:N \l__cn_anygati_bool }
+        \seq_put_right:NV \l__cn_gatis_seq \l__cn_gtmp_tl
+        \tl_if_empty:NTF \l__cn_letter_tl
+          { \int_set:Nn \l__cn_len_int { \l__cn_digits_tl } }
+          {
+            \str_case:VnF \l__cn_letter_tl
+              {
+                { I } { \int_set_eq:NN \l__cn_len_int \l__cn_jati_int }
+                { L } { \int_set_eq:NN \l__cn_len_int \l__cn_jati_int }
+                { i } { \int_set_eq:NN \l__cn_len_int \l__cn_jati_int }
+                { l } { \int_set_eq:NN \l__cn_len_int \l__cn_jati_int }
+                { O } { \int_set:Nn \l__cn_len_int { 2 } }
+                { D } { \int_set:Nn \l__cn_len_int { 2 } }
+                { o } { \int_set:Nn \l__cn_len_int { 2 } }
+                { d } { \int_set:Nn \l__cn_len_int { 2 } }
+                { U } { \int_set:Nn \l__cn_len_int { 1 } }
+                { A } { \int_set:Nn \l__cn_len_int { 1 } }
+                { u } { \int_set:Nn \l__cn_len_int { 1 } }
+                { a } { \int_set:Nn \l__cn_len_int { 1 } }
+                { G } { \int_set:Nn \l__cn_len_int { 8 } }
+                { V } { \int_set:Nn \l__cn_len_int { 8 } }
+                { P } { \int_set:Nn \l__cn_len_int { 12 } }
+                { K } { \int_set:Nn \l__cn_len_int { 16 } }
+              }
+              {
+                \msg_error:nnn { carnatic } { bad-anga } {#1}
+                \int_set:Nn \l__cn_len_int { 1 }
+              }
+            \tl_if_empty:NF \l__cn_digits_tl
+              { \int_set:Nn \l__cn_len_int { \l__cn_digits_tl } }
+          }
+        \int_add:Nn \l__cn_cum_int { \l__cn_len_int * \l__cn_ticks_int }
+        \seq_put_right:NV \l__cn_bounds_seq \l__cn_cum_int
+        \seq_put_right:NV \l__cn_kinds_seq \l__cn_tmpc_tl
+      }
+      { \msg_error:nnn { carnatic } { bad-anga } {#1} }
+  }
+\cs_new:Npn \__cn_bound:n #1 { \seq_item:Nn \l__cn_bounds_seq {#1} }
+\cs_new:Npn \__cn_kind:n  #1 { \seq_item:Nn \l__cn_kinds_seq {#1} }
+
+% ====================================================================
+% 4.  Svara names, schemes and scripts
+% ====================================================================
+\prop_new:N \l__cn_in_prop      % input name  -> canonical key
+\prop_new:N \l__cn_start_prop   % first characters of input names
+\prop_new:N \l__cn_print_prop   % canonical key -> printed form
+
+\cs_new_protected:Npn \__cn_def_in:nn #1#2
+  {
+    \prop_put:Nnn \l__cn_in_prop {#1} {#2}
+    \tl_set:Ne \l__cn_key_tl { \str_head:n {#1} }
+    \prop_put:NVn \l__cn_start_prop \l__cn_key_tl { 1 }
+  }
+\NewDocumentCommand \cnsvaraalias { m m } { \__cn_def_in:nn {#1} {#2} }
+\NewDocumentCommand \cnsetsvara { m m }
+  { \prop_put:Nnn \l__cn_print_prop {#1} {#2} }
+
+\clist_map_inline:nn
+  { S , R1 , R2 , R3 , G1 , G2 , G3 , M1 , M2 , P , D1 , D2 , D3 , N1 , N2 , N3 }
+  { \__cn_def_in:nn {#1} {#1} }
+\__cn_def_in:nn { r } { R1 }
+\__cn_def_in:nn { R } { R2 }
+\__cn_def_in:nn { g } { G2 }
+\__cn_def_in:nn { G } { G3 }
+\__cn_def_in:nn { m } { M1 }
+\__cn_def_in:nn { M } { M2 }
+\__cn_def_in:nn { d } { D1 }
+\__cn_def_in:nn { D } { D2 }
+\__cn_def_in:nn { n } { N2 }
+\__cn_def_in:nn { N } { N3 }
+
+\cs_new_protected:Npn \__cn_use_scheme:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        { case } { \__cn_scheme_case: }
+        { numbered } { \__cn_scheme_numbered: }
+        { plain } { \__cn_scheme_plain: }
+        { solfa } { \__cn_scheme_solfa: }
+        { Solfa } { \__cn_scheme_Solfa: }
+        { iast } { \__cn_scheme_solfa: }
+        { deva } { \__cn_scheme_deva: }
+        { telugu } { \__cn_scheme_telugu: }
+        { kannada } { \__cn_scheme_kannada: }
+        { tamil } { \__cn_scheme_tamil: }
+        { malayalam } { \__cn_scheme_malayalam: }
+        { bangla } { \__cn_scheme_bangla: }
+        { bengali } { \__cn_scheme_bangla: }
+        { grantha } { \__cn_scheme_grantha: }
+      }
+      { \msg_error:nnn { carnatic } { scheme } {#1} }
+  }
+
+\cs_new_protected:Npn \__cn_scheme_case:
+  {
+    \tl_clear:N \l__cn_scf_tl
+    \prop_set_from_keyval:Nn \l__cn_print_prop
+      {
+        S = S , R1 = r , R2 = R , R3 = g , G1 = R , G2 = g , G3 = G ,
+        M1 = m , M2 = M , P = P , D1 = d , D2 = D , D3 = n , N1 = D ,
+        N2 = n , N3 = N
+      }
+  }
+\cs_new_protected:Npn \__cn_scheme_plain:
+  {
+    \tl_clear:N \l__cn_scf_tl
+    \prop_set_from_keyval:Nn \l__cn_print_prop
+      {
+        S = S , R1 = R1 , R2 = R2 , R3 = R3 , G1 = G1 , G2 = G2 , G3 = G3 ,
+        M1 = M1 , M2 = M2 , P = P , D1 = D1 , D2 = D2 , D3 = D3 , N1 = N1 ,
+        N2 = N2 , N3 = N3
+      }
+  }
+\cs_new_protected:Npn \__cn_scheme_numbered:
+  {
+    \tl_clear:N \l__cn_scf_tl
+    \prop_set_from_keyval:Nn \l__cn_print_prop
+      {
+        S = S ,
+        R1 = { R \textsubscript {1} } , R2 = { R \textsubscript {2} } ,
+        R3 = { R \textsubscript {3} } ,
+        G1 = { G \textsubscript {1} } , G2 = { G \textsubscript {2} } ,
+        G3 = { G \textsubscript {3} } ,
+        M1 = { M \textsubscript {1} } , M2 = { M \textsubscript {2} } ,
+        P = P ,
+        D1 = { D \textsubscript {1} } , D2 = { D \textsubscript {2} } ,
+        D3 = { D \textsubscript {3} } ,
+        N1 = { N \textsubscript {1} } , N2 = { N \textsubscript {2} } ,
+        N3 = { N \textsubscript {3} }
+      }
+  }
+\cs_new_protected:Npn \__cn_scheme_solfa:
+  {
+    \tl_clear:N \l__cn_scf_tl
+    \prop_set_from_keyval:Nn \l__cn_print_prop
+      {
+        S = sa , R1 = ra , R2 = ri , R3 = ru , G1 = ga , G2 = gi , G3 = gu ,
+        M1 = ma , M2 = mi , P = pa , D1 = dha , D2 = dhi , D3 = dhu ,
+        N1 = na , N2 = ni , N3 = nu
+      }
+  }
+\cs_new_protected:Npn \__cn_scheme_Solfa:
+  {
+    \tl_clear:N \l__cn_scf_tl
+    \prop_set_from_keyval:Nn \l__cn_print_prop
+      {
+        S = Sa , R1 = Ra , R2 = Ri , R3 = Ru , G1 = Ga , G2 = Gi , G3 = Gu ,
+        M1 = Ma , M2 = Mi , P = Pa , D1 = Dha , D2 = Dhi , D3 = Dhu ,
+        N1 = Na , N2 = Ni , N3 = Nu
+      }
+  }
+
+% Indic scripts: consonant (+ vowel sign i / u for the variants)
+\cs_new_protected:Npn \__cn_scheme_indic:nnnnnnnnn #1#2#3#4#5#6#7#8#9
+  {
+    \sys_if_engine_pdftex:T
+      { \msg_error:nnn { carnatic } { script } { Indic } }
+    \sys_if_engine_pdftex:F
+      {
+        \tl_set:Ne \l__cn_tmpa_tl { \char_generate:nn {#8} { 12 } }
+        \tl_set:Ne \l__cn_tmpb_tl { \char_generate:nn {#9} { 12 } }
+        \tl_set:Ne \l__cn_tmpc_tl
+          {
+            S = \char_generate:nn {#1} { 12 } ,
+            R1 = \char_generate:nn {#2} { 12 } ,
+            R2 = \char_generate:nn {#2} { 12 } \exp_not:V \l__cn_tmpa_tl ,
+            R3 = \char_generate:nn {#2} { 12 } \exp_not:V \l__cn_tmpb_tl ,
+            G1 = \char_generate:nn {#3} { 12 } ,
+            G2 = \char_generate:nn {#3} { 12 } \exp_not:V \l__cn_tmpa_tl ,
+            G3 = \char_generate:nn {#3} { 12 } \exp_not:V \l__cn_tmpb_tl ,
+            M1 = \char_generate:nn {#4} { 12 } ,
+            M2 = \char_generate:nn {#4} { 12 } \exp_not:V \l__cn_tmpa_tl ,
+            P  = \char_generate:nn {#5} { 12 } ,
+            D1 = \char_generate:nn {#6} { 12 } ,
+            D2 = \char_generate:nn {#6} { 12 } \exp_not:V \l__cn_tmpa_tl ,
+            D3 = \char_generate:nn {#6} { 12 } \exp_not:V \l__cn_tmpb_tl ,
+            N1 = \char_generate:nn {#7} { 12 } ,
+            N2 = \char_generate:nn {#7} { 12 } \exp_not:V \l__cn_tmpa_tl ,
+            N3 = \char_generate:nn {#7} { 12 } \exp_not:V \l__cn_tmpb_tl
+          }
+        \exp_args:NNV \prop_set_from_keyval:Nn \l__cn_print_prop \l__cn_tmpc_tl
+      }
+  }
+\cs_new_protected:Npn \__cn_scheme_deva:
+  { \__cn_scheme_indic:nnnnnnnnn {"0938}{"0930}{"0917}{"092E}{"092A}{"0927}{"0928}{"093F}{"0941} \__cn_set_scf:N \cndevafont }
+\cs_new_protected:Npn \__cn_scheme_telugu:
+  { \__cn_scheme_indic:nnnnnnnnn {"0C38}{"0C30}{"0C17}{"0C2E}{"0C2A}{"0C27}{"0C28}{"0C3F}{"0C41} \__cn_set_scf:N \cntelugufont }
+\cs_new_protected:Npn \__cn_scheme_kannada:
+  { \__cn_scheme_indic:nnnnnnnnn {"0CB8}{"0CB0}{"0C97}{"0CAE}{"0CAA}{"0CA7}{"0CA8}{"0CBF}{"0CC1} \__cn_set_scf:N \cnkannadafont }
+\cs_new_protected:Npn \__cn_scheme_tamil:
+  { \__cn_scheme_indic:nnnnnnnnn {"0BB8}{"0BB0}{"0B95}{"0BAE}{"0BAA}{"0BA4}{"0BA8}{"0BBF}{"0BC1} \__cn_set_scf:N \cntamilfont }
+\cs_new_protected:Npn \__cn_scheme_malayalam:
+  { \__cn_scheme_indic:nnnnnnnnn {"0D38}{"0D30}{"0D17}{"0D2E}{"0D2A}{"0D27}{"0D28}{"0D3F}{"0D41} \__cn_set_scf:N \cnmalayalamfont }
+
+\cs_new_protected:Npn \__cn_scheme_bangla:
+  { \__cn_scheme_indic:nnnnnnnnn {"09B8}{"09B0}{"0997}{"09AE}{"09AA}{"09A7}{"09A8}{"09BF}{"09C1} \__cn_set_scf:N \cnbanglafont }
+\cs_new_protected:Npn \__cn_scheme_grantha:
+  { \__cn_scheme_indic:nnnnnnnnn {"11338}{"11330}{"11317}{"1132E}{"1132A}{"11327}{"11328}{"1133F}{"11341} \__cn_set_scf:N \cngranthafont }
+\cs_new_protected:Npn \__cn_set_scf:N #1
+  {
+    \cs_if_exist:NTF #1
+      { \tl_set:Nn \l__cn_scf_tl { #1 } }
+      { \tl_clear:N \l__cn_scf_tl }
+  }
+% font commands for the scripts, defined when fontspec is available
+\cs_new_protected:Npn \__cn_deffont:Nnn #1#2#3
+  {
+    \cs_if_exist:NF #1
+      {
+        \bool_set_false:N \l__cn_found_bool
+        \clist_map_inline:nn {#3}
+          {
+            \bool_if:NF \l__cn_found_bool
+              {
+                \IfFontExistsTF {##1}
+                  { \newfontfamily #1 {##1} [ Script = #2 ] \bool_set_true:N \l__cn_found_bool }
+                  { }
+              }
+          }
+      }
+  }
+\AtBeginDocument
+  {
+    \cs_if_exist:NT \newfontfamily
+      {
+        \__cn_deffont:Nnn \cndevafont { Devanagari }
+          { Shobhika , Noto~Serif~Devanagari , Noto~Sans~Devanagari , FreeSerif }
+        \__cn_deffont:Nnn \cnbanglafont { Bengali }
+          { Noto~Serif~Bengali , Noto~Sans~Bengali , FreeSerif , Lohit~Bengali }
+        \__cn_deffont:Nnn \cngranthafont { Grantha }
+          { Noto~Sans~Grantha , Noto~Serif~Grantha , Santakku }
+        \__cn_deffont:Nnn \cntamilfont { Tamil } { Noto~Serif~Tamil , Noto~Sans~Tamil , FreeSerif }
+        \__cn_deffont:Nnn \cntelugufont { Telugu } { Noto~Serif~Telugu , Noto~Sans~Telugu , FreeSerif }
+        \__cn_deffont:Nnn \cnkannadafont { Kannada } { Noto~Serif~Kannada , Noto~Sans~Kannada , FreeSerif }
+        \__cn_deffont:Nnn \cnmalayalamfont { Malayalam }
+          { Noto~Serif~Malayalam , Noto~Sans~Malayalam , FreeSerif }
+      }
+  }
+
+\__cn_scheme_case:
+
+% ====================================================================
+% 5.  Declared symbols (holds, rests, markers), bars, continuation text
+% ====================================================================
+\prop_new:N \l__cn_sym_prop
+\cs_generate_variant:Nn \prop_gput:Nnn { NVV }
+\cs_generate_variant:Nn \prop_put:Nnn { NVV , Nne }
+
+% \cndeclare{<char>}{<class>}{<weight>}{<glyph>}
+%   class  = hold | rest | symbol
+%   weight = duration in slots of the current speed (0 = does not count)
+\NewDocumentCommand \cndeclare { m m m m }
+  {
+    \tl_set:Ne \l__cn_key_tl { \tl_to_str:n {#1} }
+    \tl_set:Ne \l__cn_tmpa_tl
+      { { \tl_to_str:n {#2} } { \tl_to_str:n {#3} } { \exp_not:n {#4} } }
+    \prop_put:NVV \l__cn_sym_prop \l__cn_key_tl \l__cn_tmpa_tl
+  }
+\NewDocumentCommand \cnhold { m m m }   { \cndeclare {#1} { hold } {#3} {#2} }
+\NewDocumentCommand \cnrestsymbol { m m m } { \cndeclare {#1} { rest } {#3} {#2} }
+\NewDocumentCommand \cnsymbol { m m O{0} } { \cndeclare {#1} { symbol } {#3} {#2} }
+\NewDocumentCommand \cnundeclare { m }
+  {
+    \tl_set:Ne \l__cn_key_tl { \tl_to_str:n {#1} }
+    \prop_remove:NV \l__cn_sym_prop \l__cn_key_tl
+  }
+\cnhold { , } { , } { 1 }
+\cnhold { ; } { ; } { 2 }
+
+% bars
+\prop_new:N \l__cn_bar_prop
+\NewDocumentCommand \cndefinebar { m m }
+  { \prop_put:Nnn \l__cn_bar_prop {#1} {#2} }
+\cs_new_protected:Npn \cnbar
+  {
+    \vrule width \dim_eval:n { \l__cn_bw_tl }
+           height \dim_eval:n { \l__cn_bh_tl }
+           depth \dim_eval:n { \l__cn_bd_tl }
+  }
+\cs_new_protected:Npn \cndbar
+  { \cnbar \kern \dim_eval:n { \l__cn_brs_tl } \cnbar }
+\cs_new_protected:Npn \cndashbar
+  {
+    \group_begin:
+      \exp_args:NV \color \l__cn_glc_tl
+      \int_set:Nn \l__cn_tmpa_int
+        { \fp_eval:n { trunc ( \dim_to_fp:n { \l__cn_bh_tl + \l__cn_bd_tl }
+            / \dim_to_fp:n { \l__cn_gld_tl + \l__cn_glg_tl } , 0 ) } }
+      \raisebox { - \dim_eval:n { \l__cn_bd_tl } } [ \dim_eval:n { \l__cn_bh_tl } ] [ \dim_eval:n { \l__cn_bd_tl } ]
+        {
+          \vbox
+            {
+              \offinterlineskip
+              \prg_replicate:nn { \l__cn_tmpa_int }
+                {
+                  \hrule width \dim_eval:n { \l__cn_glw_tl } height \dim_eval:n { \l__cn_gld_tl } depth 0pt
+                  \kern \dim_eval:n { \l__cn_glg_tl }
+                }
+            }
+        }
+    \group_end:
+  }
+\cndefinebar { a } { \cnbar }
+\cndefinebar { g } { \cndashbar }
+\cndefinebar { d } { \cndbar }
+\cndefinebar { v } { \cndbar }
+
+% continuation text (P., A.P., ...)
+\prop_new:N \l__cn_cont_prop
+\NewDocumentCommand \cndefinecontinue { m m m }
+  { \prop_put:Nne \l__cn_cont_prop {#1} { { \exp_not:n {#2} } { \exp_not:n {#3} } } }
+\cs_generate_variant:Nn \prop_gput:Nnn { Nne }
+\cndefinecontinue { P }  { P. }    { Pallavi }
+\cndefinecontinue { A }  { A. }    { Anupallavi }
+\cndefinecontinue { C }  { C. }    { Charanam }
+\cndefinecontinue { AP } { A.P. }  { Anupallavi,~Pallavi }
+\cndefinecontinue { CP } { C.P. }  { Charanam,~Pallavi }
+
+% named sahitya line styles
+\prop_new:N \l__cn_sstyle_prop
+\NewDocumentCommand \cnsahityastyle { m m }
+  { \prop_put:Nnn \l__cn_sstyle_prop {#1} {#2} }
+
+% ====================================================================
+% 6.  Defaults
+% ====================================================================
+\keys_set:nn { carnatic }
+  {
+    tala = adi , jati = chatusra , gati = chatusra , ticks = 110880 ,
+    eduppu = sama , eduppu~beats = 0 ,
+    avartanas~per~line = 2 , justify = false , max~stretch = 1.2em , align = left , indent = 0pt ,
+    line~skip = 0.45em , above~skip = 0.5em , below~skip = 0.5em , first~bar = v ,
+    width = natural , akshara~width = 1.5em , cell~sep = 0.45em ,
+    avartana~sep = 0.45em , min~cell~width = 0.7em ,
+    squeeze = {0.1em, 0.2em, 0.3em, 0.4em} , squeeze~factor = 1.4 ,
+    blank~width = 0.7em ,
+    bar~sep = 0.12em , bar~width = 0.4pt , bar~rule~sep = 0.18em ,
+    bar~height = 0.78em , bar~depth = 0.24em ,
+    row~height = 0.95em , row~depth = 0.28em ,
+    underline~gap = 0.02em , underline~sep = 1.4pt , underline~thickness = 0.4pt ,
+    underline~trim = 0.05em , gamaka~sep = 0.05em , tier~sep = 0.12em ,
+    sahitya~gap = 0.15em , sahitya~height = 0.8em , sahitya~depth = 0.3em ,
+    syllable~gap = 0.3em ,
+    octave~up~char = {'} , octave~down~char = {.} , octave~style = dots ,
+    octave~up = 0.82em , octave~down = -0.32em , octave~dot = 0.13em ,
+    octave~dot~sep = 0.12em ,
+    sup~raise = 0.42em , sup~scale = 0.62 ,
+    svara~font = {} , sahitya~font = {} , symbol~font = {} , marker~font = {} ,
+    continue~font = {\footnotesize\itshape} ,
+    svara~align = left , sahitya~align = left , sahitya~overflow = expand ,
+    sahitya~hyphen = false , continue~form = short , strict = false ,
+    svara~scheme = case ,
+    repeat~bars = true , strict~lines = false , beats~per~line = 0 ,
+    podi~gap = 0pt , podi~sep = 0.03em , group~squeeze = 0.15em ,
+    group~line~color = {black!45} , group~line~dash = 0.22em , group~line~gap = 0.16em ,
+    group~line~width = 0.4pt , group~line~sep = 0.05em ,
+    sahitya~holds = blank , sahitya~skip~mark = {} , sahitya~fit = spread ,
+    ditto~mark = {\textendash\,\textquotedblright\,\textendash} , ditto~width = 4em ,
+    continue~brackets = true , continue~open = {(} , continue~close = {)} ,
+    anchor~font = {\footnotesize\itshape} , deco~sep = 0.35em ,
+    show~gati = false , gati~mark~font = {\scriptsize\bfseries} ,
+    svara~color = {} , sahitya~color = {} , highlight~pad = 0.12em , script~font = {}
+  }
+\tl_set:Nn \l__cn_restg_tl { -- }
+
+% ====================================================================
+% 7.  Gamaka marks (everything drawn above a span of svaras)
+% ====================================================================
+\prop_new:N \l__cn_gam_prop
+\prop_new:N \l__cn_gamcmd_prop
+\tl_new:N \l__cn_curgam_tl
+\tl_new:N \l__cn_gamrest_tl
+\tl_new:N \l__cn_tmpg_tl
+\tl_new:N \l__cn_path_tl
+\tl_new:N \l__cn_pw_tl
+\tl_new:N \l__cn_ph_tl
+\box_new:N \l__cn_gbox
+\box_new:N \l__cn_lbox
+\box_new:N \l__cn_dotbox
+\dim_new:N \l__cn_gw_dim
+\dim_new:N \l__cn_gh_dim
+\int_new:N \l__cn_n_int
+\fp_new:N \l__cn_fw_fp
+\fp_new:N \l__cn_fm_fp
+\fp_new:N \l__cn_fa_fp
+\fp_new:N \l__cn_fp_fp
+\fp_new:N \l__cn_ft_fp
+\fp_new:N \l__cn_fh_fp
+\fp_new:N \l__cn_fy_fp
+\fp_new:N \l__cn_fH_fp
+\fp_new:N \l__cn_fx_fp
+\fp_new:N \l__cn_fs_fp
+\fp_new:N \l__cn_fe_fp
+\fp_new:N \l__cn_fu_fp
+\fp_new:N \l__cn_fv_fp
+\clist_map_inline:nn
+  { type , amp , period , thick , height , margin , env , dir , label , text ,
+    glyph , stretch , shift , color , font , shape , bh }
+  { \tl_new:c { l__cn_g_#1_tl } }
+\bool_new:N \l__cn_g_bracket_bool
+\bool_new:N \l__cn_g_each_bool
+\tl_new:N \l__cn_g_ends_tl
+\bool_new:N \g__cn_overchain_bool
+\dim_new:N \l__cn_arch_dim
+\bool_new:N \l__cn_g_nat_bool
+\bool_new:N \l__cn_cutl_bool
+\bool_new:N \l__cn_cutr_bool
+\prop_new:N \l__cn_betw_prop
+\tl_new:N \l__cn_g_wd_tl
+\tl_new:N \l__cn_g_pts_tl
+\tl_new:N \l__cn_g_dsz_tl
+\tl_new:N \l__cn_g_loop_tl
+\fp_new:N \l__cn_fml_fp
+\fp_new:N \l__cn_fmr_fp
+\dim_new:N \l__cn_pdw_dim
+\dim_new:N \l__cn_pdh_dim
+\seq_new:N \l__cn_psubs_seq
+\seq_new:N \l__cn_ppts_seq
+\seq_new:N \l__cn_pxy_seq
+\int_new:N \l__cn_pni_int
+\int_new:N \l__cn_g_count_int
+
+\keys_define:nn { carnatic/gam }
+  {
+    like .code:n = \__cn_gam_apply:n {#1} ,
+    type .tl_set:N = \l__cn_g_type_tl ,
+    amplitude .tl_set:N = \l__cn_g_amp_tl ,
+    period .tl_set:N = \l__cn_g_period_tl ,
+    thickness .tl_set:N = \l__cn_g_thick_tl ,
+    height .tl_set:N = \l__cn_g_height_tl ,
+    margin .tl_set:N = \l__cn_g_margin_tl ,
+    envelope .tl_set:N = \l__cn_g_env_tl ,
+    dir .tl_set:N = \l__cn_g_dir_tl ,
+    label .tl_set:N = \l__cn_g_label_tl ,
+    text .tl_set:N = \l__cn_g_text_tl ,
+    bracket .bool_set:N = \l__cn_g_bracket_bool ,
+    bracket~height .tl_set:N = \l__cn_g_bh_tl ,
+    glyph .tl_set:N = \l__cn_g_glyph_tl ,
+    stretch .tl_set:N = \l__cn_g_stretch_tl ,
+    shift .tl_set:N = \l__cn_g_shift_tl ,
+    color .tl_set:N = \l__cn_g_color_tl ,
+    font .tl_set:N = \l__cn_g_font_tl ,
+    count .int_set:N = \l__cn_g_count_int ,
+    shape .tl_set:N = \l__cn_g_shape_tl ,
+    draw .code:n = \cs_set_protected:Npn \__cn_g_custom:n ##1 {#1} ,
+    each .bool_set:N = \l__cn_g_each_bool ,
+    natural .bool_set:N = \l__cn_g_nat_bool ,
+    width .tl_set:N = \l__cn_g_wd_tl ,
+    points .tl_set:N = \l__cn_g_pts_tl ,
+    dot~size .tl_set:N = \l__cn_g_dsz_tl ,
+    loop .tl_set:N = \l__cn_g_loop_tl ,
+  }
+\keys_define:nn { carnatic/gam } { ends .tl_set:N = \l__cn_g_ends_tl }  % edge | center
+\keys_define:nn { carnatic/gamdef }
+  {
+    command .code:n =
+      { \prop_put:NnV \l__cn_gamcmd_prop {#1} \l__cn_curgam_tl } ,
+    between .code:n =
+      { \prop_put:NVn \l__cn_betw_prop \l__cn_curgam_tl { 1 } } ,
+  }
+
+% \cndefinegamaka{name}{keys}.  Key `command=<cs name>' adds a short command
+% usable inside the notation:   \<cs name>[keys]{svaras}
+\NewDocumentCommand \cndefinegamaka { m m }
+  {
+    \tl_set:Nn \l__cn_curgam_tl {#1}
+    \tl_clear:N \l__cn_gamrest_tl
+    % register the shortcut under its own name, mapping to the mark name
+    \keys_set_known:nnN { carnatic/gamdef } {#2} \l__cn_gamrest_tl
+    \prop_put:NVV \l__cn_gam_prop \l__cn_curgam_tl \l__cn_gamrest_tl
+  }
+\cs_generate_variant:Nn \prop_put:Nnn { NnV }
+
+\cs_new_protected:Npn \__cn_gam_defaults:
+  {
+    \tl_set:Nn \l__cn_g_type_tl { wave }
+    \tl_set:Nn \l__cn_g_amp_tl { 0.15em }
+    \tl_set:Nn \l__cn_g_period_tl { 0.5em }
+    \tl_set:Nn \l__cn_g_thick_tl { 0.45pt }
+    \tl_set:Nn \l__cn_g_height_tl { 0.42em }
+    \tl_set:Nn \l__cn_g_margin_tl { 0.06em }
+    \tl_set:Nn \l__cn_g_env_tl { none }
+    \tl_set:Nn \l__cn_g_dir_tl { raise }
+    \tl_clear:N \l__cn_g_label_tl
+    \tl_clear:N \l__cn_g_text_tl
+    \bool_set_false:N \l__cn_g_bracket_bool
+    \tl_set:Nn \l__cn_g_bh_tl { 0.22em }
+    \tl_clear:N \l__cn_g_glyph_tl
+    \tl_set:Nn \l__cn_g_stretch_tl { center }
+    \tl_set:Nn \l__cn_g_shift_tl { 0pt }
+    \tl_clear:N \l__cn_g_color_tl
+    \tl_set:Nn \l__cn_g_font_tl { \scriptsize }
+    \int_set:Nn \l__cn_g_count_int { 1 }
+    \bool_set_false:N \l__cn_g_each_bool
+    \bool_set_false:N \l__cn_g_nat_bool
+    \tl_set:Nn \l__cn_g_wd_tl { 0.35em }
+    \tl_clear:N \l__cn_g_pts_tl
+    \tl_set:Nn \l__cn_g_dsz_tl { 0.14em }
+    \tl_set:Nn \l__cn_g_loop_tl { 0.11em }
+    \tl_set:Nn \l__cn_g_shape_tl { up }
+    \cs_set_protected:Npn \__cn_g_custom:n ##1 { }
+    \tl_set:Nn \l__cn_g_ends_tl { edge }
+  }
+
+\cs_new_protected:Npn \__cn_gam_apply:n #1
+  {
+    \prop_get:NnNTF \l__cn_gam_prop {#1} \l__cn_tmpg_tl
+      { \keys_set:nV { carnatic/gam } \l__cn_tmpg_tl }
+      { \msg_warning:nnn { carnatic } { no-gamaka } {#1} }
+  }
+
+% ---- helpers for pict2e output
+\cs_new_protected:Npn \__cn_picture:nn #1#2
+  {
+    % #1: width (dim), #2: height (dim);  path code in \l__cn_path_tl
+    \tl_set:Ne \l__cn_pw_tl { \dim_to_decimal_in_unit:nn {#1} { 1pt } }
+    \tl_set:Ne \l__cn_ph_tl { \dim_to_decimal_in_unit:nn {#2} { 1pt } }
+    \hbox_set:Nn \l__cn_gbox
+      {
+        \unitlength = 1pt
+        \linethickness { \l__cn_g_thick_tl }
+        \roundcap \roundjoin
+        \begin{picture} ( \l__cn_pw_tl , \l__cn_ph_tl )
+          \l__cn_path_tl
+        \end{picture}
+      }
+  }
+\cs_new_protected:Npn \__cn_pt:n #1 { \fp_to_decimal:n {#1} }
+
+% ---- wave (kampita, heavy oscillation, custom wavy ones)
+\cs_new_protected:Npn \__cn_draw_wave:
+  {
+    \fp_set:Nn \l__cn_fw_fp { \dim_to_fp:n { \l__cn_gw_dim } }
+    \fp_set:Nn \l__cn_fm_fp { \dim_to_fp:n { \l__cn_g_margin_tl } }
+    \fp_set_eq:NN \l__cn_fml_fp \l__cn_fm_fp
+    \fp_set_eq:NN \l__cn_fmr_fp \l__cn_fm_fp
+    \bool_if:NT \l__cn_cutl_bool { \fp_zero:N \l__cn_fml_fp }
+    \bool_if:NT \l__cn_cutr_bool { \fp_zero:N \l__cn_fmr_fp }
+    \fp_set:Nn \l__cn_fa_fp { \dim_to_fp:n { \l__cn_g_amp_tl } }
+    \fp_set:Nn \l__cn_fp_fp { \dim_to_fp:n { \l__cn_g_period_tl } }
+    \fp_set:Nn \l__cn_ft_fp { \dim_to_fp:n { \l__cn_g_thick_tl } }
+    \int_set:Nn \l__cn_n_int
+      { \fp_eval:n { max ( 1 ,
+          round ( ( \l__cn_fw_fp - \l__cn_fml_fp - \l__cn_fmr_fp ) / ( \l__cn_fp_fp / 2 ) , 0 ) ) } }
+    \fp_set:Nn \l__cn_fh_fp
+      { ( \l__cn_fw_fp - \l__cn_fml_fp - \l__cn_fmr_fp ) / \l__cn_n_int }
+    \fp_set:Nn \l__cn_fy_fp { \l__cn_fa_fp + \l__cn_ft_fp / 2 }
+    \fp_set:Nn \l__cn_fH_fp { 2 * \l__cn_fa_fp + \l__cn_ft_fp }
+    \tl_set:Ne \l__cn_path_tl
+      { \exp_not:N \moveto ( \__cn_pt:n { \l__cn_fml_fp } , \__cn_pt:n { \l__cn_fy_fp } ) }
+    \int_step_inline:nnnn { 0 } { 1 } { \l__cn_n_int - 1 } { \__cn_wave_seg:n {##1} }
+    \tl_put_right:Nn \l__cn_path_tl { \strokepath }
+    \__cn_picture:nn { \l__cn_gw_dim } { \fp_to_dim:n { \l__cn_fH_fp } }
+  }
+\cs_new_protected:Npn \__cn_wave_seg:n #1
+  {
+    \fp_set:Nn \l__cn_fx_fp { \l__cn_fml_fp + #1 * \l__cn_fh_fp }
+    \fp_set:Nn \l__cn_fs_fp { 1 - 2 * ( #1 - 2 * trunc ( #1 / 2 ) ) }
+    \fp_set:Nn \l__cn_fu_fp { ( #1 + 0.5 ) / \l__cn_n_int }
+    \str_case:VnF \l__cn_g_env_tl
+      {
+        { none }  { \fp_set:Nn \l__cn_fe_fp { 1 } }
+        { rise }  { \fp_set:Nn \l__cn_fe_fp { 0.3 + 0.7 * \l__cn_fu_fp } }
+        { fall }  { \fp_set:Nn \l__cn_fe_fp { 1 - 0.7 * \l__cn_fu_fp } }
+        { taper } { \fp_set:Nn \l__cn_fe_fp { 0.25 + 0.75 * sin ( pi * \l__cn_fu_fp ) } }
+      }
+      { \fp_set:Nn \l__cn_fe_fp { 1 } }
+    \fp_set:Nn \l__cn_fv_fp
+      { \l__cn_fy_fp + \l__cn_fs_fp * \l__cn_fe_fp * 4 / 3 * \l__cn_fa_fp }
+    \tl_put_right:Ne \l__cn_path_tl
+      {
+        \exp_not:N \curveto
+          ( \__cn_pt:n { \l__cn_fx_fp + 0.4244 * \l__cn_fh_fp } ,
+            \__cn_pt:n { \l__cn_fv_fp } )
+          ( \__cn_pt:n { \l__cn_fx_fp + 0.5756 * \l__cn_fh_fp } ,
+            \__cn_pt:n { \l__cn_fv_fp } )
+          ( \__cn_pt:n { \l__cn_fx_fp + \l__cn_fh_fp } ,
+            \__cn_pt:n { \l__cn_fy_fp } )
+      }
+  }
+
+% ---- wedge: slight rise / slight fall (curved "<" and ">")
+\cs_new_protected:Npn \__cn_draw_wedge:
+  {
+    \fp_set:Nn \l__cn_fw_fp { \dim_to_fp:n { \l__cn_gw_dim } }
+    \fp_set:Nn \l__cn_fm_fp { \dim_to_fp:n { \l__cn_g_margin_tl } }
+    \fp_set:Nn \l__cn_fa_fp { \dim_to_fp:n { \l__cn_g_height_tl } }   % full height
+    \fp_set:Nn \l__cn_ft_fp { \dim_to_fp:n { \l__cn_g_thick_tl } }
+    % apex xa, arm end xe
+    \str_if_eq:VnTF \l__cn_g_dir_tl { raise }
+      {
+        \fp_set:Nn \l__cn_fx_fp { \l__cn_fm_fp }
+        \fp_set:Nn \l__cn_fs_fp { \l__cn_fw_fp - \l__cn_fm_fp }
+      }
+      {
+        \fp_set:Nn \l__cn_fx_fp { \l__cn_fw_fp - \l__cn_fm_fp }
+        \fp_set:Nn \l__cn_fs_fp { \l__cn_fm_fp }
+      }
+    \fp_set:Nn \l__cn_fy_fp { \l__cn_fa_fp / 2 + \l__cn_ft_fp / 2 }     % apex y
+    \fp_set:Nn \l__cn_fh_fp { \l__cn_ft_fp / 2 }                         % bottom arm y
+    \fp_set:Nn \l__cn_fu_fp { \l__cn_fa_fp + \l__cn_ft_fp / 2 }          % top arm y
+    \fp_set:Nn \l__cn_fv_fp { \l__cn_fs_fp - \l__cn_fx_fp }              % dx apex->end
+    \tl_set:Ne \l__cn_path_tl
+      {
+        \exp_not:N \moveto ( \__cn_pt:n { \l__cn_fs_fp } , \__cn_pt:n { \l__cn_fu_fp } )
+        \exp_not:N \curveto
+          ( \__cn_pt:n { \l__cn_fs_fp - 0.45 * \l__cn_fv_fp } , \__cn_pt:n { \l__cn_fu_fp } )
+          ( \__cn_pt:n { \l__cn_fx_fp + 0.30 * \l__cn_fv_fp } ,
+            \__cn_pt:n { \l__cn_fy_fp + 0.28 * ( \l__cn_fu_fp - \l__cn_fy_fp ) } )
+          ( \__cn_pt:n { \l__cn_fx_fp } , \__cn_pt:n { \l__cn_fy_fp } )
+        \exp_not:N \curveto
+          ( \__cn_pt:n { \l__cn_fx_fp + 0.30 * \l__cn_fv_fp } ,
+            \__cn_pt:n { \l__cn_fy_fp - 0.28 * ( \l__cn_fy_fp - \l__cn_fh_fp ) } )
+          ( \__cn_pt:n { \l__cn_fs_fp - 0.45 * \l__cn_fv_fp } , \__cn_pt:n { \l__cn_fh_fp } )
+          ( \__cn_pt:n { \l__cn_fs_fp } , \__cn_pt:n { \l__cn_fh_fp } )
+        \exp_not:N \strokepath
+      }
+    \__cn_picture:nn { \l__cn_gw_dim } { \fp_to_dim:n { \l__cn_fa_fp + \l__cn_ft_fp } }
+  }
+
+% ---- arc: a stretched "arch" or "cup" over the span
+\cs_new_protected:Npn \__cn_draw_arc_simple:
+  {
+    \fp_set:Nn \l__cn_fw_fp { \dim_to_fp:n { \l__cn_gw_dim } }
+    \fp_set:Nn \l__cn_fm_fp { \dim_to_fp:n { \l__cn_g_margin_tl } }
+    \fp_set:Nn \l__cn_fa_fp { \dim_to_fp:n { \l__cn_g_height_tl } }
+    \fp_set:Nn \l__cn_ft_fp { \dim_to_fp:n { \l__cn_g_thick_tl } }
+    \str_if_eq:VnTF \l__cn_g_shape_tl { up }
+      {
+        \fp_set:Nn \l__cn_fy_fp { \l__cn_ft_fp / 2 }
+        \fp_set:Nn \l__cn_fv_fp { \l__cn_fy_fp + 4 / 3 * ( \l__cn_fa_fp - \l__cn_ft_fp ) }
+      }
+      {
+        \fp_set:Nn \l__cn_fy_fp { \l__cn_fa_fp - \l__cn_ft_fp / 2 }
+        \fp_set:Nn \l__cn_fv_fp { \l__cn_fy_fp - 4 / 3 * ( \l__cn_fa_fp - \l__cn_ft_fp ) }
+      }
+    \tl_set:Ne \l__cn_path_tl
+      {
+        \exp_not:N \moveto ( \__cn_pt:n { \l__cn_fm_fp } , \__cn_pt:n { \l__cn_fy_fp } )
+        \exp_not:N \curveto
+          ( \__cn_pt:n { \l__cn_fm_fp + 0.02 * \l__cn_fw_fp } , \__cn_pt:n { \l__cn_fv_fp } )
+          ( \__cn_pt:n { \l__cn_fw_fp - \l__cn_fm_fp - 0.02 * \l__cn_fw_fp } ,
+            \__cn_pt:n { \l__cn_fv_fp } )
+          ( \__cn_pt:n { \l__cn_fw_fp - \l__cn_fm_fp } , \__cn_pt:n { \l__cn_fy_fp } )
+        \exp_not:N \strokepath
+      }
+    \__cn_picture:nn { \l__cn_gw_dim } { \fp_to_dim:n { \l__cn_fa_fp } }
+  }
+
+% an arch that encloses other marks is taller and sits lower
+\cs_new_protected:Npn \__cn_draw_arc:
+  {
+    \bool_lazy_and:nnTF
+      { \int_compare_p:nNn { \l__cn_ch_int } > { 0 } }
+      { \str_if_eq_p:Vn \l__cn_g_shape_tl { up } }
+      {
+        \__cn_arcs:nn { 0/1 } { 0.75em }
+        \bool_if:NTF \g__cn_overchain_bool
+          { \__cn_drop:n { 0.45em } }
+          { \__cn_drop:n { 0.2em } }
+      }
+      { \__cn_draw_arc_simple: }
+    \bool_gset_false:N \g__cn_overchain_bool
+  }
+\cs_new_protected:Npn \__cn_drop:n #1
+  {
+    \hbox_set:Nn \l__cn_gbox
+      {
+        \raisebox { - \dim_eval:n {#1} }
+          [ \dim_eval:n { \box_ht:N \l__cn_gbox - #1 } ] [ 0pt ]
+          { \box_use:N \l__cn_gbox }
+      }
+  }
+
+% one or more round arches; #1 = from/to fractions of the width, #2 = height
+\cs_new_protected:Npn \__cn_arcs:nn #1#2
+  {
+    \dim_set:Nn \l__cn_arch_dim {#2}
+    \tl_clear:N \l__cn_path_tl
+    \clist_map_inline:nn {#1} { \__cn_one_arc:w ##1 \q_stop }
+    \__cn_picture:nn { \l__cn_gw_dim }
+      { \dim_eval:n { \l__cn_arch_dim + \l__cn_g_thick_tl } }
+  }
+\cs_new_protected:Npn \__cn_one_arc:w #1/#2 \q_stop
+  {
+    \tl_put_right:Ne \l__cn_path_tl
+      {
+        \exp_not:N \moveto ( \__cn_apx:n {#1} , 0.3 )
+        \exp_not:N \curveto
+          ( \__cn_apx:n { #1 + 0.15 * ( #2 - #1 ) } , \__cn_apy: )
+          ( \__cn_apx:n { #2 - 0.15 * ( #2 - #1 ) } , \__cn_apy: )
+          ( \__cn_apx:n {#2} , 0.3 )
+        \exp_not:N \strokepath
+      }
+  }
+\cs_new:Npn \__cn_apx:n #1 { \fp_to_decimal:n { (#1) * \dim_to_fp:n { \l__cn_gw_dim } } }
+\cs_new:Npn \__cn_apy: { \fp_to_decimal:n { 4 / 3 * \dim_to_fp:n { \l__cn_arch_dim } } }
+
+% two facing quarter curves, not joined (G M G, S G S ...)
+\cs_new_protected:Npn \__cn_mirror:n #1
+  {
+    \fp_set:Nn \l__cn_fw_fp { \dim_to_fp:n {#1} }
+    \fp_set:Nn \l__cn_fa_fp { \dim_to_fp:n { 0.42em } }
+    \fp_set:Nn \l__cn_fx_fp { \l__cn_fw_fp / 2 - \dim_to_fp:n { 0.12em } }
+    \fp_set:Nn \l__cn_fs_fp { \l__cn_fw_fp - \l__cn_fx_fp }
+    \tl_set:Ne \l__cn_path_tl
+      {
+        \exp_not:N \moveto ( 0 , 0.3 )
+        \exp_not:N \curveto
+          ( \__cn_pt:n { 0.55 * \l__cn_fx_fp } , 0.3 )
+          ( \__cn_pt:n { \l__cn_fx_fp } , \__cn_pt:n { 0.45 * \l__cn_fa_fp } )
+          ( \__cn_pt:n { \l__cn_fx_fp } , \__cn_pt:n { \l__cn_fa_fp } )
+        \exp_not:N \strokepath
+        \exp_not:N \moveto ( \__cn_pt:n { \l__cn_fs_fp } , \__cn_pt:n { \l__cn_fa_fp } )
+        \exp_not:N \curveto
+          ( \__cn_pt:n { \l__cn_fs_fp } , \__cn_pt:n { 0.45 * \l__cn_fa_fp } )
+          ( \__cn_pt:n { \l__cn_fw_fp - 0.55 * \l__cn_fx_fp } , 0.3 )
+          ( \__cn_pt:n { \l__cn_fw_fp } , 0.3 )
+        \exp_not:N \strokepath
+      }
+    \__cn_picture:nn {#1} { \fp_to_dim:n { \l__cn_fa_fp + 0.5 } }
+  }
+
+% ---- straight line (macron) over the span
+\cs_new_protected:Npn \__cn_draw_line:
+  {
+    \hbox_set_to_wd:Nnn \l__cn_gbox { \l__cn_gw_dim }
+      {
+        \bool_if:NF \l__cn_cutl_bool { \skip_horizontal:n { \l__cn_g_margin_tl } }
+        \hss
+        \vrule width \dim_eval:n { \l__cn_gw_dim - \l__cn_g_margin_tl * 2 }
+               height \dim_eval:n { \l__cn_g_thick_tl } depth 0pt
+        \hss
+        \bool_if:NF \l__cn_cutr_bool { \skip_horizontal:n { \l__cn_g_margin_tl } }
+      }
+  }
+
+% ---- dots over the span
+\cs_new_protected:Npn \__cn_dot_picture:
+  {
+    \tl_set:Ne \l__cn_tmpa_tl { \dim_to_decimal_in_unit:nn { \l__cn_odot_tl } { 1pt } }
+    \hbox_set:Nn \l__cn_dotbox
+      {
+        \unitlength = 1pt
+        \begin{picture} ( \l__cn_tmpa_tl , \l__cn_tmpa_tl )
+          \put ( \fp_eval:n { \l__cn_tmpa_tl / 2 } , \fp_eval:n { \l__cn_tmpa_tl / 2 } )
+            { \circle* { \l__cn_tmpa_tl } }
+        \end{picture}
+      }
+  }
+\cs_new_protected:Npn \__cn_draw_dot:
+  {
+    \__cn_dot_picture:
+    \hbox_set_to_wd:Nnn \l__cn_gbox { \l__cn_gw_dim }
+      {
+        \hss
+        \prg_replicate:nn { \l__cn_g_count_int }
+          { \hbox_set:Nn \l__cn_lbox { \copy \l__cn_dotbox \kern 0.3 \box_wd:N \l__cn_dotbox }
+            \box_use:N \l__cn_lbox }
+        \hss
+      }
+    \box_set_ht:Nn \l__cn_gbox { \box_ht:N \l__cn_dotbox }
+  }
+
+% ---- labels (gamam, tuplet numbers, ...) and podi svaras
+\cs_new_protected:Npn \__cn_draw_label:
+  {
+    \hbox_set:Nn \l__cn_lbox { \l__cn_g_font_tl \l__cn_g_label_tl }
+    \__cn_label_finish:
+  }
+\cs_new_protected:Npn \__cn_draw_podi:
+  {
+    \__cn_podi_conv:V \l__cn_g_text_tl
+    \hbox_set:Nn \l__cn_lbox { \l__cn_g_font_tl \l__cn_sf_tl \l__cn_podi_tl }
+    \__cn_label_finish:
+  }
+\cs_new_protected:Npn \__cn_label_finish:
+  {
+    \bool_if:NTF \l__cn_g_bracket_bool
+      {
+        \fp_set:Nn \l__cn_fw_fp { \dim_to_fp:n { \l__cn_gw_dim } }
+        \fp_set:Nn \l__cn_fm_fp { \dim_to_fp:n { \l__cn_g_margin_tl } }
+        \fp_set:Nn \l__cn_fa_fp { \dim_to_fp:n { \l__cn_g_bh_tl } }
+        \fp_set:Nn \l__cn_ft_fp { \dim_to_fp:n { \l__cn_g_thick_tl } }
+        \fp_set:Nn \l__cn_fy_fp { \dim_to_fp:n { \box_wd:N \l__cn_lbox } / 2 + 1.5 }
+        \fp_set:Nn \l__cn_fx_fp { \l__cn_fw_fp / 2 - \l__cn_fy_fp }   % end of left piece
+        \fp_set:Nn \l__cn_fs_fp { \l__cn_fw_fp / 2 + \l__cn_fy_fp }   % start of right piece
+        \fp_compare:nNnT { \l__cn_fx_fp } < { \l__cn_fm_fp }
+          {
+            \fp_set:Nn \l__cn_fx_fp { \l__cn_fm_fp }
+            \fp_set:Nn \l__cn_fs_fp { \l__cn_fw_fp - \l__cn_fm_fp }
+          }
+        \fp_set:Nn \l__cn_fy_fp { \l__cn_fa_fp + \l__cn_ft_fp / 2 }
+        \tl_set:Ne \l__cn_path_tl
+          {
+            \exp_not:N \moveto ( \__cn_pt:n { \l__cn_fm_fp } , \__cn_pt:n { \l__cn_ft_fp / 2 } )
+            \exp_not:N \lineto ( \__cn_pt:n { \l__cn_fm_fp } , \__cn_pt:n { \l__cn_fy_fp } )
+            \exp_not:N \lineto ( \__cn_pt:n { \l__cn_fx_fp } , \__cn_pt:n { \l__cn_fy_fp } )
+            \exp_not:N \strokepath
+            \exp_not:N \moveto ( \__cn_pt:n { \l__cn_fs_fp } , \__cn_pt:n { \l__cn_fy_fp } )
+            \exp_not:N \lineto ( \__cn_pt:n { \l__cn_fw_fp - \l__cn_fm_fp } , \__cn_pt:n { \l__cn_fy_fp } )
+            \exp_not:N \lineto ( \__cn_pt:n { \l__cn_fw_fp - \l__cn_fm_fp } , \__cn_pt:n { \l__cn_ft_fp / 2 } )
+            \exp_not:N \strokepath
+          }
+        \__cn_picture:nn { \l__cn_gw_dim } { \fp_to_dim:n { \l__cn_fy_fp + \l__cn_ft_fp / 2 } }
+        \dim_set:Nn \l__cn_tmpa_dim
+          { \fp_to_dim:n { \l__cn_fy_fp } - ( \box_ht:N \l__cn_lbox - \box_dp:N \l__cn_lbox ) / 2 }
+        \hbox_set_to_wd:Nnn \l__cn_tmpa_box { \l__cn_gw_dim }
+          {
+            \hbox_overlap_right:n { \box_use:N \l__cn_gbox }
+            \hss \raisebox { \l__cn_tmpa_dim } [ 0pt ] [ 0pt ] { \box_use:N \l__cn_lbox } \hss
+          }
+        \box_set_ht:Nn \l__cn_tmpa_box
+          { \fp_to_dim:n { \l__cn_fy_fp } + \box_ht:N \l__cn_lbox / 2 }
+        \box_set_dp:Nn \l__cn_tmpa_box { 0pt }
+        \box_set_eq_drop:NN \l__cn_gbox \l__cn_tmpa_box
+      }
+      {
+        \hbox_set_to_wd:Nnn \l__cn_gbox { \l__cn_gw_dim }
+          { \hss \box_use:N \l__cn_lbox \hss }
+      }
+  }
+
+% ---- arbitrary glyph, optionally stretched
+\cs_new_protected:Npn \__cn_draw_glyph:
+  {
+    \hbox_set:Nn \l__cn_lbox { \l__cn_g_font_tl \l__cn_g_glyph_tl }
+    \str_case:VnF \l__cn_g_stretch_tl
+      {
+        { center }
+          { \hbox_set_to_wd:Nnn \l__cn_gbox { \l__cn_gw_dim } { \hss \box_use:N \l__cn_lbox \hss } }
+        { scale }
+          {
+            \hbox_set:Nn \l__cn_gbox
+              {
+                \scalebox
+                  { \fp_eval:n { \dim_to_fp:n { \l__cn_gw_dim } / \dim_to_fp:n { \box_wd:N \l__cn_lbox } } }
+                  [ 1 ] { \box_use:N \l__cn_lbox }
+              }
+          }
+        { repeat }
+          {
+            \hbox_set_to_wd:Nnn \l__cn_gbox { \l__cn_gw_dim }
+              { \tex_xleaders:D \copy \l__cn_lbox \hfil }
+          }
+      }
+      { \hbox_set_to_wd:Nnn \l__cn_gbox { \l__cn_gw_dim } { \hss \box_use:N \l__cn_lbox \hss } }
+  }
+
+
+% ---- natural-size marks are centred in the span
+\cs_new_protected:Npn \__cn_nat_wrap:
+  {
+    \bool_if:NT \l__cn_g_nat_bool
+      {
+        \hbox_set_to_wd:Nnn \l__cn_gbox { \dim_max:nn { \l__cn_gw_dim } { \box_wd:N \l__cn_gbox } }
+          { \hss \box_use:N \l__cn_gbox \hss }
+      }
+  }
+\cs_new_protected:Npn \__cn_pd_setup:
+  {
+    \str_if_eq:VnT \l__cn_g_stretch_tl { span } { \bool_set_false:N \l__cn_g_nat_bool }
+    \bool_if:NTF \l__cn_g_nat_bool
+      { \dim_set:Nn \l__cn_pdw_dim { \l__cn_g_wd_tl } }
+      { \dim_set_eq:NN \l__cn_pdw_dim \l__cn_gw_dim }
+    \dim_set:Nn \l__cn_pdh_dim { \l__cn_g_height_tl }
+    \fp_set:Nn \l__cn_fw_fp { \dim_to_fp:n { \l__cn_pdw_dim } }
+    \fp_set:Nn \l__cn_fa_fp { \dim_to_fp:n { \l__cn_pdh_dim } }
+    \fp_set:Nn \l__cn_ft_fp { \dim_to_fp:n { \l__cn_g_thick_tl } }
+    \tl_clear:N \l__cn_path_tl
+  }
+
+% ---- poly: polylines given as  x,y;x,y;...|x,y;...  in unit coordinates
+\cs_new_protected:Npn \__cn_draw_poly:
+  {
+    \__cn_pd_setup:
+    \seq_set_split:NnV \l__cn_psubs_seq { | } \l__cn_g_pts_tl
+    \seq_map_inline:Nn \l__cn_psubs_seq { \__cn_poly_sub:n {##1} }
+    \__cn_picture:nn { \l__cn_pdw_dim } { \l__cn_pdh_dim }
+    \__cn_nat_wrap:
+  }
+\cs_new_protected:Npn \__cn_poly_sub:n #1
+  {
+    \seq_set_split:Nnn \l__cn_ppts_seq { ; } {#1}
+    \int_zero:N \l__cn_pni_int
+    \seq_map_inline:Nn \l__cn_ppts_seq
+      {
+        \int_incr:N \l__cn_pni_int
+        \int_compare:nNnTF { \l__cn_pni_int } = { 1 }
+          { \__cn_poly_pt:nN {##1} \moveto }
+          { \__cn_poly_pt:nN {##1} \lineto }
+      }
+    \tl_put_right:Nn \l__cn_path_tl { \strokepath }
+  }
+\cs_new_protected:Npn \__cn_poly_pt:nN #1#2
+  {
+    \seq_set_split:Nnn \l__cn_pxy_seq { , } {#1}
+    \tl_put_right:Ne \l__cn_path_tl
+      {
+        \exp_not:N #2
+          ( \fp_to_decimal:n { \seq_item:Nn \l__cn_pxy_seq { 1 } * ( \l__cn_fw_fp - \l__cn_ft_fp ) + \l__cn_ft_fp / 2 } ,
+            \fp_to_decimal:n { \seq_item:Nn \l__cn_pxy_seq { 2 } * ( \l__cn_fa_fp - \l__cn_ft_fp ) + \l__cn_ft_fp / 2 } )
+      }
+  }
+
+% ---- dots at given unit positions (sphurita, pratyaghata, ...)
+\cs_new_protected:Npn \__cn_draw_dots:
+  {
+    \__cn_pd_setup:
+    \fp_set:Nn \l__cn_fx_fp { \dim_to_fp:n { \l__cn_g_dsz_tl } }
+    \seq_set_split:NnV \l__cn_ppts_seq { ; } \l__cn_g_pts_tl
+    \seq_map_inline:Nn \l__cn_ppts_seq
+      {
+        \seq_set_split:Nnn \l__cn_pxy_seq { , } {##1}
+        \tl_put_right:Ne \l__cn_path_tl
+          {
+            \exp_not:N \put
+              ( \fp_to_decimal:n { \seq_item:Nn \l__cn_pxy_seq { 1 } * ( \l__cn_fw_fp - \l__cn_fx_fp ) + \l__cn_fx_fp / 2 } ,
+                \fp_to_decimal:n { \seq_item:Nn \l__cn_pxy_seq { 2 } * ( \l__cn_fa_fp - \l__cn_fx_fp ) + \l__cn_fx_fp / 2 } )
+              { \exp_not:N \circle * { \fp_to_decimal:n { \l__cn_fx_fp } } }
+          }
+      }
+    \__cn_picture:nn { \l__cn_pdw_dim } { \l__cn_pdh_dim }
+    \__cn_nat_wrap:
+  }
+
+% ---- quarter arc (the curved strokes for slight raising / lowering)
+\cs_new_protected:Npn \__cn_draw_qarc:
+  {
+    \__cn_pd_setup:
+    \fp_set:Nn \l__cn_fx_fp { \l__cn_ft_fp / 2 }
+    \fp_set:Nn \l__cn_fy_fp { \l__cn_fw_fp - \l__cn_ft_fp }
+    \fp_set:Nn \l__cn_fh_fp { \l__cn_fa_fp - \l__cn_ft_fp }
+    \str_if_eq:VnTF \l__cn_g_dir_tl { raise }
+      {
+        \tl_put_right:Ne \l__cn_path_tl
+          {
+            \exp_not:N \moveto ( \__cn_pt:n { \l__cn_fx_fp } , \__cn_pt:n { \l__cn_fx_fp } )
+            \exp_not:N \curveto
+              ( \__cn_pt:n { \l__cn_fx_fp + 0.5523 * \l__cn_fy_fp } , \__cn_pt:n { \l__cn_fx_fp } )
+              ( \__cn_pt:n { \l__cn_fx_fp + \l__cn_fy_fp } , \__cn_pt:n { \l__cn_fx_fp + 0.4477 * \l__cn_fh_fp } )
+              ( \__cn_pt:n { \l__cn_fx_fp + \l__cn_fy_fp } , \__cn_pt:n { \l__cn_fx_fp + \l__cn_fh_fp } )
+            \exp_not:N \strokepath
+          }
+      }
+      {
+        \tl_put_right:Ne \l__cn_path_tl
+          {
+            \exp_not:N \moveto ( \__cn_pt:n { \l__cn_fx_fp } , \__cn_pt:n { \l__cn_fx_fp + \l__cn_fh_fp } )
+            \exp_not:N \curveto
+              ( \__cn_pt:n { \l__cn_fx_fp } , \__cn_pt:n { \l__cn_fx_fp + 0.4477 * \l__cn_fh_fp } )
+              ( \__cn_pt:n { \l__cn_fx_fp + 0.4477 * \l__cn_fy_fp } , \__cn_pt:n { \l__cn_fx_fp } )
+              ( \__cn_pt:n { \l__cn_fx_fp + \l__cn_fy_fp } , \__cn_pt:n { \l__cn_fx_fp } )
+            \exp_not:N \strokepath
+          }
+      }
+    \__cn_picture:nn { \l__cn_pdw_dim } { \l__cn_pdh_dim }
+    \__cn_nat_wrap:
+  }
+
+% ---- coil (a coiled spring) over the span
+\cs_new_protected:Npn \__cn_draw_coil:
+  {
+    \fp_set:Nn \l__cn_fw_fp { \dim_to_fp:n { \l__cn_gw_dim } }
+    \fp_set:Nn \l__cn_fm_fp { \dim_to_fp:n { \l__cn_g_margin_tl } }
+    \fp_set_eq:NN \l__cn_fml_fp \l__cn_fm_fp
+    \fp_set_eq:NN \l__cn_fmr_fp \l__cn_fm_fp
+    \bool_if:NT \l__cn_cutl_bool { \fp_zero:N \l__cn_fml_fp }
+    \bool_if:NT \l__cn_cutr_bool { \fp_zero:N \l__cn_fmr_fp }
+    \fp_set:Nn \l__cn_fa_fp { \dim_to_fp:n { \l__cn_g_amp_tl } }
+    \fp_set:Nn \l__cn_fp_fp { \dim_to_fp:n { \l__cn_g_period_tl } }
+    \fp_set:Nn \l__cn_ft_fp { \dim_to_fp:n { \l__cn_g_thick_tl } }
+    \fp_set:Nn \l__cn_fs_fp { \dim_to_fp:n { \l__cn_g_loop_tl } }
+    \int_set:Nn \l__cn_n_int
+      { \fp_eval:n { max ( 1 , round ( ( \l__cn_fw_fp - \l__cn_fml_fp - \l__cn_fmr_fp - 2 * \l__cn_fs_fp ) / \l__cn_fp_fp , 0 ) ) } }
+    \fp_set:Nn \l__cn_fh_fp
+      { ( \l__cn_fw_fp - \l__cn_fml_fp - \l__cn_fmr_fp - 2 * \l__cn_fs_fp ) / \l__cn_n_int }
+    \fp_set:Nn \l__cn_fy_fp { \l__cn_fa_fp + \l__cn_ft_fp / 2 }
+    \tl_set:Ne \l__cn_path_tl
+      {
+        \exp_not:N \moveto
+          ( \__cn_pt:n { \l__cn_fml_fp + \l__cn_fs_fp } , \__cn_pt:n { \l__cn_fy_fp - \l__cn_fa_fp } )
+      }
+    \int_step_inline:nnnn { 1 } { 1 } { 16 * \l__cn_n_int }
+      {
+        \fp_set:Nn \l__cn_fx_fp { 2 * pi * ##1 / 16 }
+        \tl_put_right:Ne \l__cn_path_tl
+          {
+            \exp_not:N \lineto
+              ( \__cn_pt:n { \l__cn_fml_fp + \l__cn_fs_fp + \l__cn_fh_fp * \l__cn_fx_fp / ( 2 * pi ) - \l__cn_fs_fp * sin ( \l__cn_fx_fp ) } ,
+                \__cn_pt:n { \l__cn_fy_fp - \l__cn_fa_fp * cos ( \l__cn_fx_fp ) } )
+          }
+      }
+    \tl_put_right:Nn \l__cn_path_tl { \strokepath }
+    \__cn_picture:nn { \l__cn_gw_dim } { \fp_to_dim:n { 2 * \l__cn_fa_fp + \l__cn_ft_fp } }
+  }
+
+% ---- dispatcher: draw the mark #1 (+ keys #2) over width \l__cn_gw_dim
+\cs_new_protected:Npn \__cn_draw_gam:nn #1#2
+  {
+    \__cn_gam_defaults:
+    \__cn_gam_apply:n {#1}
+    \keys_set:nn { carnatic/gam } {#2}
+    \str_case:VnF \l__cn_g_type_tl
+      {
+        { wave }  { \__cn_draw_wave: }
+        { wedge } { \__cn_draw_wedge: }
+        { arc }   { \__cn_draw_arc: }
+        { line }  { \__cn_draw_line: }
+        { dot }   { \__cn_draw_dot: }
+        { label } { \__cn_draw_label: }
+        { podi }  { \__cn_draw_podi: }
+        { glyph } { \__cn_draw_glyph: }
+        { poly }  { \__cn_draw_poly: }
+        { dots }  { \__cn_draw_dots: }
+        { qarc }  { \__cn_draw_qarc: }
+        { coil }  { \__cn_draw_coil: }
+        { custom }
+          { \hbox_set:Nn \l__cn_gbox { \__cn_g_custom:n { \dim_use:N \l__cn_gw_dim } } }
+      }
+      {
+        \msg_warning:nnV { carnatic } { gamaka-type } \l__cn_g_type_tl
+        \hbox_set:Nn \l__cn_gbox { }
+      }
+    \box_set_dp:Nn \l__cn_gbox { 0pt }
+    \dim_compare:nNnF { \dim_eval:n { \l__cn_g_shift_tl } } = { 0pt }
+      { \hbox_set:Nn \l__cn_gbox { \raisebox { \l__cn_g_shift_tl } { \box_use:N \l__cn_gbox } } }
+    \tl_if_empty:NF \l__cn_g_color_tl
+      { \hbox_set:Nn \l__cn_gbox { \exp_args:NV \color \l__cn_g_color_tl \box_use:N \l__cn_gbox } }
+  }
+
+% ---- built-in marks (shapes only; rename or redefine freely)
+\cndefinegamaka { wave }     { type = wave }
+\cndefinegamaka { kampita }  { type = wave , amplitude = 0.11em , period = 0.34em }
+\cndefinegamaka { heavy }    { type = wave , amplitude = 0.27em , period = 0.72em , thickness = 0.8pt }
+\cndefinegamaka { andola }   { like = heavy }
+\cndefinegamaka { squiggle } { type = wave , envelope = taper , amplitude = 0.2em ,
+                               period = 0.44em , thickness = 0.55pt }
+\cndefinegamaka { wedgeup }  { type = wedge , dir = raise }
+\cndefinegamaka { wedgedown }{ type = wedge , dir = lower }
+\cndefinegamaka { raise }    { type = qarc , dir = raise , natural = true , width = 0.3em ,
+                               height = 0.42em , thickness = 0.5pt }
+\cndefinegamaka { lower }    { type = qarc , dir = lower , natural = true , width = 0.3em ,
+                               height = 0.42em , thickness = 0.5pt }
+% ---- the SSP signs (single-note marks are repeated over every note of the span)
+\cndefinegamaka { sphurita }    { type = dots , points = {0.5,1;0,0;1,0} , natural = true ,
+                                   each = true , width = 0.36em , height = 0.34em ,
+                                   dot~size = 0.11em }
+\cndefinegamaka { pratyaghata } { type = dots , points = {0,1;1,1;0.5,0} , natural = true ,
+                                   each = true , width = 0.36em , height = 0.34em ,
+                                   dot~size = 0.11em }
+\cndefinegamaka { nokku }       { type = poly , points = {0,1;0.25,0;0.5,0.62;0.75,0;1,1} ,
+                                   natural = true , each = true , width = 0.5em ,
+                                   height = 0.3em , thickness = 0.8pt }
+\cndefinegamaka { ravai }       { type = poly , points = {0,0;0.5,1;1,0} , natural = true ,
+                                   each = true , width = 0.34em , height = 0.34em ,
+                                   thickness = 0.5pt }
+\cndefinegamaka { khandimpu }   { type = poly , points = {0,0.45;0.33,0;1,1} , natural = true ,
+                                   each = true , width = 0.36em , height = 0.36em ,
+                                   thickness = 0.7pt }
+\cndefinegamaka { vali }        { like = arch }
+\cndefinegamaka { odukkal }     { type = poly , points = {0,0;1,1|0,1;1,0} , natural = true ,
+                                   each = true , width = 0.3em , height = 0.3em ,
+                                   thickness = 0.5pt }
+\cndefinegamaka { orikai }      { type = poly , points = {0,1;0.5,0.5;1,1|0.5,0.5;0.5,0} ,
+                                   natural = true , each = true , width = 0.36em ,
+                                   height = 0.4em , thickness = 0.5pt }
+\cndefinegamaka { etrajaru }    { type = poly , points = {0,0;1,1} , natural = true ,
+                                   between = true , width = 0.36em , height = 0.68em ,
+                                   thickness = 0.055em , command = etrajaru }
+\cndefinegamaka { irakkajaru }  { type = poly , points = {0,1;1,0} , natural = true ,
+                                   between = true , width = 0.36em , height = 0.68em ,
+                                   thickness = 0.055em , command = irakkajaru }
+\cndefinegamaka { coil }        { type = coil , amplitude = 0.15em , period = 0.34em ,
+                                   loop = 0.11em , thickness = 0.45pt }
+\cndefinegamaka { arch }      { type = arc , shape = up , ends = center , margin = 0pt }
+\cndefinegamaka { cup }      { type = arc , shape = down }
+\cndefinegamaka { macron }   { type = line , thickness = 0.5pt }
+\cndefinegamaka { dot }      { type = dot }
+\cndefinegamaka { ddot }     { type = dot , count = 2 }
+\cndefinegamaka { gamam }    { type = label , label = {gam} , font = {\scriptsize\itshape} }
+\cndefinegamaka { podi }     { type = podi }
+\cndefinegamaka { tuplet }   { type = label , bracket = true , font = {\scriptsize} }
+% ---- facing curves, linked arches (arch around chain: N D N S), crossing arches
+\cndefinegamaka { mirror }    { type = custom , ends = center , thickness = 0.5pt ,
+                                draw = { \__cn_mirror:n {#1} \box_use:N \l__cn_gbox } }
+\cndefinegamaka { chain }     { type = custom , ends = center ,
+                                draw = { \__cn_arcs:nn { 0/0.37 , 0.32/0.68 , 0.63/1 } { 0.3em }
+                                         \box_use:N \l__cn_gbox
+                                         \bool_gset_true:N \g__cn_overchain_bool } }
+\cndefinegamaka { interlock } { type = custom , ends = center ,
+                                draw = { \__cn_arcs:nn { 0/0.667 , 0.333/1 } { 0.45em }
+                                         \box_use:N \l__cn_gbox } }
+
+% ---- podi svaras: convert svara names to their printed form
+\tl_new:N \l__cn_podi_tl
+\tl_new:N \l__cn_pname_tl
+\str_new:N \l__cn_chrb_str
+\cs_new_protected:Npn \__cn_podi_conv:n #1
+  {
+    \tl_clear:N \l__cn_podi_tl
+    \tl_clear:N \l__cn_pname_tl
+    \tl_map_inline:nn {#1} { \__cn_podi_token:n {##1} }
+    \__cn_podi_flush:
+  }
+\cs_generate_variant:Nn \__cn_podi_conv:n { V }
+\cs_new_protected:Npn \__cn_podi_token:n #1
+  {
+    \tl_if_single_token:nTF {#1}
+      { \__cn_podi_tok:N #1 }
+      { \__cn_podi_flush: \tl_put_right:Nn \l__cn_podi_tl { {#1} } }
+  }
+\cs_new_protected:Npn \__cn_podi_tok:N #1
+  {
+    \token_if_cs:NTF #1
+      { \__cn_podi_flush: \tl_put_right:Nn \l__cn_podi_tl {#1} }
+      {
+        \str_set:Ne \l__cn_chrb_str { \token_to_str:N #1 }
+        \__cn_if_digit:NTF #1
+          {
+            \tl_if_empty:NTF \l__cn_pname_tl
+              { \tl_put_right:Nn \l__cn_podi_tl {#1} }
+              { \tl_put_right:NV \l__cn_pname_tl \l__cn_chrb_str }
+          }
+          {
+            \prop_if_in:NVTF \l__cn_start_prop \l__cn_chrb_str
+              { \__cn_podi_flush: \tl_set_eq:NN \l__cn_pname_tl \l__cn_chrb_str }
+              { \__cn_podi_flush: \tl_put_right:Nn \l__cn_podi_tl {#1} }
+          }
+      }
+  }
+\cs_new_protected:Npn \__cn_podi_flush:
+  {
+    \tl_if_empty:NF \l__cn_pname_tl
+      {
+        \prop_get:NVNTF \l__cn_in_prop \l__cn_pname_tl \l__cn_tmpa_tl
+          {
+            \prop_get:NVNF \l__cn_print_prop \l__cn_tmpa_tl \l__cn_tmpb_tl
+              { \tl_set_eq:NN \l__cn_tmpb_tl \l__cn_tmpa_tl }
+            \tl_put_right:NV \l__cn_podi_tl \l__cn_tmpb_tl
+          }
+          { \msg_warning:nnV { carnatic } { unknown-svara } \l__cn_pname_tl }
+        \tl_clear:N \l__cn_pname_tl
+      }
+  }
+\prg_new_conditional:Npnn \__cn_if_digit:N #1 { T , F , TF }
+  {
+    \int_compare:nTF { 48 <= ` #1 <= 57 }
+      { \prg_return_true: } { \prg_return_false: }
+  }
+
+% ====================================================================
+% 8.  The notation parser
+%     Reads the body of the environment token by token and produces
+%     "items" which are later laid out.  Every handler ends by calling
+%     \__cn_loop: itself.
+% ====================================================================
+% ---- global parse state
+\int_new:N \g__cn_pos_int
+\int_new:N \g__cn_next_int
+\int_new:N \g__cn_av_int
+\int_new:N \g__cn_cell_int
+\int_new:N \g__cn_pass_int
+\int_new:N \g__cn_lastid_int
+\int_new:N \g__cn_inline_int
+\int_new:N \g__cn_pend_oct_int
+\bool_new:N \g__cn_passclosed_bool
+\bool_new:N \g__cn_pend_bool
+\bool_new:N \g__cn_lastcell_bool
+\tl_new:N \g__cn_pendbar_tl
+\tl_new:N \g__cn_seg_tl
+\tl_new:N \g__cn_pend_name_tl
+\tl_new:N \g__cn_pend_pre_tl
+\tl_new:N \g__cn_pend_post_tl
+\tl_new:N \g__cn_prepre_tl
+\seq_new:N \g__cn_segs_seq
+\prop_new:N \g__cn_syl_prop
+\prop_new:N \g__cn_sty_prop
+\prop_new:N \g__cn_nlines_prop
+\prop_new:N \g__cn_kind_prop
+\prop_new:N \g__cn_pstart_prop
+\int_new:N \g__cn_base_int
+\int_new:N \g__cn_defbase_int
+\int_new:N \l__cn_unum_int
+\int_new:N \l__cn_uden_int
+\cs_new:Npn \__cn_unit: { \int_eval:n { \g__cn_base_int * \l__cn_unum_int / \l__cn_uden_int } }
+\int_new:N \g__cn_barid_int
+\int_new:N \g__cn_linecount_int
+\prop_new:N \g__cn_barL_prop
+\prop_new:N \g__cn_barR_prop
+\prop_new:N \g__cn_pflag_prop
+\prop_new:N \g__cn_hl_prop
+\prop_new:N \g__cn_grp_prop
+\prop_new:N \g__cn_grpsq_prop
+\seq_new:N \g__cn_fn_seq
+\tl_new:N \g__cn_pendL_tl
+\tl_new:N \g__cn_pendR_tl
+\tl_new:N \g__cn_firstL_tl
+\tl_new:N \g__cn_pendmark_tl
+\tl_new:N \g__cn_prevbar_tl
+\tl_new:N \l__cn_each_name_tl
+\tl_new:N \l__cn_each_keys_tl
+\tl_new:N \l__cn_hlsv_tl
+\tl_new:N \l__cn_hlsy_tl
+\tl_new:N \l__cn_pr_tl
+\tl_new:N \l__cn_pm_tl
+\int_new:N \l__cn_fl_int
+\int_new:N \g__cn_grpid_int
+\int_new:N \l__cn_grp_int
+\bool_new:N \g__cn_hidel_bool
+\cs_generate_variant:Nn \seq_gput_right:Nn { Ne }
+\cs_generate_variant:Nn \seq_put_right:Nn { Ne }
+\int_new:N \l__cn_lev_int
+\int_new:N \l__cn_edu_int
+\tl_const:Nn \c__cn_break_tl { \__cn_i_breakmark: }
+\cs_new_protected:Npn \__cn_i_breakmark: { }
+
+\cs_generate_variant:Nn \prop_gput:Nnn { Nee }
+\cs_new_protected:Npn \__cn_item:n #1 { \tl_gput_right:Nn \g__cn_seg_tl { {#1} } }
+\cs_generate_variant:Nn \__cn_item:n { e }
+
+\cs_new_protected:Npn \__cn_init:
+  {
+    \__cn_setup_tala:
+    \int_compare:nNnF { \l__cn_ticks_int / \l__cn_spa_int * \l__cn_spa_int } = { \l__cn_ticks_int }
+      { \msg_error:nn { carnatic } { unit } }
+    \int_gset:Nn \g__cn_base_int { \l__cn_ticks_int / \l__cn_spa_int }
+    \int_gset_eq:NN \g__cn_defbase_int \g__cn_base_int
+    \int_set:Nn \l__cn_unum_int { 1 }
+    \int_set:Nn \l__cn_uden_int { 1 }
+    \int_zero:N \l__cn_lev_int
+    \int_gzero:N \g__cn_barid_int
+    \int_gzero:N \g__cn_linecount_int
+    \int_gzero:N \g__cn_grpid_int
+    \int_zero:N \l__cn_grp_int
+    \prop_gclear:N \g__cn_barL_prop
+    \prop_gclear:N \g__cn_barR_prop
+    \prop_gclear:N \g__cn_pflag_prop
+    \prop_gclear:N \g__cn_hl_prop
+    \prop_gclear:N \g__cn_grp_prop
+    \prop_gclear:N \g__cn_grpsq_prop
+    \seq_gclear:N \g__cn_fn_seq
+    \tl_gclear:N \g__cn_pendL_tl
+    \tl_gclear:N \g__cn_pendR_tl
+    \tl_gclear:N \g__cn_firstL_tl
+    \tl_gclear:N \g__cn_pendmark_tl
+    \tl_gclear:N \g__cn_prevbar_tl
+    \bool_gset_false:N \g__cn_hidel_bool
+    \int_gzero:N \g__cn_cell_int
+    \int_gzero:N \g__cn_pass_int
+    \int_gzero:N \g__cn_av_int
+    \int_gzero:N \g__cn_pos_int
+    \int_gset:Nn \g__cn_next_int { 1 }
+    \int_gzero:N \g__cn_lastid_int
+    \int_gzero:N \g__cn_inline_int
+    \int_gzero:N \g__cn_pend_oct_int
+    \bool_gset_true:N \g__cn_passclosed_bool
+    \bool_gset_false:N \g__cn_pend_bool
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \tl_gclear:N \g__cn_pendbar_tl
+    \tl_gclear:N \g__cn_seg_tl
+    \tl_gclear:N \g__cn_pend_pre_tl
+    \tl_gclear:N \g__cn_pend_post_tl
+    \tl_gclear:N \g__cn_prepre_tl
+    \seq_gclear:N \g__cn_segs_seq
+    \prop_gclear:N \g__cn_syl_prop
+    \prop_gclear:N \g__cn_sty_prop
+    \prop_gclear:N \g__cn_nlines_prop
+    \prop_gclear:N \g__cn_kind_prop
+    \prop_gclear:N \g__cn_pstart_prop
+    \__cn_init_gati:
+    \__cn_init_eduppu:
+  }
+
+% ---- eduppu (where the composition starts relative to sama)
+\cs_new_protected:Npn \__cn_init_eduppu:
+  {
+    \str_case:VnF \l__cn_eduppu_tl
+      {
+        { sama }    { \int_zero:N \l__cn_edu_int }
+        { atita }   { \int_set:Nn \l__cn_edu_int { - \l__cn_ticks_int * \l__cn_eduppubeats_tl } }
+        { anagata } { \int_set:Nn \l__cn_edu_int { \l__cn_ticks_int * \l__cn_eduppubeats_tl } }
+      }
+      { \int_set:Nn \l__cn_edu_int { \l__cn_ticks_int * \l__cn_eduppu_tl } }
+    \int_compare:nNnT { \l__cn_edu_int } < { 0 }
+      {
+        \tl_gput_right:Nn \g__cn_seg_tl { \__cn_i_pickup: }
+        \int_gset:Nn \g__cn_pos_int { \l__cn_alen_int + \l__cn_edu_int }
+        \__cn_skip_angas:
+      }
+    \int_compare:nNnT { \l__cn_edu_int } > { 0 }
+      { \__cn_emit_nf:nnn { b } { } { \int_use:N \l__cn_edu_int } }
+  }
+
+% ---- bars and position
+\cs_new_protected:Npn \__cn_advance:n #1
+  { \int_gadd:Nn \g__cn_pos_int {#1} \__cn_fix_pos: }
+
+\tl_new:N \l__cn_msga_tl
+\tl_new:N \l__cn_msgb_tl
+\cs_generate_variant:Nn \msg_warning:nnnn { nnVV }
+\cs_generate_variant:Nn \msg_warning:nnnnn { nnnVV }
+\cs_generate_variant:Nn \msg_error:nnnnn { nnnVV }
+\cs_new_protected:Npn \__cn_set_msg_pos:
+  {
+    \tl_set:Ne \l__cn_msga_tl { \int_eval:n { \g__cn_av_int + 1 } }
+    \tl_set:Ne \l__cn_msgb_tl { \fp_eval:n { round ( \g__cn_pos_int / \l__cn_ticks_int , 3 ) } }
+  }
+\cs_new_protected:Npn \__cn_warn_cross:
+  {
+    \__cn_set_msg_pos:
+    \msg_warning:nnVV { carnatic } { cross } \l__cn_msga_tl \l__cn_msgb_tl
+  }
+
+\cs_new:Npn \__cn_gati_num:
+  { \int_compare:nNnTF { \l__cn_gspa_int } = { 1 } { 4 } { \int_use:N \l__cn_gspa_int } }
+\cs_new_protected:Npn \__cn_apply_gati:
+  {
+    \bool_if:NT \l__cn_anygati_bool
+      {
+        \tl_set:Ne \l__cn_tmpa_tl { \seq_item:Nn \l__cn_gatis_seq { \g__cn_next_int } }
+        \tl_if_empty:NTF \l__cn_tmpa_tl
+          { \int_gset_eq:NN \g__cn_base_int \g__cn_defbase_int }
+          {
+            \exp_args:NV \__cn_gati_spa:n \l__cn_tmpa_tl
+            \int_gset:Nn \g__cn_base_int { \l__cn_ticks_int / \l__cn_gspa_int }
+            \bool_if:NT \l__cn_showg_bool
+              { \tl_gset:Ne \g__cn_pendmark_tl { \exp_not:V \l__cn_gmf_tl \__cn_gati_num: } }
+          }
+      }
+  }
+\cs_new_protected:Npn \__cn_fix_pos:
+  {
+    \int_compare:nNnTF { \g__cn_pos_int } < { \l__cn_alen_int }
+      { \__cn_fix_angas: }
+      {
+        \int_compare:nNnF { \g__cn_pos_int } = { \l__cn_alen_int }
+          { \__cn_warn_cross: }
+        \int_gsub:Nn \g__cn_pos_int { \l__cn_alen_int }
+        \int_gincr:N \g__cn_av_int
+        \tl_gset:Nn \g__cn_pendbar_tl { v }
+        \int_gset:Nn \g__cn_next_int { 1 }
+        \__cn_apply_gati:
+        \__cn_fix_pos:
+      }
+  }
+\cs_new_protected:Npn \__cn_skip_angas:
+  {
+    \bool_if:nT
+      {
+        \int_compare_p:nNn { \g__cn_next_int } < { \l__cn_nang_int }
+        &&
+        \int_compare_p:n { \__cn_bound:n { \g__cn_next_int } <= \g__cn_pos_int }
+      }
+      { \int_gincr:N \g__cn_next_int \__cn_skip_angas: }
+  }
+\cs_new_protected:Npn \__cn_init_gati:
+  { \int_gset:Nn \g__cn_next_int { 1 } \__cn_apply_gati: }
+\cs_new_protected:Npn \__cn_fix_angas:
+  {
+    \bool_if:nT
+      {
+        \int_compare_p:nNn { \g__cn_next_int } < { \l__cn_nang_int }
+        &&
+        \int_compare_p:n { \__cn_bound:n { \g__cn_next_int } <= \g__cn_pos_int }
+      }
+      {
+        \int_compare:nNnF { \__cn_bound:n { \g__cn_next_int } } = { \g__cn_pos_int }
+          { \__cn_warn_cross: }
+        \tl_if_eq:NnF \g__cn_pendbar_tl { v }
+          { \tl_gset:Ne \g__cn_pendbar_tl { \__cn_kind:n { \g__cn_next_int } } }
+        \int_gincr:N \g__cn_next_int
+        \__cn_apply_gati:
+        \__cn_fix_angas:
+      }
+  }
+
+\cs_new_protected:Npn \__cn_flush_bar:
+  {
+    \tl_if_empty:NF \g__cn_pendbar_tl
+      {
+        \int_zero:N \l__cn_tmpb_int
+        \bool_lazy_and:nnF
+          { \tl_if_empty_p:N \g__cn_pendL_tl }
+          { \tl_if_empty_p:N \g__cn_pendR_tl }
+          {
+            \int_gincr:N \g__cn_barid_int
+            \int_set_eq:NN \l__cn_tmpb_int \g__cn_barid_int
+            \tl_set:Ne \l__cn_key_tl { \int_use:N \g__cn_barid_int }
+            \prop_gput:NVV \g__cn_barL_prop \l__cn_key_tl \g__cn_pendL_tl
+            \prop_gput:NVV \g__cn_barR_prop \l__cn_key_tl \g__cn_pendR_tl
+            \tl_gclear:N \g__cn_pendL_tl
+            \tl_gclear:N \g__cn_pendR_tl
+          }
+        \__cn_item:e
+          { \exp_not:N \__cn_i_bar:nn { \g__cn_pendbar_tl } { \int_use:N \l__cn_tmpb_int } }
+        \tl_if_eq:NnT \g__cn_pendbar_tl { v } { \__cn_close_seg: }
+        \tl_gclear:N \g__cn_pendbar_tl
+      }
+  }
+\cs_new_protected:Npn \__cn_close_seg:
+  {
+    \tl_if_empty:NF \g__cn_seg_tl
+      {
+        \seq_gput_right:NV \g__cn_segs_seq \g__cn_seg_tl
+        \tl_gclear:N \g__cn_seg_tl
+      }
+  }
+\cs_new_protected:Npn \__cn_force_break:
+  {
+    \__cn_flush_pending:
+    \__cn_flush_bar:
+    \__cn_close_seg:
+    \seq_gput_right:NV \g__cn_segs_seq \c__cn_break_tl
+  }
+
+% ---- emitting cells
+%   kinds: s svara, h hold, r rest, x symbol, m marker (zero length), b blank
+\cs_new_protected:Npn \__cn_emit:nnn #1#2#3
+  { \__cn_flush_bar: \__cn_emit_nf:nnn {#1} {#2} {#3} }
+\cs_generate_variant:Nn \__cn_emit:nnn { nVn , VVV }
+\cs_generate_variant:Nn \__cn_emit_nf:nnn { nVn , VVV }
+\cs_new_protected:Npn \__cn_emit_nf:nnn #1#2#3
+  {
+    \tl_if_empty:NF \g__cn_pendmark_tl
+      {
+        \tl_set_eq:NN \l__cn_pm_tl \g__cn_pendmark_tl
+        \tl_gclear:N \g__cn_pendmark_tl
+        \__cn_emit_nf:nVn { m } \l__cn_pm_tl { 0 }
+      }
+    \int_gincr:N \g__cn_cell_int
+    \bool_if:NT \g__cn_passclosed_bool
+      {
+        \int_gincr:N \g__cn_pass_int
+        \bool_gset_false:N \g__cn_passclosed_bool
+      }
+    \tl_set:Ne \l__cn_key_tl { \int_use:N \g__cn_pass_int }
+    \prop_if_in:NVF \g__cn_pstart_prop \l__cn_key_tl
+      { \prop_gput:NVV \g__cn_pstart_prop \l__cn_key_tl \g__cn_cell_int }
+    \tl_set:Ne \l__cn_key_tl { \int_use:N \g__cn_cell_int }
+    \prop_gput:NVn \g__cn_kind_prop \l__cn_key_tl {#1}
+    \int_compare:nNnT { \l__cn_grp_int } > { 0 }
+      { \prop_gput:NVV \g__cn_grp_prop \l__cn_key_tl \l__cn_grp_int }
+    \tl_set:Nn \l__cn_pr_tl {#2}
+    \tl_if_empty:NF \l__cn_hlsv_tl
+      {
+        \tl_if_in:nnT { shrx } {#1}
+          { \tl_set:Ne \l__cn_pr_tl { \exp_not:V \l__cn_hlsv_tl \exp_not:n {#2} } }
+      }
+    \tl_if_empty:NF \l__cn_hlsy_tl
+      { \prop_gput:NVV \g__cn_hl_prop \l__cn_key_tl \l__cn_hlsy_tl }
+    \bool_lazy_and:nnT
+      { ! \tl_if_empty_p:N \l__cn_each_name_tl }
+      { \str_if_eq_p:nn {#1} { s } }
+      {
+        \__cn_item:e
+          { \exp_not:N \__cn_i_gamb:nn { \exp_not:V \l__cn_each_name_tl } { \exp_not:V \l__cn_each_keys_tl } }
+      }
+    \__cn_item:e
+      {
+        \exp_not:N \__cn_i_cell:nnnnnn
+          { \int_use:N \g__cn_cell_int } {#1} { \int_use:N \g__cn_pass_int }
+          { \int_eval:n {#3} } { \int_use:N \l__cn_lev_int } { \exp_not:V \l__cn_pr_tl }
+      }
+    \bool_lazy_and:nnT
+      { ! \tl_if_empty_p:N \l__cn_each_name_tl }
+      { \str_if_eq_p:nn {#1} { s } }
+      {
+        \__cn_item:e
+          { \exp_not:N \__cn_i_game:nn { \exp_not:V \l__cn_each_name_tl } { \exp_not:V \l__cn_each_keys_tl } }
+      }
+    \int_gset_eq:NN \g__cn_lastid_int \g__cn_cell_int
+    \int_gzero:N \g__cn_inline_int
+    \bool_gset_true:N \g__cn_lastcell_bool
+    \int_compare:nNnT { \int_eval:n {#3} } > { 0 }
+      { \__cn_advance:n { \int_eval:n {#3} } }
+  }
+
+% ---- a pending svara (so that digits / octave marks / ^{} can follow it)
+\cs_new_protected:Npn \__cn_start_svara:
+  {
+    \__cn_flush_pending:
+    \bool_gset_true:N \g__cn_pend_bool
+    \tl_gset:NV \g__cn_pend_name_tl \l__cn_chr_str
+    \int_gzero:N \g__cn_pend_oct_int
+    \tl_gset_eq:NN \g__cn_pend_pre_tl \g__cn_prepre_tl
+    \tl_gclear:N \g__cn_prepre_tl
+    \tl_gclear:N \g__cn_pend_post_tl
+  }
+\cs_new_protected:Npn \__cn_flush_pending:
+  {
+    \bool_if:NT \g__cn_pend_bool
+      {
+        \bool_gset_false:N \g__cn_pend_bool
+        \prop_get:NVNTF \l__cn_in_prop \g__cn_pend_name_tl \l__cn_tmpa_tl
+          {
+            \prop_get:NVNF \l__cn_print_prop \l__cn_tmpa_tl \l__cn_tmpb_tl
+              { \tl_set_eq:NN \l__cn_tmpb_tl \l__cn_tmpa_tl }
+            \tl_set:Ne \l__cn_tmpc_tl
+              {
+                \exp_not:N \__cn_svara_p:nnnn
+                  { \int_use:N \g__cn_pend_oct_int }
+                  { \exp_not:V \g__cn_pend_pre_tl }
+                  { \exp_not:V \l__cn_tmpb_tl }
+                  { \exp_not:V \g__cn_pend_post_tl }
+              }
+            \int_zero:N \l__cn_fl_int
+            \tl_if_empty:NF \g__cn_pend_pre_tl { \int_add:Nn \l__cn_fl_int { 1 } }
+            \tl_if_empty:NF \g__cn_pend_post_tl { \int_add:Nn \l__cn_fl_int { 2 } }
+            \__cn_emit:nVn { s } \l__cn_tmpc_tl { \__cn_unit: }
+            \tl_set:Ne \l__cn_key_tl { \int_use:N \g__cn_cell_int }
+            \prop_gput:NVV \g__cn_pflag_prop \l__cn_key_tl \l__cn_fl_int
+          }
+          { \msg_warning:nnV { carnatic } { unknown-svara } \g__cn_pend_name_tl }
+        \int_gzero:N \g__cn_pend_oct_int
+        \tl_gclear:N \g__cn_pend_pre_tl
+        \tl_gclear:N \g__cn_pend_post_tl
+      }
+  }
+
+% ---- main loop
+\cs_new_protected:Npn \__cn_parse:n #1 { \__cn_loop: #1 \q_stop }
+\bool_new:N \g__cn_space_bool
+\cs_new_protected:Npn \__cn_loop:
+  {
+    \peek_catcode:NTF \c_space_token
+      { \bool_gset_true:N \g__cn_space_bool  \__cn_loop_b: }
+      { \bool_gset_false:N \g__cn_space_bool \__cn_loop_b: }
+  }
+\cs_new_protected:Npn \__cn_loop_b:
+  {
+    \peek_catcode_ignore_spaces:NTF \c_group_begin_token
+      { \__cn_get_group:n }
+      { \__cn_get_token:N }
+  }
+\cs_new_protected:Npn \__cn_get_token:N #1
+  {
+    \token_if_eq_meaning:NNTF #1 \q_stop
+      { \__cn_flush_pending: }
+      {
+        \token_if_cs:NTF #1
+          { \__cn_handle_cs:N #1 }
+          {
+            \str_set:Ne \l__cn_chr_str { \token_to_str:N #1 }
+            \bool_if:NTF \g__cn_pend_bool
+              { \__cn_handle_pend:N #1 }
+              { \__cn_handle_free:N #1 }
+          }
+      }
+  }
+
+% braced group: inline syllable for the previous cell, or plain grouping
+\cs_new_protected:Npn \__cn_get_group:n #1
+  {
+    \__cn_flush_pending:
+    \bool_if:NTF \g__cn_lastcell_bool
+      { \__cn_inline_syl:n {#1} \__cn_loop: }
+      { \group_begin: \__cn_loop: #1 \q_stop \group_end: \__cn_loop: }
+  }
+\cs_new_protected:Npn \__cn_inline_syl:n #1
+  {
+    \int_gincr:N \g__cn_inline_int
+    \tl_set:Ne \l__cn_key_tl { \int_use:N \g__cn_lastid_int , \int_use:N \g__cn_inline_int }
+    \prop_gput:NVn \g__cn_syl_prop \l__cn_key_tl {#1}
+    \tl_set:Ne \l__cn_key_tl { \int_use:N \g__cn_pass_int }
+    \prop_get:NVNF \g__cn_nlines_prop \l__cn_key_tl \l__cn_tmpa_tl { \tl_set:Nn \l__cn_tmpa_tl { 0 } }
+    \int_compare:nNnT { \g__cn_inline_int } > { \l__cn_tmpa_tl }
+      { \prop_gput:NVe \g__cn_nlines_prop \l__cn_key_tl { \int_use:N \g__cn_inline_int } }
+  }
+\cs_generate_variant:Nn \prop_gput:Nnn { NVe }
+
+% characters directly after a pending svara
+\cs_new_protected:Npn \__cn_handle_pend:N #1
+  {
+    \__cn_if_digit:NTF #1
+      { \tl_gput_right:NV \g__cn_pend_name_tl \l__cn_chr_str \__cn_loop: }
+      {
+        \str_if_eq:NNTF \l__cn_chr_str \l__cn_ouc_str
+          { \int_gincr:N \g__cn_pend_oct_int \__cn_loop: }
+          {
+            \str_if_eq:NNTF \l__cn_chr_str \l__cn_odc_str
+              { \int_gdecr:N \g__cn_pend_oct_int \__cn_loop: }
+              {
+                \bool_lazy_and:nnTF
+                  { \token_if_math_superscript_p:N #1 }
+                  { ! \bool_if_p:N \g__cn_space_bool }
+                  { \__cn_sup_post: }
+                  { \__cn_flush_pending: \__cn_handle_free:N #1 }
+              }
+          }
+      }
+  }
+
+% ordinary characters
+\cs_new_protected:Npn \__cn_handle_free:N #1
+  {
+    \str_set:Ne \l__cn_chr_str { \token_to_str:N #1 }
+    \prop_if_in:NVTF \l__cn_start_prop \l__cn_chr_str
+      { \__cn_start_svara: \__cn_loop: }
+      {
+        \prop_get:NVNTF \l__cn_sym_prop \l__cn_chr_str \l__cn_tmpa_tl
+          { \exp_last_unbraced:NV \__cn_do_sym:nnn \l__cn_tmpa_tl \__cn_loop: }
+          {
+            \str_if_eq:VnTF \l__cn_chr_str { | }
+              { \__cn_do_bar: }
+              {
+                \token_if_math_superscript:NTF #1
+                  { \__cn_sup_pre: }
+                  {
+                    \__cn_if_digit:NTF #1
+                      { \msg_warning:nnV { carnatic } { stray-digit } \l__cn_chr_str }
+                      {
+                        \token_if_letter:NT #1
+                          { \msg_warning:nnV { carnatic } { unknown-char } \l__cn_chr_str }
+                        \__cn_do_mark:nn { } {#1}
+                      }
+                    \__cn_loop:
+                  }
+              }
+          }
+      }
+  }
+
+% declared holds / rests / symbols:  class, weight, glyph
+\cs_new_protected:Npn \__cn_do_sym:nnn #1#2#3
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \tl_set:Ne \l__cn_tmpa_tl { \int_eval:n { \__cn_unit: * #2 } }
+    \int_compare:nNnTF { \l__cn_tmpa_tl } > { 0 }
+      {
+        \str_case:nnF {#1}
+          {
+            { hold } { \__cn_emit:nnn { h } {#3} { \l__cn_tmpa_tl } }
+            { rest } { \__cn_emit:nnn { r } {#3} { \l__cn_tmpa_tl } }
+          }
+          { \__cn_emit:nnn { x } {#3} { \l__cn_tmpa_tl } }
+      }
+      { \__cn_emit:nnn { m } {#3} { 0 } }
+  }
+
+% bars typed by the user act as consistency checks
+\cs_new_protected:Npn \__cn_do_bar:
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \peek_charcode_remove:NTF |
+      { \__cn_check_bar:n { || } \__cn_loop: }
+      { \__cn_check_bar:n { | } \__cn_loop: }
+  }
+\cs_new_protected:Npn \__cn_pos_ok:n #1
+  {
+    \bool_set_false:N \l__cn_ok_bool
+    \int_compare:nNnT { \g__cn_pos_int } = { 0 } { \bool_set_true:N \l__cn_ok_bool }
+    \int_step_inline:nn { \l__cn_nang_int }
+      {
+        \int_compare:nNnT { \__cn_bound:n {##1} } = { \g__cn_pos_int }
+          { \bool_set_true:N \l__cn_ok_bool }
+      }
+    \tl_if_empty:NF \g__cn_pendbar_tl { \bool_set_true:N \l__cn_ok_bool }
+    \str_if_eq:nnT {#1} { || }
+      {
+        \bool_set_false:N \l__cn_ok_bool
+        \int_compare:nNnT { \g__cn_pos_int } = { 0 } { \bool_set_true:N \l__cn_ok_bool }
+        \tl_if_eq:NnT \g__cn_pendbar_tl { v } { \bool_set_true:N \l__cn_ok_bool }
+      }
+  }
+\bool_new:N \l__cn_ok_bool
+\cs_new_protected:Npn \__cn_check_bar:n #1
+  {
+    \__cn_pos_ok:n {#1}
+    \bool_if:NF \l__cn_ok_bool
+      {
+        \__cn_set_msg_pos:
+        \bool_if:NTF \l__cn_strict_bool
+          { \msg_error:nnnVV { carnatic } { bar-check } {#1} \l__cn_msga_tl \l__cn_msgb_tl }
+          { \msg_warning:nnnVV { carnatic } { bar-check } {#1} \l__cn_msga_tl \l__cn_msgb_tl }
+      }
+  }
+
+% ^{...}: podi svaras as superscripts (after the previous svara, or before the next)
+\cs_new_protected:Npn \__cn_sup_pre:
+  { \__cn_sup_get:N \g__cn_prepre_tl }
+\cs_new_protected:Npn \__cn_sup_post:
+  { \__cn_sup_get:N \g__cn_pend_post_tl }
+\cs_new_protected:Npn \__cn_sup_get:N #1
+  {
+    \peek_catcode_ignore_spaces:NTF \c_group_begin_token
+      { \__cn_sup_group:Nn #1 }
+      { \__cn_sup_tok:NN #1 }
+  }
+\cs_new_protected:Npn \__cn_sup_group:Nn #1#2
+  {
+    \__cn_podi_conv:n {#2}
+    \tl_gput_right:NV #1 \l__cn_podi_tl
+    \__cn_loop:
+  }
+\cs_new_protected:Npn \__cn_sup_tok:NN #1#2
+  {
+    \__cn_podi_conv:n {#2}
+    \tl_gput_right:NV #1 \l__cn_podi_tl
+    \__cn_loop:
+  }
+
+% control sequences: directives or markers
+\cs_new_protected:Npn \__cn_handle_cs:N #1
+  {
+    \token_if_eq_meaning:NNTF #1 \\
+      { \__cn_force_break: \__cn_loop: }
+      {
+        \cs_if_exist:cTF { __cn_dir_ \cs_to_str:N #1 : }
+          { \use:c { __cn_dir_ \cs_to_str:N #1 : } }
+          {
+            \tl_set:Ne \l__cn_key_tl { \cs_to_str:N #1 }
+            \prop_get:NVNTF \l__cn_gamcmd_prop \l__cn_key_tl \l__cn_tmpa_tl
+              {
+                \prop_if_in:NVTF \l__cn_betw_prop \l__cn_tmpa_tl
+                  { \exp_args:NV \__cn_do_between:n \l__cn_tmpa_tl \__cn_loop: }
+                  { \exp_after:wN \__cn_gamshort: \exp_after:wN { \l__cn_tmpa_tl } }
+              }
+              {
+                \__cn_flush_pending:
+                \__cn_do_mark:nn { } {#1}
+                \__cn_loop:
+              }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__cn_do_between:n #1
+  {
+    \__cn_flush_pending:
+    \__cn_flush_bar:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \__cn_item:e { \exp_not:N \__cn_i_between:nn { \exp_not:n {#1} } { } }
+  }
+
+% \cnmark[place=before|after, weight=<n>]{<material>}
+\tl_new:N \l__cn_mkplace_tl
+\tl_new:N \l__cn_mkweight_tl
+\keys_define:nn { carnatic/mark }
+  {
+    place .choices:nn = { before , after } { \tl_set:NV \l__cn_mkplace_tl \l_keys_choice_tl } ,
+    weight .tl_set:N = \l__cn_mkweight_tl ,
+  }
+\tl_new:N \l__cn_safe_tl
+% math-only symbols such as \star are wrapped in \ensuremath automatically
+\cs_new_protected:Npn \__cn_safe_print:n #1
+  {
+    \tl_set:Nn \l__cn_safe_tl {#1}
+    \tl_if_single_token:nT {#1}
+      {
+        \token_if_cs:NT #1
+          {
+            \exp_args:Ne \str_if_in:nnT { \token_to_meaning:N #1 } { mathchar }
+              { \tl_set:Nn \l__cn_safe_tl { \ensuremath {#1} } }
+          }
+      }
+  }
+\cs_new_protected:Npn \__cn_do_mark:nn #1#2
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \__cn_safe_print:n {#2}
+    \group_begin:
+      \tl_set:Nn \l__cn_mkplace_tl { after }
+      \tl_set:Nn \l__cn_mkweight_tl { 0 }
+      \keys_set:nn { carnatic/mark } {#1}
+      \tl_set:Ne \l__cn_tmpa_tl { \int_eval:n { \__cn_unit: * \l__cn_mkweight_tl } }
+      \int_compare:nNnTF { \l__cn_tmpa_tl } > { 0 } { \tl_set:Nn \l__cn_tmpb_tl { x } } { \tl_set:Nn \l__cn_tmpb_tl { m } }
+      \str_if_eq:VnTF \l__cn_mkplace_tl { before }
+        { \__cn_emit_nf:VVV \l__cn_tmpb_tl \l__cn_safe_tl \l__cn_tmpa_tl }
+        { \__cn_emit:VVV \l__cn_tmpb_tl \l__cn_safe_tl \l__cn_tmpa_tl }
+    \group_end:
+  }
+
+% ====================================================================
+% 9.  Directives available inside the notation body
+% ====================================================================
+% underline groups: higher speed (kalai).  \ul[n]{...} = n halvings
+\int_new:N \l__cn_pow_int
+\cs_new_protected:Npn \__cn_do_ul:nn #1#2
+  {
+    \__cn_flush_pending:
+    \__cn_flush_bar:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \prg_replicate:nn {#1} { \__cn_item:n { \__cn_i_ulb: } }
+    \group_begin:
+      \int_add:Nn \l__cn_lev_int {#1}
+      \int_set:Nn \l__cn_pow_int { 1 }
+      \prg_replicate:nn {#1} { \int_set:Nn \l__cn_pow_int { \l__cn_pow_int * 2 } }
+      \__cn_unit_div:n { \l__cn_pow_int }
+      \__cn_loop: #2 \q_stop
+    \group_end:
+    \prg_replicate:nn {#1} { \__cn_item:n { \__cn_i_ule: } }
+  }
+\cs_new_protected:Npn \__cn_unit_div:n #1
+  {
+    \int_compare:nNnF
+      { \int_mod:nn { \g__cn_base_int * \l__cn_unum_int } { \l__cn_uden_int * #1 } } = { 0 }
+      { \msg_error:nn { carnatic } { unit } }
+    \int_set:Nn \l__cn_uden_int { \l__cn_uden_int * #1 }
+  }
+\NewDocumentCommand \__cn_dir_ul: { O{1} +m }
+  { \__cn_do_ul:nn {#1} {#2} \__cn_loop: }
+\NewDocumentCommand \__cn_dir_uul: { +m }
+  { \__cn_do_ul:nn { 2 } {#1} \__cn_loop: }
+\NewDocumentCommand \__cn_dir_uuul: { +m }
+  { \__cn_do_ul:nn { 3 } {#1} \__cn_loop: }
+\NewDocumentCommand \__cn_dir_kalai: { m +m }
+  { \__cn_do_ul:nn { \int_eval:n { #1 - 1 } } {#2} \__cn_loop: }
+
+% tuplets / local gati:  \tup[m]{n}{...}   n slots in the time of m slots
+\cs_new_protected:Npn \__cn_do_tup:nnn #1#2#3
+  {
+    \__cn_flush_pending:
+    \__cn_flush_bar:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \__cn_item:e
+      { \exp_not:N \__cn_i_gamb:nn { tuplet } { label = { \exp_not:n {#2} } } }
+    \group_begin:
+      \int_compare:nNnF
+        { \int_mod:nn { \g__cn_base_int * \l__cn_unum_int * #1 } { \l__cn_uden_int * #2 } } = { 0 }
+        { \msg_error:nn { carnatic } { unit } }
+      \int_set:Nn \l__cn_unum_int { \l__cn_unum_int * #1 }
+      \int_set:Nn \l__cn_uden_int { \l__cn_uden_int * #2 }
+      \__cn_loop: #3 \q_stop
+    \group_end:
+    \__cn_item:e
+      { \exp_not:N \__cn_i_game:nn { tuplet } { label = { \exp_not:n {#2} } } }
+  }
+\NewDocumentCommand \__cn_dir_tup: { O{1} m +m }
+  { \__cn_do_tup:nnn {#1} {#2} {#3} \__cn_loop: }
+\NewDocumentCommand \__cn_dir_gati: { O{1} m +m }
+  { \__cn_do_tup:nnn {#1} {#2} {#3} \__cn_loop: }
+
+% gamaka over a span of svaras:  \gam[keys]{name}{svaras}
+\cs_new_protected:Npn \__cn_do_gam:nnn #1#2#3
+  {
+    \__cn_flush_pending:
+    \__cn_flush_bar:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \group_begin:
+      \__cn_gam_defaults:
+      \__cn_gam_apply:n {#2}
+      \keys_set:nn { carnatic/gam } {#1}
+      \bool_if:NTF \l__cn_g_each_bool
+        {
+          \tl_set:Nn \l__cn_each_name_tl {#2}
+          \tl_set:Nn \l__cn_each_keys_tl {#1}
+          \__cn_loop: #3 \q_stop
+        }
+        {
+          \__cn_item:e
+            { \exp_not:N \__cn_i_gamb:nn { \exp_not:n {#2} } { \exp_not:n {#1} } }
+          \__cn_loop: #3 \q_stop
+          \__cn_item:e
+            { \exp_not:N \__cn_i_game:nn { \exp_not:n {#2} } { \exp_not:n {#1} } }
+        }
+    \group_end:
+  }
+\NewDocumentCommand \__cn_dir_gam: { O{} m +m }
+  { \__cn_do_gam:nnn {#1} {#2} {#3} \__cn_loop: }
+\NewDocumentCommand \__cn_gamshort: { m O{} +m }
+  { \__cn_do_gam:nnn {#2} {#1} {#3} \__cn_loop: }
+
+% markers, rests, blanks, breaks
+\NewDocumentCommand \__cn_dir_cnmark: { O{} +m }
+  { \__cn_do_mark:nn {#1} {#2} \__cn_loop: }
+\NewDocumentCommand \__cn_dir_cnrest: { O{1} }
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \__cn_emit:nVn { r } \l__cn_restg_tl { \int_eval:n { \__cn_unit: * #1 } }
+    \__cn_loop:
+  }
+\NewDocumentCommand \__cn_dir_cnblank: { O{1} }
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \__cn_emit:nnn { b } { } { \int_eval:n { \__cn_unit: * #1 } }
+    \__cn_loop:
+  }
+\cs_new_protected:Npn \__cn_dir_cnbreak: { \__cn_force_break: \__cn_loop: }
+\cs_new_protected:Npn \__cn_dir_par: { \__cn_loop: }
+\cs_new_protected:Npn \__cn_dir_relax: { \__cn_loop: }
+
+% ---- continuation marks (printed after the closing bar), labels / anchors
+\tl_new:N \l__cn_contform_tl
+\keys_define:nn { carnatic/cont }
+  {
+    form .choices:nn = { short , full }
+      { \tl_set:NV \l__cn_contform_tl \l_keys_choice_tl } ,
+    brackets .bool_set:N = \l__cn_cbr_bool ,
+  }
+\cs_new_protected:Npn \__cn_cont_text:n #1
+  {
+    \tl_set:Ne \l__cn_key_tl { \tl_to_str:n {#1} }
+    \prop_get:NVNTF \l__cn_cont_prop \l__cn_key_tl \l__cn_tmpa_tl
+      {
+        \str_if_eq:VnTF \l__cn_contform_tl { full }
+          { \tl_set:Ne \l__cn_tmpb_tl { \tl_item:Nn \l__cn_tmpa_tl { 2 } } }
+          { \tl_set:Ne \l__cn_tmpb_tl { \tl_item:Nn \l__cn_tmpa_tl { 1 } } }
+      }
+      { \tl_set:Nn \l__cn_tmpb_tl {#1} }
+  }
+\cs_new_protected:Npn \__cn_do_cnto:nn #1#2
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \group_begin:
+      \tl_set_eq:NN \l__cn_contform_tl \l__cn_cform_tl
+      \keys_set:nn { carnatic/cont } {#1}
+      \__cn_cont_text:n {#2}
+      \bool_if:NT \l__cn_cbr_bool
+        { \tl_set:Ne \l__cn_tmpb_tl
+            { \exp_not:V \l__cn_cbo_tl \exp_not:V \l__cn_tmpb_tl \exp_not:V \l__cn_cbc_tl } }
+      \tl_set:Ne \l__cn_tmpa_tl { \exp_not:V \l__cn_cf_tl \exp_not:V \l__cn_tmpb_tl }
+      \tl_if_empty:NF \g__cn_pendR_tl { \tl_gput_right:Nn \g__cn_pendR_tl { \hskip 0.25em } }
+      \tl_gput_right:NV \g__cn_pendR_tl \l__cn_tmpa_tl
+    \group_end:
+  }
+\NewDocumentCommand \__cn_dir_cnto: { O{} +m }
+  { \__cn_do_cnto:nn {#1} {#2} \__cn_loop: }
+% an anchor / label: left of the bar that opens the avartana (or an inline symbol
+% when it is typed in the middle of an avartana)
+\cs_new_protected:Npn \__cn_do_anchor:nn #1#2
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \group_begin:
+      \tl_set_eq:NN \l__cn_contform_tl \l__cn_cform_tl
+      \keys_set:nn { carnatic/cont } {#1}
+      \__cn_cont_text:n {#2}
+      \tl_set:Ne \l__cn_tmpa_tl { \exp_not:V \l__cn_anf_tl \exp_not:V \l__cn_tmpb_tl }
+      \bool_lazy_or:nnTF
+        { ! \tl_if_empty_p:N \g__cn_pendbar_tl }
+        { \int_compare_p:nNn { \g__cn_cell_int } = { 0 } }
+        {
+          \tl_if_empty:NTF \g__cn_pendbar_tl
+            { \tl_gput_right:NV \g__cn_firstL_tl \l__cn_tmpa_tl }
+            { \tl_gput_right:NV \g__cn_pendL_tl \l__cn_tmpa_tl }
+        }
+        { \__cn_emit:nVn { m } \l__cn_tmpa_tl { 0 } }
+    \group_end:
+  }
+\NewDocumentCommand \__cn_dir_cnanchor: { O{} +m }
+  { \__cn_do_anchor:nn {#1} {#2} \__cn_loop: }
+\cs_set_eq:cc { __cn_dir_cnlabel: } { __cn_dir_cnanchor: }
+
+% margin labels:  \cnmargin{P. 1.}  (takes no width in the line)
+\NewDocumentCommand \cnmarginlabel { +m }
+  {
+    \hbox_overlap_left:n { #1 \skip_horizontal:n { 0.7em } }
+    \skip_horizontal:n { - \l__cn_dsep_tl }
+  }
+\NewDocumentCommand \__cn_dir_cnmargin: { +m }
+  { \__cn_do_anchor:nn { } { \cnmarginlabel {#1} } \__cn_loop: }
+
+% change of gati / nadai in the middle of an avartana
+\tl_new:N \l__cn_gmark_tl
+\keys_define:nn { carnatic/gatiopt } { mark .tl_set:N = \l__cn_gmark_tl }
+\cs_new_protected:Npn \__cn_do_gati:nn #1#2
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \group_begin:
+      \tl_clear:N \l__cn_gmark_tl
+      \keys_set:nn { carnatic/gatiopt } {#1}
+      \__cn_gati_spa:n {#2}
+      \int_gset:Nn \g__cn_base_int { \l__cn_ticks_int / \l__cn_gspa_int }
+      \tl_if_empty:NTF \l__cn_gmark_tl
+        {
+          \bool_if:NT \l__cn_showg_bool
+            { \tl_gset:Ne \g__cn_pendmark_tl { \exp_not:V \l__cn_gmf_tl \__cn_gati_num: } }
+        }
+        { \tl_gset_eq:NN \g__cn_pendmark_tl \l__cn_gmark_tl }
+    \group_end:
+  }
+\NewDocumentCommand \__cn_dir_cngati: { O{} m }
+  { \__cn_do_gati:nn {#1} {#2} \__cn_loop: }
+
+% ---- arbitrary groups of svaras (tighter spacing) and dashed separators
+\tl_new:N \l__cn_grpsq_tl
+\keys_define:nn { carnatic/grp } { squeeze .tl_set:N = \l__cn_grpsq_tl }
+\cs_new_protected:Npn \__cn_do_grp:nn #1#2
+  {
+    \__cn_flush_pending:
+    \__cn_flush_bar:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \group_begin:
+      \tl_clear:N \l__cn_grpsq_tl
+      \keys_set:nn { carnatic/grp } {#1}
+      \int_gincr:N \g__cn_grpid_int
+      \int_set_eq:NN \l__cn_grp_int \g__cn_grpid_int
+      \tl_if_empty:NF \l__cn_grpsq_tl
+        {
+          \tl_set:Ne \l__cn_key_tl { \int_use:N \g__cn_grpid_int }
+          \prop_gput:NVV \g__cn_grpsq_prop \l__cn_key_tl \l__cn_grpsq_tl
+        }
+      \__cn_loop: #2 \q_stop
+    \group_end:
+  }
+\NewDocumentCommand \__cn_dir_cngrp: { O{} +m }
+  { \__cn_do_grp:nn {#1} {#2} \__cn_loop: }
+\NewDocumentCommand \__cn_dir_cnsep: { }
+  {
+    \__cn_flush_pending:
+    \__cn_flush_bar:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \__cn_item:n { \__cn_i_bar:nn { g } { 0 } }
+    \__cn_loop:
+  }
+
+% ---- footnotes inside the svara or sahitya line
+\NewDocumentCommand \cnfn { o m } { \footnote {#2} }
+\tl_new:N \l__cn_fnm_tl
+\tl_new:N \l__cn_fnin_tl
+\tl_new:N \l__cn_fnout_tl
+\bool_new:N \l__cn_fnrun_bool
+\cs_new_protected:Npn \__cn_fn_register:nn #1#2
+  {
+    \tl_if_empty:nTF {#1}
+      { \stepcounter { footnote } \tl_set:Ne \l__cn_fnm_tl { \thefootnote } }
+      { \tl_set:Nn \l__cn_fnm_tl {#1} }
+    \seq_gput_right:Ne \g__cn_fn_seq { { \exp_not:V \l__cn_fnm_tl } { \exp_not:n {#2} } }
+  }
+\cs_new_protected:Npn \__cn_fn_one:nn #1#2
+  {
+    \group_begin:
+      \tl_set:cn { @thefnmark } {#1}
+      \use:c { @footnotetext } {#2}
+    \group_end:
+  }
+\cs_new_protected:Npn \__cn_fn_emit:
+  {
+    \seq_map_inline:Nn \g__cn_fn_seq { \__cn_fn_one:nn ##1 }
+    \seq_gclear:N \g__cn_fn_seq
+  }
+\cs_new_protected:Npn \__cn_do_fn:nn #1#2
+  {
+    \__cn_fn_register:nn {#1} {#2}
+    \bool_if:NTF \g__cn_pend_bool
+      { \tl_gput_right:NV \g__cn_pend_post_tl \l__cn_fnm_tl }
+      {
+        \__cn_flush_pending:
+        \tl_set:Ne \l__cn_tmpa_tl { \exp_not:N \textsuperscript { \exp_not:V \l__cn_fnm_tl } }
+        \__cn_emit:nVn { m } \l__cn_tmpa_tl { 0 }
+      }
+  }
+\NewDocumentCommand \__cn_dir_cnfn: { O{} m }
+  { \__cn_do_fn:nn {#1} {#2} \__cn_loop: }
+\cs_new_protected:Npn \__cn_fn_scan:N #1
+  {
+    \tl_set_eq:NN \l__cn_fnin_tl #1
+    \tl_clear:N \l__cn_fnout_tl
+    \bool_set_true:N \l__cn_fnrun_bool
+    \bool_while_do:Nn \l__cn_fnrun_bool
+      {
+        \tl_if_empty:NTF \l__cn_fnin_tl
+          { \bool_set_false:N \l__cn_fnrun_bool }
+          {
+            \tl_if_head_eq_meaning:VNTF \l__cn_fnin_tl \cnfn
+              {
+                \tl_remove_once:Nn \l__cn_fnin_tl { \cnfn }
+                \exp_after:wN \__cn_fn_take:w \l__cn_fnin_tl \q_stop
+              }
+              {
+                \exp_args:NV \tl_if_head_is_group:nTF \l__cn_fnin_tl
+                  { \exp_after:wN \__cn_fn_movegrp:w \l__cn_fnin_tl \q_stop }
+                  { \exp_after:wN \__cn_fn_move:w \l__cn_fnin_tl \q_stop }
+              }
+          }
+      }
+    \tl_set_eq:NN #1 \l__cn_fnout_tl
+  }
+\cs_new_protected:Npn \__cn_fn_take:w #1#2 \q_stop
+  {
+    \tl_set:Nn \l__cn_fnin_tl {#2}
+    \__cn_fn_register:nn { } {#1}
+    \tl_put_right:Ne \l__cn_fnout_tl { \exp_not:N \textsuperscript { \exp_not:V \l__cn_fnm_tl } }
+  }
+\cs_new_protected:Npn \__cn_fn_move:w #1#2 \q_stop
+  { \tl_set:Nn \l__cn_fnin_tl {#2} \tl_put_right:Nn \l__cn_fnout_tl {#1} }
+\cs_new_protected:Npn \__cn_fn_movegrp:w #1#2 \q_stop
+  { \tl_set:Nn \l__cn_fnin_tl {#2} \tl_put_right:Nn \l__cn_fnout_tl { {#1} } }
+
+% ---- highlighting: colour / weight / background for a stretch of svaras
+\bool_new:N \l__cn_hlb_bool
+\bool_new:N \l__cn_hli_bool
+\tl_new:N \l__cn_hlcol_tl
+\tl_new:N \l__cn_hlfont_tl
+\tl_new:N \l__cn_hlbg_tl
+\tl_new:N \l__cn_hltarget_tl
+\keys_define:nn { carnatic/hl }
+  {
+    color .tl_set:N = \l__cn_hlcol_tl ,
+    bold .bool_set:N = \l__cn_hlb_bool ,
+    italic .bool_set:N = \l__cn_hli_bool ,
+    font .tl_set:N = \l__cn_hlfont_tl ,
+    bg .tl_set:N = \l__cn_hlbg_tl ,
+    target .choices:nn = { both , svara , sahitya }
+      { \tl_set:NV \l__cn_hltarget_tl \l_keys_choice_tl } ,
+  }
+\cs_new_protected:Npn \__cn_do_hl:nn #1#2
+  {
+    \__cn_flush_pending:
+    \__cn_flush_bar:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \group_begin:
+      \tl_clear:N \l__cn_hlcol_tl
+      \tl_clear:N \l__cn_hlfont_tl
+      \tl_clear:N \l__cn_hlbg_tl
+      \bool_set_false:N \l__cn_hlb_bool
+      \bool_set_false:N \l__cn_hli_bool
+      \tl_set:Nn \l__cn_hltarget_tl { both }
+      \keys_set:nn { carnatic/hl } {#1}
+      \tl_set:Ne \l__cn_tmpa_tl
+        {
+          \tl_if_empty:NF \l__cn_hlcol_tl { \exp_not:N \color { \exp_not:V \l__cn_hlcol_tl } }
+          \bool_if:NT \l__cn_hlb_bool { \exp_not:N \bfseries }
+          \bool_if:NT \l__cn_hli_bool { \exp_not:N \itshape }
+          \exp_not:V \l__cn_hlfont_tl
+        }
+      \str_if_eq:VnTF \l__cn_hltarget_tl { sahitya }
+        { \tl_clear:N \l__cn_hlsv_tl }
+        { \tl_set_eq:NN \l__cn_hlsv_tl \l__cn_tmpa_tl }
+      \str_if_eq:VnTF \l__cn_hltarget_tl { svara }
+        { \tl_clear:N \l__cn_hlsy_tl }
+        { \tl_set_eq:NN \l__cn_hlsy_tl \l__cn_tmpa_tl }
+      \str_if_eq:VnTF \l__cn_hltarget_tl { svara }
+        { \tl_set:Nn \l__cn_tmpb_tl { false } }
+        { \tl_set:Nn \l__cn_tmpb_tl { true } }
+      \tl_if_empty:NF \l__cn_hlbg_tl
+        {
+          \__cn_item:e
+            { \exp_not:N \__cn_i_bgb:nn { \exp_not:V \l__cn_hlbg_tl } { \exp_not:V \l__cn_tmpb_tl } }
+        }
+      \__cn_loop: #2 \q_stop
+      \tl_if_empty:NF \l__cn_hlbg_tl
+        {
+          \__cn_item:e
+            { \exp_not:N \__cn_i_bge:nn { \exp_not:V \l__cn_hlbg_tl } { \exp_not:V \l__cn_tmpb_tl } }
+        }
+    \group_end:
+  }
+\NewDocumentCommand \__cn_dir_cnhl: { O{} +m }
+  { \__cn_do_hl:nn {#1} {#2} \__cn_loop: }
+
+% ---- ditto avartanas and replaying a sangati with a variation
+\prop_new:N \g__cn_sangstart_prop
+\prop_new:N \g__cn_sangcount_prop
+\int_new:N \l__cn_rs_int
+\int_new:N \l__cn_rp_int
+\tl_new:N \l__cn_rcnt_tl
+\NewDocumentCommand \__cn_dir_cnsangati: { m }
+  {
+    \__cn_flush_pending:
+    \__cn_flush_bar:
+    \int_compare:nNnF { \g__cn_pos_int } = { 0 } { \msg_warning:nn { carnatic } { sang-pos } }
+    \tl_set:Ne \l__cn_key_tl { \tl_to_str:n {#1} }
+    \prop_gput:NVV \g__cn_sangstart_prop \l__cn_key_tl \g__cn_av_int
+    \__cn_loop:
+  }
+\NewDocumentCommand \__cn_dir_cnendsangati: { m }
+  {
+    \__cn_flush_pending:
+    \tl_set:Ne \l__cn_key_tl { \tl_to_str:n {#1} }
+    \prop_get:NVNTF \g__cn_sangstart_prop \l__cn_key_tl \l__cn_tmpa_tl
+      {
+        \int_set:Nn \l__cn_tmpb_int { \g__cn_av_int - \l__cn_tmpa_tl }
+        \int_compare:nNnT { \g__cn_pos_int } > { 0 } { \int_incr:N \l__cn_tmpb_int }
+        \prop_gput:NVV \g__cn_sangcount_prop \l__cn_key_tl \l__cn_tmpb_int
+      }
+      { \msg_warning:nnn { carnatic } { sang-unknown } {#1} }
+    \__cn_loop:
+  }
+\keys_define:nn { carnatic/ditto } { ditto .tl_set:N = \l__cn_ditm_tl }
+\cs_new_protected:Npn \__cn_ditto_ticks:n #1
+  {
+    \int_compare:nNnT {#1} > { 0 }
+      { \__cn_emit:nVn { d } \l__cn_ditm_tl { \int_eval:n {#1} } }
+  }
+\cs_new_protected:Npn \__cn_replay_fill:
+  {
+    \int_set:Nn \l__cn_tmpa_int
+      {
+        \l__cn_rcnt_tl * \l__cn_alen_int
+        - ( ( \g__cn_av_int - \l__cn_rs_int ) * \l__cn_alen_int + \g__cn_pos_int - \l__cn_rp_int )
+      }
+    \int_compare:nNnT { \l__cn_tmpa_int } > { 0 }
+      {
+        \int_compare:nNnT { \g__cn_pos_int } > { 0 }
+          {
+            \int_set:Nn \l__cn_tmpb_int { \int_min:nn { \l__cn_tmpa_int } { \l__cn_alen_int - \g__cn_pos_int } }
+            \__cn_ditto_ticks:n { \l__cn_tmpb_int }
+            \int_sub:Nn \l__cn_tmpa_int { \l__cn_tmpb_int }
+          }
+        \int_set:Nn \l__cn_tmpb_int { \int_div_truncate:nn { \l__cn_tmpa_int } { \l__cn_alen_int } }
+        \prg_replicate:nn { \l__cn_tmpb_int } { \__cn_ditto_ticks:n { \l__cn_alen_int } }
+        \__cn_ditto_ticks:n { \int_mod:nn { \l__cn_tmpa_int } { \l__cn_alen_int } }
+      }
+  }
+\cs_new_protected:Npn \__cn_do_replay:nnn #1#2#3
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \group_begin:
+      \keys_set:nn { carnatic/ditto } {#1}
+      \int_set_eq:NN \l__cn_rs_int \g__cn_av_int
+      \int_set_eq:NN \l__cn_rp_int \g__cn_pos_int
+      \tl_set:Ne \l__cn_key_tl { \tl_to_str:n {#2} }
+      \prop_get:NVNF \g__cn_sangcount_prop \l__cn_key_tl \l__cn_rcnt_tl
+        {
+          \msg_warning:nnn { carnatic } { sang-unknown } {#2}
+          \tl_set:Nn \l__cn_rcnt_tl { 0 }
+        }
+      \__cn_loop: #3 \q_stop
+      \__cn_replay_fill:
+    \group_end:
+  }
+\NewDocumentCommand \__cn_dir_cnreplay: { O{} m +m }
+  { \__cn_do_replay:nnn {#1} {#2} {#3} \__cn_loop: }
+\NewDocumentCommand \__cn_dir_cnditto: { O{1} }
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \int_compare:nNnT { \g__cn_pos_int } > { 0 }
+      { \__cn_ditto_ticks:n { \l__cn_alen_int - \g__cn_pos_int } }
+    \prg_replicate:nn {#1} { \__cn_ditto_ticks:n { \l__cn_alen_int } }
+    \__cn_loop:
+  }
+
+% ====================================================================
+% 10.  Sahitya (lyrics, jati) under a svara passage
+% ====================================================================
+\tl_new:N \l__cn_sy_font_tl
+\tl_new:N \l__cn_sy_align_tl
+\tl_new:N \l__cn_tmps_tl
+\tl_new:N \l__cn_syl_tl
+\tl_new:N \l__cn_text_tl
+\tl_new:N \l__cn_opts_tl
+\bool_new:N \l__cn_sy_hyph_bool
+\int_new:N \l__cn_line_int
+\int_new:N \l__cn_cp_int
+\int_new:N \l__cn_cend_int
+\int_new:N \l__cn_nl_int
+\bool_new:N \l__cn_found_bool
+\bool_new:N \l__cn_done_bool
+\bool_new:N \l__cn_warned_bool
+\seq_new:N \l__cn_words_seq
+\seq_new:N \l__cn_parts_seq
+\int_new:N \l__cn_np_int
+\int_new:N \l__cn_pi_int
+\keys_define:nn { carnatic/syl }
+  {
+    font .tl_set:N = \l__cn_sy_font_tl ,
+    align .choices:nn = { left , center , right }
+      { \tl_set:NV \l__cn_sy_align_tl \l_keys_choice_tl } ,
+    hyphen .bool_set:N = \l__cn_sy_hyph_bool ,
+    style .code:n =
+      {
+        \prop_get:NnNT \l__cn_sstyle_prop {#1} \l__cn_tmps_tl
+          { \keys_set:nV { carnatic/syl } \l__cn_tmps_tl }
+      } ,
+  }
+\cs_new_protected:Npn \__cn_hyph: { \bool_if:NT \l__cn_sy_hyph_bool { - } }
+
+\NewDocumentCommand \__cn_dir_sahitya: { s O{} +m }
+  {
+    \IfBooleanTF {#1}
+      { \__cn_do_sahitya_text:nn {#2} {#3} }
+      { \__cn_do_sahitya:nn {#2} {#3} }
+    \__cn_loop:
+  }
+\tl_new:N \l__cn_tslots_tl
+\keys_define:nn { carnatic/syl } { slots .tl_set:N = \l__cn_tslots_tl }
+% sahitya without svaras: every word becomes a text cell (no svara above it)
+\cs_new_protected:Npn \__cn_do_sahitya_text:nn #1#2
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \bool_gset_true:N \g__cn_passclosed_bool
+    \group_begin:
+      \tl_set:Nn \l__cn_tslots_tl { 0 }
+      \keys_set:nn { carnatic/syl } {#1}
+      \tl_set:Nn \l__cn_text_tl {#2}
+      \seq_set_split:NnV \l__cn_words_seq { ~ } \l__cn_text_tl
+      \seq_map_inline:Nn \l__cn_words_seq
+        {
+          \tl_if_empty:nF {##1}
+            { \__cn_emit:nnn { t } { } { \int_eval:n { \__cn_unit: * \l__cn_tslots_tl } } }
+        }
+      \bool_set_true:N \l__cn_nohy_bool
+      \__cn_do_sahitya:nn {#1} {#2}
+    \group_end:
+  }
+
+\cs_new_protected:Npn \__cn_do_sahitya:nn #1#2
+  {
+    \__cn_flush_pending:
+    \bool_gset_false:N \g__cn_lastcell_bool
+    \int_compare:nNnTF { \g__cn_cell_int } = { 0 }
+      { \__cn_do_sahitya_text:nn {#1} {#2} }
+      {
+        \tl_set:Ne \l__cn_key_tl { \int_use:N \g__cn_pass_int }
+        \prop_get:NVNF \g__cn_nlines_prop \l__cn_key_tl \l__cn_tmpa_tl
+          { \tl_set:Nn \l__cn_tmpa_tl { 0 } }
+        \int_set:Nn \l__cn_line_int { \l__cn_tmpa_tl + 1 }
+        \bool_gset_true:N \g__cn_passclosed_bool
+        \prop_gput:NVe \g__cn_nlines_prop \l__cn_key_tl { \int_use:N \l__cn_line_int }
+        \prop_get:NVNF \g__cn_pstart_prop \l__cn_key_tl \l__cn_tmpa_tl
+          { \tl_set:Nn \l__cn_tmpa_tl { 1 } }
+        \int_set:Nn \l__cn_cp_int { \l__cn_tmpa_tl }
+        \int_set_eq:NN \l__cn_cend_int \g__cn_cell_int
+        % remember the options of this line
+        \tl_set:Ne \l__cn_key_tl
+          { \int_use:N \g__cn_pass_int , \int_use:N \l__cn_line_int }
+        \prop_gput:NVn \g__cn_sty_prop \l__cn_key_tl {#1}
+        \__cn_assign_syl:n {#2}
+      }
+  }
+\cs_new_protected:Npn \__cn_assign_syl:n #1
+  {
+    \bool_set_false:N \l__cn_warned_bool
+    \tl_set:Nn \l__cn_text_tl {#1}
+    \seq_set_split:NnV \l__cn_words_seq { ~ } \l__cn_text_tl
+    \seq_map_inline:Nn \l__cn_words_seq { \__cn_assign_word:n {##1} }
+  }
+\bool_new:N \l__cn_nohy_bool
+\cs_new_protected:Npn \__cn_assign_word:n #1
+  {
+    \tl_if_empty:nF {#1}
+      {
+        \bool_if:NTF \l__cn_nohy_bool
+          { \__cn_assign_one:nn {#1} { } }
+          {
+        \seq_set_split:Nnn \l__cn_parts_seq { - } {#1}
+        \int_set:Nn \l__cn_np_int { \seq_count:N \l__cn_parts_seq }
+        \int_zero:N \l__cn_pi_int
+        \seq_map_inline:Nn \l__cn_parts_seq
+          {
+            \int_incr:N \l__cn_pi_int
+            \tl_if_empty:nF {##1}
+              {
+                \int_compare:nNnTF { \l__cn_pi_int } < { \l__cn_np_int }
+                  { \__cn_assign_one:nn {##1} { \__cn_hyph: } }
+                  { \__cn_assign_one:nn {##1} { } }
+              }
+          }
+          }
+      }
+  }
+\cs_new_protected:Npn \__cn_next_eligible:
+  {
+    \bool_set_false:N \l__cn_found_bool
+    \bool_set_false:N \l__cn_done_bool
+    \bool_until_do:Nn \l__cn_done_bool
+      {
+        \int_compare:nNnTF { \l__cn_cp_int } > { \l__cn_cend_int }
+          { \bool_set_true:N \l__cn_done_bool }
+          {
+            \tl_set:Ne \l__cn_key_tl { \int_use:N \l__cn_cp_int }
+            \prop_get:NVN \g__cn_kind_prop \l__cn_key_tl \l__cn_tmpa_tl
+            \bool_lazy_or:nnTF
+              { \str_if_eq_p:Vn \l__cn_tmpa_tl { s } }
+              { \bool_lazy_or_p:nn { \str_if_eq_p:Vn \l__cn_tmpa_tl { t } } { \str_if_eq_p:Vn \l__cn_tmpa_tl { d } } }
+              {
+                \bool_set_true:N \l__cn_found_bool
+                \bool_set_true:N \l__cn_done_bool
+              }
+              { \int_incr:N \l__cn_cp_int }
+          }
+      }
+  }
+\cs_new_protected:Npn \__cn_assign_one:nn #1#2
+  {
+    \__cn_next_eligible:
+    \bool_if:NTF \l__cn_found_bool
+      {
+        \str_if_eq:nnTF {#1} { _ }
+          {
+            \tl_if_empty:NF \l__cn_sysk_tl
+              {
+                \tl_set:Ne \l__cn_key_tl { \int_use:N \l__cn_cp_int , \int_use:N \l__cn_line_int }
+                \tl_set_eq:NN \l__cn_syl_tl \l__cn_sysk_tl
+                \prop_gput:NVV \g__cn_syl_prop \l__cn_key_tl \l__cn_syl_tl
+              }
+          }
+          {
+            \tl_set:Ne \l__cn_key_tl { \int_use:N \l__cn_cp_int , \int_use:N \l__cn_line_int }
+            \tl_set:Nn \l__cn_syl_tl {#1#2}
+            \tl_if_in:NnT \l__cn_syl_tl { \cnfn } { \__cn_fn_scan:N \l__cn_syl_tl }
+            \prop_gput:NVV \g__cn_syl_prop \l__cn_key_tl \l__cn_syl_tl
+          }
+        \int_incr:N \l__cn_cp_int
+      }
+      {
+        \bool_if:NF \l__cn_warned_bool
+          {
+            \msg_warning:nnn { carnatic } { extra-syl } {#1}
+            \bool_set_true:N \l__cn_warned_bool
+          }
+      }
+  }
+
+% ====================================================================
+% 11.  Layout: items -> rows -> avartana boxes -> lines
+% ====================================================================
+\int_new:N \l__cn_k_int
+\int_new:N \l__cn_K_int
+\bool_new:N \l__cn_scan_bool
+\dim_new:N \l__cn_x_dim
+\dim_new:N \l__cn_lastgap_dim
+\dim_new:N \l__cn_extra_dim
+\dim_new:N \l__cn_wnat_dim
+\dim_new:N \l__cn_wcell_dim
+\dim_new:N \l__cn_w_dim
+\dim_new:N \l__cn_wz_dim
+\dim_new:N \l__cn_sw_dim
+\dim_new:N \l__cn_off_dim
+\dim_new:N \l__cn_gap_dim
+\dim_new:N \l__cn_xs_dim
+\dim_new:N \l__cn_xe_dim
+\dim_new:N \l__cn_W_dim
+\dim_new:N \l__cn_need_dim
+\dim_new:N \l__cn_avail_dim
+\dim_new:N \l__cn_pdim_dim
+\dim_new:N \l__cn_pw_dim
+\dim_new:N \l__cn_ohgap_dim
+\seq_new:N \l__cn_gl_seq
+\dim_new:N \l__cn_hl_dim
+\dim_new:N \l__cn_hr_dim
+\int_new:N \l__cn_ch_int
+\int_new:N \l__cn_tier_int
+\int_new:N \l__cn_ulmax_int
+\int_new:N \l__cn_gmax_int
+\int_new:N \l__cn_sylmax_int
+\int_new:N \l__cn_oi_int
+\int_new:N \l__cn_e_int
+\int_new:N \l__cn_ur_int
+\int_new:N \l__cn_lr_int
+\int_new:N \l__cn_curlev_int
+\int_new:N \l__cn_nextlev_int
+\bool_new:N \l__cn_run_bool
+\box_new:N \l__cn_pbox
+\box_new:N \l__cn_sbox
+\box_new:N \l__cn_bbox
+\box_new:N \l__cn_up_box
+\box_new:N \l__cn_low_box
+\box_new:N \g__cn_out_box
+\box_new:N \l__cn_ocbox
+\dim_new:N \g__cn_out_wd_dim
+\int_new:N \g__cn_out_ul_int
+\int_new:N \g__cn_out_syl_int
+\int_new:N \g__cn_out_ng_int
+\seq_new:N \l__cn_ux_seq
+\seq_new:N \l__cn_uh_seq
+\seq_new:N \l__cn_gx_seq
+\seq_new:N \l__cn_gh_seq
+\seq_new:N \l__cn_gn_seq
+\seq_new:N \l__cn_gk_seq
+\tl_new:N \l__cn_gnn_tl
+\tl_new:N \l__cn_gkk_tl
+\tl_new:N \l__cn_ocy_tl
+\cs_generate_variant:Nn \seq_push:Nn { Ne }
+
+% ---- arrays implemented with control sequence names (local to the layout group)
+\cs_new_protected:Npn \__cn_aset:nnn #1#2#3 { \tl_set:ce { l__cn_a_#1_#2_tl } {#3} }
+\cs_new:Npn \__cn_aget:nn #1#2 { \tl_use:c { l__cn_a_#1_#2_tl } }
+\prg_new_conditional:Npnn \__cn_aex:nn #1#2 { p , T , F , TF }
+  {
+    \tl_if_exist:cTF { l__cn_a_#1_#2_tl }
+      { \prg_return_true: } { \prg_return_false: }
+  }
+\prg_new_conditional:Npnn \__cn_if_cell:n #1 { p , T , F , TF }
+  {
+    \str_if_eq:eeTF { \__cn_aget:nn { ty } {#1} } { c }
+      { \prg_return_true: } { \prg_return_false: }
+  }
+
+% ---- syllables
+\tl_new:N \l__cn_hlpre_tl
+\cs_new_protected:Npn \__cn_colour:N #1 { \tl_if_empty:NF #1 { \exp_args:NV \color #1 } }
+\bool_new:N \l__cn_anys_bool
+\prg_new_protected_conditional:Npnn \__cn_get_syl_x:nnnn #1#2#3#4 { T , F , TF }
+  {
+    \__cn_get_syl:nnTF {#1} {#2}
+      { \prg_return_true: }
+      {
+        \bool_lazy_and:nnTF
+          { \str_if_eq_p:Vn \l__cn_syh_tl { copy } }
+          { \str_if_eq_p:nn {#3} { h } }
+          { \tl_set:Nn \l__cn_syl_tl {#4} \prg_return_true: }
+          { \prg_return_false: }
+      }
+  }
+\prg_new_protected_conditional:Npnn \__cn_get_syl:nn #1#2 { T , F , TF }
+  {
+    \tl_set:Ne \l__cn_key_tl { #1 , #2 }
+    \prop_get:NVNTF \g__cn_syl_prop \l__cn_key_tl \l__cn_syl_tl
+      { \prg_return_true: } { \prg_return_false: }
+  }
+\cs_new_protected:Npn \__cn_get_nlines:n #1
+  {
+    \tl_set:Nn \l__cn_key_tl {#1}
+    \prop_get:NVNF \g__cn_nlines_prop \l__cn_key_tl \l__cn_tmpa_tl
+      { \tl_set:Nn \l__cn_tmpa_tl { 0 } }
+    \int_set:Nn \l__cn_nl_int { \l__cn_tmpa_tl }
+  }
+\cs_new_protected:Npn \__cn_load_style:nn #1#2
+  {
+    \tl_set_eq:NN \l__cn_sy_font_tl \l__cn_syf_tl
+    \tl_set_eq:NN \l__cn_sy_align_tl \l__cn_syal_tl
+    \bool_set_eq:NN \l__cn_sy_hyph_bool \l__cn_hyph_bool
+    \tl_set:Ne \l__cn_key_tl { #1 , #2 }
+    \prop_get:NVNT \g__cn_sty_prop \l__cn_key_tl \l__cn_opts_tl
+      { \keys_set:nV { carnatic/syl } \l__cn_opts_tl }
+  }
+\cs_new_protected:Npn \__cn_make_syl:nnN #1#2#3
+  {
+    \__cn_load_style:nn {#1} {#2}
+    \hbox_set:Nn #3 { \__cn_colour:N \l__cn_syc_tl \l__cn_sy_font_tl \l__cn_hlpre_tl \l__cn_syl_tl }
+    % width=fixed: condense a syllable that does not fit
+    \bool_if:NF \l__cn_scan_bool
+      {
+        \str_if_eq:VnT \l__cn_syfit_tl { squeeze }
+          { \__cn_if_rigid:T { \__cn_fit_syl:nN {#2} #3 } }
+      }
+  }
+
+% ---- width=fixed: neither syllables nor markers may change a cell width
+\prg_new_protected_conditional:Npnn \__cn_if_rigid: { T , F , TF }
+  {
+    \bool_lazy_and:nnTF
+      { \str_if_eq_p:Vn \l__cn_width_tl { fixed } }
+      { ! \str_if_eq_p:ee { \__cn_aget:nn { kind } { \int_use:N \l__cn_k_int } } { t } }
+      { \prg_return_true: } { \prg_return_false: }
+  }
+\cs_new_protected:Npn \__cn_fit_syl:nN #1#2
+  {
+    \int_set_eq:NN \l__cn_room_int \l__cn_k_int
+    \dim_set:Nn \l__cn_room_dim { \__cn_aget:nn { w } { \int_use:N \l__cn_k_int } }
+    \bool_set_true:N \l__cn_room_bool
+    \bool_while_do:Nn \l__cn_room_bool
+      {
+        \bool_set_false:N \l__cn_room_bool
+        \int_compare:nNnT { \l__cn_room_int } < { \l__cn_K_int }
+          {
+            \int_incr:N \l__cn_room_int
+            \__cn_if_cell:nT { \int_use:N \l__cn_room_int }
+              {
+                \__cn_aex:nnF { sw } { \int_use:N \l__cn_room_int _ #1 }
+                  {
+                    \dim_add:Nn \l__cn_room_dim
+                      { \__cn_aget:nn { w } { \int_use:N \l__cn_room_int } }
+                    \bool_set_true:N \l__cn_room_bool
+                  }
+              }
+          }
+      }
+    \dim_sub:Nn \l__cn_room_dim { 0.1em }
+    \dim_compare:nNnT { \box_wd:N #2 } > { \l__cn_room_dim }
+      {
+        \box_set_eq:NN \l__cn_room_box #2
+        \hbox_set:Nn #2
+          {
+            \scalebox
+              { \fp_eval:n { \dim_to_fp:n { \l__cn_room_dim } / \dim_to_fp:n { \box_wd:N \l__cn_room_box } } }
+              [ 1 ] { \box_use:N \l__cn_room_box }
+          }
+      }
+  }
+
+% ---- svara / symbol / bar boxes
+\cs_new_protected:Npn \__cn_octave_custom:nn #1#2 {#2}
+\cs_new_protected:Npn \__cn_sup:n #1
+  { \raisebox { \l__cn_supr_tl } { \scalebox { \l__cn_sups_tl } {#1} } }
+\cs_new_protected:Npn \__cn_svara_p:nnnn #1#2#3#4
+  {
+    \tl_if_empty:nF {#2} { \__cn_sup:n {#2} \skip_horizontal:n { \l__cn_psep_tl } }
+    \__cn_octave:nn {#1} {#3}
+    \tl_if_empty:nF {#4} { \skip_horizontal:n { \l__cn_psep_tl } \__cn_sup:n {#4} }
+  }
+\cs_new_protected:Npn \__cn_octave:nn #1#2
+  {
+    \int_compare:nNnTF {#1} = { 0 }
+      {#2}
+      {
+        \str_case:VnF \l__cn_octcode_tl
+          {
+            { none }   {#2}
+            { custom } { \__cn_octave_custom:nn {#1} {#2} }
+          }
+          { \__cn_octave_dots:nn {#1} {#2} }
+      }
+  }
+\cs_new_protected:Npn \__cn_octave_dots:nn #1#2
+  {
+    \hbox_set:Nn \l__cn_pbox {#2}
+    \dim_set:Nn \l__cn_pw_dim { \box_wd:N \l__cn_pbox }
+    \__cn_dot_picture:
+    \int_compare:nNnTF {#1} > { 0 }
+      { \tl_set_eq:NN \l__cn_ocy_tl \l__cn_ou_tl }
+      { \tl_set_eq:NN \l__cn_ocy_tl \l__cn_od_tl }
+    \hbox_set:Nn \l__cn_ocbox
+      {
+        \copy \l__cn_dotbox
+        \prg_replicate:nn { \int_abs:n {#1} - 1 }
+          { \skip_horizontal:n { \l__cn_odsep_tl } \copy \l__cn_dotbox }
+      }
+    \hbox_to_wd:nn { \l__cn_pw_dim } { \box_use:N \l__cn_pbox }
+    \skip_horizontal:n { - \l__cn_pw_dim }
+    \hbox_to_wd:nn { \l__cn_pw_dim }
+      { \hss \raisebox { \l__cn_ocy_tl } [ 0pt ] [ 0pt ] { \box_use:N \l__cn_ocbox } \hss }
+  }
+\cs_new_protected:Npn \__cn_make_print:nnN #1#2#3
+  {
+    \str_case:nnF {#1}
+      {
+        { s } { \hbox_set:Nn #3 { \__cn_colour:N \l__cn_svc_tl \l__cn_scf_tl \l__cn_sf_tl #2 } }
+        { m } { \hbox_set:Nn #3 { \l__cn_mf_tl #2 } }
+      }
+      { \hbox_set:Nn #3 { \l__cn_hf_tl #2 } }
+  }
+\tl_new:N \l__cn_decL_tl
+\tl_new:N \l__cn_decR_tl
+\cs_new_protected:Npn \__cn_get_decos:nn #1#2
+  {
+    \tl_clear:N \l__cn_decL_tl
+    \tl_clear:N \l__cn_decR_tl
+    \str_if_eq:nnF {#1} { 0 }
+      {
+        \prop_get:NnNF \g__cn_barL_prop {#1} \l__cn_decL_tl { \tl_clear:N \l__cn_decL_tl }
+        \str_if_eq:nnT {#2} { full }
+          { \prop_get:NnNF \g__cn_barR_prop {#1} \l__cn_decR_tl { \tl_clear:N \l__cn_decR_tl } }
+      }
+  }
+\cs_new_protected:Npn \__cn_make_bar:nN #1#2
+  {
+    \prop_get:NnNF \l__cn_bar_prop {#1} \l__cn_tmpa_tl
+      { \tl_set:Nn \l__cn_tmpa_tl { \cnbar } }
+    \str_if_eq:nnTF {#1} { g }
+      { \tl_set_eq:NN \l__cn_tmpb_tl \l__cn_gls_tl }
+      { \tl_set_eq:NN \l__cn_tmpb_tl \l__cn_bs_tl }
+    \hbox_set:Nn #2
+      {
+        \tl_if_empty:NF \l__cn_decL_tl { \l__cn_decL_tl \skip_horizontal:n { \l__cn_dsep_tl } }
+        \skip_horizontal:n { \l__cn_tmpb_tl }
+        \l__cn_tmpa_tl
+        \skip_horizontal:n { \l__cn_tmpb_tl }
+        \tl_if_empty:NF \l__cn_decR_tl { \skip_horizontal:n { \l__cn_dsep_tl } \l__cn_decR_tl }
+      }
+  }
+
+% ---- widths and gaps
+\cs_new_protected:Npn \__cn_cell_width:nn #1#2
+  {
+    \bool_lazy_and:nnTF
+      { \str_if_eq_p:Vn \l__cn_width_tl { fixed } }
+      { \bool_lazy_and_p:nn { ! \str_if_eq_p:nn {#1} { m } } { ! \str_if_eq_p:nn {#1} { t } } }
+      {
+        \dim_set:Nn \l__cn_wcell_dim
+          { \dim_eval:n { \l__cn_aw_tl } * #2 / \l__cn_ticks_int }
+      }
+      {
+        \str_case:nnF {#1}
+          {
+            { m } { \dim_set_eq:NN \l__cn_wcell_dim \l__cn_wnat_dim }
+            { t } { \dim_set_eq:NN \l__cn_wcell_dim \l__cn_wnat_dim }
+            { d }
+              {
+                \dim_set:Nn \l__cn_wcell_dim
+                  { \dim_max:nn { \l__cn_wnat_dim }
+                      { \dim_eval:n { \l__cn_ditw_tl } * #2 / \l__cn_alen_int } }
+              }
+            { b }
+              {
+                \dim_set:Nn \l__cn_wcell_dim
+                  { \dim_eval:n { \l__cn_blw_tl } * #2 / \l__cn_ticks_int }
+              }
+          }
+          {
+            \dim_set:Nn \l__cn_wcell_dim
+              { \dim_max:nn { \l__cn_wnat_dim } { \l__cn_mcw_tl } }
+          }
+      }
+    % width=fixed: markers take no width
+    \bool_lazy_and:nnT
+      { \str_if_eq_p:Vn \l__cn_width_tl { fixed } } { \str_if_eq_p:nn {#1} { m } }
+      { \dim_zero:N \l__cn_wcell_dim }
+  }
+\cs_new_protected:Npn \__cn_set_gap:n #1
+  {
+    \str_if_eq:VnTF \l__cn_width_tl { fixed }
+      {
+        \bool_lazy_or:nnTF { \str_if_eq_p:nn {#1} { m } } { \str_if_eq_p:nn {#1} { t } }
+          { \dim_set:Nn \l__cn_gap_dim { \l__cn_cs_tl } }
+          { \dim_zero:N \l__cn_gap_dim }
+      }
+      { \dim_set:Nn \l__cn_gap_dim { \l__cn_cs_tl } }
+    \str_if_eq:VnT \l__cn_width_tl { pseudo }
+      {
+        \__cn_aex:nnTF { lev } { \int_eval:n { \l__cn_k_int + 1 } }
+          { \int_set:Nn \l__cn_nextlev_int { \__cn_aget:nn { lev } { \int_eval:n { \l__cn_k_int + 1 } } } }
+          { \int_zero:N \l__cn_nextlev_int }
+        \int_set:Nn \l__cn_tmpl_int { \int_min:nn { \l__cn_curlev_int } { \l__cn_nextlev_int } }
+        \int_compare:nNnT { \l__cn_tmpl_int } > { 0 }
+          {
+            \__cn_get_squeeze:n { \l__cn_tmpl_int }
+            \dim_sub:Nn \l__cn_gap_dim { \l__cn_sqv_dim }
+          }
+      }
+    % podi svaras: adjust the space between a post-podi and the next pre-podi
+    \__cn_aex:nnT { pf } { \int_use:N \l__cn_k_int }
+      {
+        \__cn_aex:nnT { pf } { \int_eval:n { \l__cn_k_int + 1 } }
+          {
+            \bool_lazy_and:nnT
+              { \int_compare_p:nNn { \__cn_aget:nn { pf } { \int_use:N \l__cn_k_int } } > { 1 } }
+              { \int_if_odd_p:n { \__cn_aget:nn { pf } { \int_eval:n { \l__cn_k_int + 1 } } } }
+              { \dim_add:Nn \l__cn_gap_dim { \l__cn_pgap_tl } }
+          }
+      }
+    % arbitrary groups of svaras: tighter spacing inside a group
+    \str_if_eq:VnF \l__cn_width_tl { fixed }
+      {
+        \__cn_aex:nnT { gid } { \int_use:N \l__cn_k_int }
+          {
+            \__cn_aex:nnT { gid } { \int_eval:n { \l__cn_k_int + 1 } }
+              {
+                \bool_lazy_and:nnT
+                  { \int_compare_p:nNn { \__cn_aget:nn { gid } { \int_use:N \l__cn_k_int } } > { 0 } }
+                  { \int_compare_p:nNn
+                      { \__cn_aget:nn { gid } { \int_use:N \l__cn_k_int } }
+                      = { \__cn_aget:nn { gid } { \int_eval:n { \l__cn_k_int + 1 } } } }
+                  {
+                    \tl_set:Ne \l__cn_key_tl { \__cn_aget:nn { gid } { \int_use:N \l__cn_k_int } }
+                    \prop_get:NVNF \g__cn_grpsq_prop \l__cn_key_tl \l__cn_tmpa_tl
+                      { \tl_set_eq:NN \l__cn_tmpa_tl \l__cn_gsq_tl }
+                    \dim_sub:Nn \l__cn_gap_dim { \dim_eval:n { \l__cn_tmpa_tl } }
+                  }
+              }
+          }
+      }
+    \dim_add:Nn \l__cn_gap_dim { \l__cn_extra_dim }
+    % width=fixed: markers add no gap either
+    \bool_lazy_and:nnT
+      { \str_if_eq_p:Vn \l__cn_width_tl { fixed } } { \str_if_eq_p:nn {#1} { m } }
+      { \dim_set_eq:NN \l__cn_gap_dim \l__cn_extra_dim }
+  }
+\int_new:N \l__cn_tmpl_int
+\tl_new:N \l__cn_srht_tl
+\tl_new:N \l__cn_srdp_tl
+\dim_new:N \l__cn_sqv_dim
+\clist_new:N \l__cn_sqlist_clist
+\cs_new_protected:Npn \__cn_get_squeeze:n #1
+  {
+    \clist_set:NV \l__cn_sqlist_clist \l__cn_sq_tl
+    \int_set:Nn \l__cn_tmpa_int { \clist_count:N \l__cn_sqlist_clist }
+    \int_compare:nNnTF { \l__cn_tmpa_int } = { 0 }
+      { \dim_zero:N \l__cn_sqv_dim }
+      {
+        \int_compare:nNnTF {#1} > { \l__cn_tmpa_int }
+          {
+            \dim_set:Nn \l__cn_sqv_dim { \clist_item:Nn \l__cn_sqlist_clist { \l__cn_tmpa_int } }
+            \dim_set:Nn \l__cn_sqv_dim
+              { \fp_eval:n { \l__cn_sqf_tl ^ ( #1 - \l__cn_tmpa_int ) } \l__cn_sqv_dim }
+          }
+          { \dim_set:Nn \l__cn_sqv_dim { \clist_item:Nn \l__cn_sqlist_clist {#1} } }
+      }
+  }
+
+% ---- sahitya fit = spread (fixed width only)
+% A long syllable may use the room of the hold marks next to it, which move
+% aside.  It is condensed only if that is still not enough.  Bars are never
+% crossed.  Each sahitya line is handled one stretch between bars at a time.
+\seq_new:N \l__cn_sp_cells_seq     % cells of the current stretch
+\seq_new:N \l__cn_sp_real_seq      % those with a real syllable
+\seq_new:N \l__cn_sp_dash_seq      % hold marks waiting to be placed
+\int_new:N \l__cn_sp_line_int
+\int_new:N \l__cn_sp_nl_int        % hold marks to the left / right
+\int_new:N \l__cn_sp_nr_int
+\int_new:N \l__cn_sp_n_int
+\int_new:N \l__cn_sp_prev_int      % previous real syllable (0 = none)
+\int_new:N \l__cn_sp_next_int      % next real syllable (0 = none)
+\dim_new:N \l__cn_sp_x_dim
+\dim_new:N \l__cn_sp_end_dim       % right edge of the previous syllable
+\dim_new:N \l__cn_sp_lb_dim
+\dim_new:N \l__cn_sp_rb_dim
+\dim_new:N \l__cn_sp_dl_dim
+\dim_new:N \l__cn_sp_dr_dim
+\dim_new:N \l__cn_sp_s_dim
+\dim_new:N \l__cn_sp_w_dim
+\dim_new:N \l__cn_sp_a_dim
+\dim_new:N \l__cn_sp_pad_dim
+\dim_new:N \l__cn_sp_off_dim
+\bool_new:N \l__cn_sp_move_bool
+
+\cs_new_protected:Npn \__cn_condense:Nn #1#2
+  {
+    \box_set_eq:NN \l__cn_room_box #1
+    \hbox_set:Nn #1
+      {
+        \scalebox
+          { \fp_eval:n { \dim_to_fp:n {#2} / \dim_to_fp:n { \box_wd:N \l__cn_room_box } } }
+          [ 1 ] { \box_use:N \l__cn_room_box }
+      }
+  }
+
+\cs_new_protected:Npn \__cn_spread_sahitya:
+  {
+    \bool_lazy_and:nnT
+      { \str_if_eq_p:Vn \l__cn_width_tl { fixed } }
+      { \str_if_eq_p:Vn \l__cn_syfit_tl { spread } }
+      {
+        \dim_set:Nn \l__cn_sp_pad_dim { 0.1em }
+        \int_step_inline:nn { \l__cn_sylmax_int }
+          {
+            \int_set:Nn \l__cn_sp_line_int {##1}
+            \seq_clear:N \l__cn_sp_cells_seq
+            \dim_zero:N \l__cn_sp_x_dim
+            \int_step_inline:nn { \l__cn_K_int }
+              {
+                \__cn_if_cell:nTF {####1}
+                  {
+                    \seq_put_right:Nn \l__cn_sp_cells_seq {####1}
+                    \__cn_aset:nnn { spx } {####1} { \dim_use:N \l__cn_sp_x_dim }
+                    \dim_add:Nn \l__cn_sp_x_dim
+                      { \__cn_aget:nn { w } {####1} + \l__cn_extra_dim }
+                  }
+                  { \__cn_sp_stretch: }
+              }
+            \__cn_sp_stretch:
+          }
+      }
+  }
+
+\cs_new:Npn \__cn_sp_key:n #1 { #1 _ \int_use:N \l__cn_sp_line_int }
+% natural offset of the syllable of cell #1 inside its cell -> \l__cn_sp_off_dim
+\cs_new_protected:Npn \__cn_sp_natural:n #1
+  {
+    \dim_set:Nn \l__cn_sp_s_dim { \__cn_aget:nn { sw } { \__cn_sp_key:n {#1} } }
+    \dim_set:Nn \l__cn_sp_w_dim { \__cn_aget:nn { w } {#1} }
+    \str_case:VnF \l__cn_syal_tl
+      {
+        { center }
+          { \dim_set:Nn \l__cn_sp_off_dim
+              { \dim_max:nn { 0pt } { ( \l__cn_sp_w_dim - \l__cn_sp_s_dim ) / 2 } } }
+        { right }
+          { \dim_set:Nn \l__cn_sp_off_dim
+              { \dim_max:nn { 0pt } { \l__cn_sp_w_dim - \l__cn_sp_s_dim } } }
+      }
+      { \dim_zero:N \l__cn_sp_off_dim }
+  }
+
+\cs_new_protected:Npn \__cn_sp_stretch:
+  {
+    \seq_if_empty:NF \l__cn_sp_cells_seq
+      {
+        \seq_clear:N \l__cn_sp_real_seq
+        \seq_map_inline:Nn \l__cn_sp_cells_seq
+          {
+            \__cn_aex:nnT { sw } { \__cn_sp_key:n {##1} }
+              {
+                \__cn_aex:nnF { mv } { \__cn_sp_key:n {##1} }
+                  { \seq_put_right:Nn \l__cn_sp_real_seq {##1} }
+              }
+          }
+        \int_zero:N \l__cn_sp_prev_int
+        \dim_zero:N \l__cn_sp_end_dim
+        \seq_map_inline:Nn \l__cn_sp_real_seq { \__cn_sp_syl:n {##1} }
+        % hold marks after the last syllable
+        \__cn_sp_between:nn { \l__cn_sp_prev_int } { 0 }
+        \__cn_sp_dashes:n { \l__cn_sp_x_dim }
+        \seq_clear:N \l__cn_sp_cells_seq
+      }
+    \dim_zero:N \l__cn_sp_x_dim
+  }
+
+% collect the hold marks between cells #1 and #2 (0 = edge of the stretch)
+\cs_new_protected:Npn \__cn_sp_between:nn #1#2
+  {
+    \seq_clear:N \l__cn_sp_dash_seq
+    \seq_map_inline:Nn \l__cn_sp_cells_seq
+      {
+        \bool_lazy_and:nnT
+          { \int_compare_p:nNn {##1} > {#1} }
+          {
+            \bool_lazy_or_p:nn
+              { \int_compare_p:n { (#2) = 0 } } { \int_compare_p:n { ##1 < (#2) } }
+          }
+          {
+            \__cn_aex:nnT { mv } { \__cn_sp_key:n {##1} }
+              { \seq_put_right:Nn \l__cn_sp_dash_seq {##1} }
+          }
+      }
+  }
+% total room the collected marks need
+\cs_new_protected:Npn \__cn_sp_need:N #1
+  {
+    \dim_zero:N #1
+    \seq_map_inline:Nn \l__cn_sp_dash_seq
+      {
+        \dim_add:Nn #1
+          { \__cn_aget:nn { sw } { \__cn_sp_key:n {##1} } + \l__cn_sp_pad_dim * 2 }
+      }
+  }
+% if a mark between \l__cn_sp_end_dim and #1 collides, spread them evenly there
+\cs_new_protected:Npn \__cn_sp_dashes:n #1
+  {
+    \dim_set:Nn \l__cn_sp_a_dim {#1}
+    \bool_set_false:N \l__cn_sp_move_bool
+    \seq_map_inline:Nn \l__cn_sp_dash_seq
+      {
+        \__cn_sp_natural:n {##1}
+        \dim_add:Nn \l__cn_sp_off_dim { \__cn_aget:nn { spx } {##1} }
+        \bool_lazy_or:nnT
+          { \dim_compare_p:nNn { \l__cn_sp_off_dim } < { \l__cn_sp_end_dim - 0.01pt } }
+          { \dim_compare_p:nNn { \l__cn_sp_off_dim + \l__cn_sp_s_dim } > { \l__cn_sp_a_dim + 0.01pt } }
+          { \bool_set_true:N \l__cn_sp_move_bool }
+      }
+    \bool_if:NT \l__cn_sp_move_bool
+      {
+        \int_zero:N \l__cn_sp_n_int
+        \seq_map_inline:Nn \l__cn_sp_dash_seq
+          {
+            \int_incr:N \l__cn_sp_n_int
+            \__cn_aset:nnn { sx } { \__cn_sp_key:n {##1} }
+              {
+                \dim_eval:n
+                  {
+                    \l__cn_sp_end_dim
+                    + ( \l__cn_sp_a_dim - \l__cn_sp_end_dim )
+                      * ( 2 * \l__cn_sp_n_int - 1 ) / ( 2 * \seq_count:N \l__cn_sp_dash_seq )
+                    - \__cn_aget:nn { sw } { \__cn_sp_key:n {##1} } / 2
+                    - \__cn_aget:nn { spx } {##1}
+                  }
+              }
+          }
+      }
+  }
+
+% place the syllable of cell #1
+\cs_new_protected:Npn \__cn_sp_syl:n #1
+  {
+    % the next real syllable
+    \int_zero:N \l__cn_sp_next_int
+    \seq_map_inline:Nn \l__cn_sp_real_seq
+      {
+        \bool_lazy_and:nnT
+          { \int_compare_p:nNn { \l__cn_sp_next_int } = { 0 } }
+          { \int_compare_p:nNn {##1} > {#1} }
+          { \int_set:Nn \l__cn_sp_next_int {##1} }
+      }
+    \__cn_sp_between:nn {#1} { \l__cn_sp_next_int }
+    \int_set:Nn \l__cn_sp_nr_int { \seq_count:N \l__cn_sp_dash_seq }
+    \__cn_sp_need:N \l__cn_sp_dr_dim
+    % right limit
+    \int_compare:nNnTF { \l__cn_sp_next_int } = { 0 }
+      { \dim_set_eq:NN \l__cn_sp_rb_dim \l__cn_sp_x_dim }
+      {
+        \__cn_sp_natural:n { \int_use:N \l__cn_sp_next_int }
+        \dim_set:Nn \l__cn_sp_rb_dim
+          { \__cn_aget:nn { spx } { \int_use:N \l__cn_sp_next_int } + \l__cn_sp_off_dim - \l__cn_sylg_tl }
+      }
+    \dim_sub:Nn \l__cn_sp_rb_dim { \l__cn_sp_dr_dim }
+    \__cn_sp_between:nn { \l__cn_sp_prev_int } {#1}
+    \int_set:Nn \l__cn_sp_nl_int { \seq_count:N \l__cn_sp_dash_seq }
+    \__cn_sp_need:N \l__cn_sp_dl_dim
+    % left limit
+    \int_compare:nNnTF { \l__cn_sp_nl_int } = { 0 }
+      { \dim_set:Nn \l__cn_sp_lb_dim { \__cn_aget:nn { spx } {#1} } }
+      { \dim_set:Nn \l__cn_sp_lb_dim { \l__cn_sp_end_dim + \l__cn_sp_dl_dim } }
+    \__cn_sp_natural:n {#1}
+    \dim_compare:nNnTF { \l__cn_sp_s_dim } > { \l__cn_sp_w_dim - 0.1em }
+      {
+        \int_compare:nNnTF { \l__cn_sp_nl_int + \l__cn_sp_nr_int } = { 0 }
+          {
+            % no hold marks around: the syllable stays; condense if needed
+            \dim_sub:Nn \l__cn_sp_rb_dim { \__cn_aget:nn { spx } {#1} }
+            \dim_set:Nn \l__cn_sp_rb_dim
+              { \dim_max:nn { \l__cn_sp_w_dim } { \l__cn_sp_rb_dim } - 0.1em }
+            \dim_compare:nNnT { \l__cn_sp_s_dim } > { \l__cn_sp_rb_dim }
+              {
+                \dim_set_eq:NN \l__cn_sp_s_dim \l__cn_sp_rb_dim
+                \__cn_aset:nnn { sc } { \__cn_sp_key:n {#1} } { \dim_use:N \l__cn_sp_s_dim }
+              }
+          }
+          {
+            % with nothing on the right, keep to the own cell
+            \bool_lazy_and:nnT
+              { \int_compare_p:nNn { \l__cn_sp_nr_int } = { 0 } }
+              { \int_compare_p:nNn { \l__cn_sp_next_int } > { 0 } }
+              {
+                \dim_set:Nn \l__cn_sp_rb_dim
+                  { \__cn_aget:nn { spx } {#1} + \l__cn_sp_w_dim - 0.1em }
+              }
+            \dim_compare:nNnTF { \l__cn_sp_s_dim } > { \l__cn_sp_rb_dim - \l__cn_sp_lb_dim }
+              {
+                \dim_set:Nn \l__cn_sp_s_dim
+                  { \dim_max:nn { \l__cn_sp_w_dim - 0.1em } { \l__cn_sp_rb_dim - \l__cn_sp_lb_dim } }
+                \__cn_aset:nnn { sc } { \__cn_sp_key:n {#1} } { \dim_use:N \l__cn_sp_s_dim }
+                \dim_set_eq:NN \l__cn_sp_off_dim \l__cn_sp_lb_dim
+              }
+              {
+                % centre under the svara, pushed inside the limits
+                \str_if_eq:VnTF \l__cn_syal_tl { left }
+                  { \dim_set:Nn \l__cn_sp_off_dim { \__cn_aget:nn { spx } {#1} } }
+                  {
+                    \dim_set:Nn \l__cn_sp_off_dim
+                      { \__cn_aget:nn { spx } {#1} + ( \l__cn_sp_w_dim - \l__cn_sp_s_dim ) / 2 }
+                  }
+                \dim_set:Nn \l__cn_sp_off_dim
+                  { \dim_max:nn { \l__cn_sp_off_dim } { \l__cn_sp_lb_dim } }
+                \dim_set:Nn \l__cn_sp_off_dim
+                  { \dim_min:nn { \l__cn_sp_off_dim } { \l__cn_sp_rb_dim - \l__cn_sp_s_dim } }
+              }
+            \dim_sub:Nn \l__cn_sp_off_dim { \__cn_aget:nn { spx } {#1} }
+            \__cn_aset:nnn { sx } { \__cn_sp_key:n {#1} } { \dim_use:N \l__cn_sp_off_dim }
+          }
+      }
+      { }
+    % move the marks on the left out of the way, then remember the right edge
+    \dim_set:Nn \l__cn_sp_lb_dim { \__cn_aget:nn { spx } {#1} + \l__cn_sp_off_dim }
+    \dim_set:Nn \l__cn_sp_rb_dim { \l__cn_sp_lb_dim + \l__cn_sp_s_dim }
+    \__cn_sp_dashes:n { \l__cn_sp_lb_dim }
+    \dim_set_eq:NN \l__cn_sp_end_dim \l__cn_sp_rb_dim
+    \int_set:Nn \l__cn_sp_prev_int {#1}
+  }
+
+% ---- the item macros (executed twice: scan pass, build pass)
+\cs_new_protected:Npn \__cn_i_cell:nnnnnn #1#2#3#4#5#6
+  {
+    \int_incr:N \l__cn_k_int
+    \bool_if:NTF \l__cn_scan_bool
+      { \__cn_scan_cell:nnnnnn {#1} {#2} {#3} {#4} {#5} {#6} }
+      { \__cn_build_cell:nnnnnn {#1} {#2} {#3} {#4} {#5} {#6} }
+  }
+\cs_new_protected:Npn \__cn_scan_cell:nnnnnn #1#2#3#4#5#6
+  {
+    \__cn_aset:nnn { kind } { \int_use:N \l__cn_k_int } {#2}
+    \str_if_eq:nnF {#2} { t } { \bool_set_true:N \l__cn_anys_bool }
+    \__cn_make_print:nnN {#2} {#6} \l__cn_pbox
+    \dim_set:Nn \l__cn_wnat_dim { \box_wd:N \l__cn_pbox }
+    \__cn_cell_width:nn {#2} {#4}
+    \__cn_aset:nnn { ty }  { \int_use:N \l__cn_k_int } { c }
+    \__cn_aset:nnn { w }   { \int_use:N \l__cn_k_int } { \dim_use:N \l__cn_wcell_dim }
+    \__cn_aset:nnn { w0 }  { \int_use:N \l__cn_k_int } { \dim_use:N \l__cn_wcell_dim }
+    \__cn_aset:nnn { lev } { \int_use:N \l__cn_k_int } {#5}
+    \prop_get:NnNF \g__cn_pflag_prop {#1} \l__cn_tmpa_tl { \tl_set:Nn \l__cn_tmpa_tl { 0 } }
+    \__cn_aset:nnn { pf } { \int_use:N \l__cn_k_int } { \l__cn_tmpa_tl }
+    \prop_get:NnNF \g__cn_grp_prop {#1} \l__cn_tmpa_tl { \tl_set:Nn \l__cn_tmpa_tl { 0 } }
+    \__cn_aset:nnn { gid } { \int_use:N \l__cn_k_int } { \l__cn_tmpa_tl }
+    \__cn_get_nlines:n {#3}
+    \__cn_aset:nnn { nl }  { \int_use:N \l__cn_k_int } { \int_use:N \l__cn_nl_int }
+    \int_step_inline:nn { \l__cn_nl_int }
+      {
+        \__cn_get_syl_x:nnnnT {#1} {##1} {#2} {#6}
+          {
+            \prop_get:NnNF \g__cn_hl_prop {#1} \l__cn_hlpre_tl { \tl_clear:N \l__cn_hlpre_tl }
+            \__cn_make_syl:nnN {#3} {##1} \l__cn_sbox
+            \__cn_aset:nnn { sw } { \int_use:N \l__cn_k_int _ ##1 }
+              { \dim_eval:n { \box_wd:N \l__cn_sbox } }
+            \int_set:Nn \l__cn_sylmax_int { \int_max:nn { \l__cn_sylmax_int } {##1} }
+            % hold marks (copied holds, skip marks) may be moved to make room
+            \__cn_get_syl:nnTF {#1} {##1}
+              {
+                \tl_if_eq:NNT \l__cn_syl_tl \l__cn_sysk_tl
+                  { \__cn_aset:nnn { mv } { \int_use:N \l__cn_k_int _ ##1 } { 1 } }
+              }
+              { \__cn_aset:nnn { mv } { \int_use:N \l__cn_k_int _ ##1 } { 1 } }
+          }
+      }
+  }
+\cs_new_protected:Npn \__cn_build_cell:nnnnnn #1#2#3#4#5#6
+  {
+    \dim_set:Nn \l__cn_w_dim  { \__cn_aget:nn { w }  { \int_use:N \l__cn_k_int } }
+    \dim_set:Nn \l__cn_wz_dim { \__cn_aget:nn { w0 } { \int_use:N \l__cn_k_int } }
+    \int_set:Nn \l__cn_curlev_int {#5}
+    \__cn_make_print:nnN {#2} {#6} \l__cn_pbox
+    \dim_set:Nn \l__cn_wnat_dim { \box_wd:N \l__cn_pbox }
+    % fixed width: squeeze the glyphs into their slot
+    \bool_if:nT
+      {
+        \str_if_eq_p:Vn \l__cn_width_tl { fixed }
+        && ! \str_if_eq_p:nn {#2} { m }
+        && \dim_compare_p:nNn { \l__cn_wnat_dim } > { \l__cn_wz_dim }
+        && \dim_compare_p:nNn { \l__cn_wnat_dim } > { 0pt }
+      }
+      {
+        \hbox_set:Nn \l__cn_pbox
+          {
+            \scalebox
+              { \fp_eval:n { \dim_to_fp:n { \l__cn_wz_dim } / \dim_to_fp:n { \l__cn_wnat_dim } } }
+              [ 1 ] { \box_use:N \l__cn_pbox }
+          }
+        \dim_set:Nn \l__cn_wnat_dim { \l__cn_wz_dim }
+      }
+    % horizontal position of the svara in its cell
+    \bool_lazy_and:nnTF
+      { \str_if_eq_p:nn {#2} { s } }
+      { \bool_lazy_and_p:nn { \str_if_eq_p:Vn \l__cn_sa_tl { left } } { ! \str_if_eq_p:Vn \l__cn_width_tl { fixed } } }
+      { \dim_zero:N \l__cn_off_dim }
+      { \dim_set:Nn \l__cn_off_dim { \dim_max:nn { 0pt } { ( \l__cn_wz_dim - \l__cn_wnat_dim ) / 2 } } }
+    \__cn_row_put:nnnN { S } { 1 } { \l__cn_x_dim + \l__cn_off_dim } \l__cn_pbox
+    % sahitya lines
+    \int_step_inline:nn { \__cn_aget:nn { nl } { \int_use:N \l__cn_k_int } }
+      {
+        \__cn_get_syl_x:nnnnT {#1} {##1} {#2} {#6}
+          {
+            \prop_get:NnNF \g__cn_hl_prop {#1} \l__cn_hlpre_tl { \tl_clear:N \l__cn_hlpre_tl }
+            \__cn_make_syl:nnN {#3} {##1} \l__cn_sbox
+            \dim_set:Nn \l__cn_sw_dim { \box_wd:N \l__cn_sbox }
+            \str_case:VnF \l__cn_sy_align_tl
+              {
+                { left }   { \dim_zero:N \l__cn_off_dim }
+                { center } { \dim_set:Nn \l__cn_off_dim
+                              { \dim_max:nn { 0pt } { ( \l__cn_w_dim - \l__cn_sw_dim ) / 2 } } }
+                { right }  { \dim_set:Nn \l__cn_off_dim
+                              { \dim_max:nn { 0pt } { \l__cn_w_dim - \l__cn_sw_dim } } }
+              }
+              { \dim_zero:N \l__cn_off_dim }
+            \__cn_aex:nnT { sx } { \int_use:N \l__cn_k_int _ ##1 }
+              { \dim_set:Nn \l__cn_off_dim { \__cn_aget:nn { sx } { \int_use:N \l__cn_k_int _ ##1 } } }
+            \__cn_aex:nnT { sc } { \int_use:N \l__cn_k_int _ ##1 }
+              { \__cn_condense:Nn \l__cn_sbox { \__cn_aget:nn { sc } { \int_use:N \l__cn_k_int _ ##1 } } }
+            \__cn_row_put:nnnN { L } {##1} { \l__cn_x_dim + \l__cn_off_dim } \l__cn_sbox
+          }
+      }
+    \__cn_set_gap:n {#2}
+    \dim_add:Nn \l__cn_x_dim { \l__cn_w_dim + \l__cn_gap_dim }
+    \dim_set_eq:NN \l__cn_lastgap_dim \l__cn_gap_dim
+  }
+\cs_new_protected:Npn \__cn_i_bar:nn #1#2 { \__cn_do_bar_item:nnn {#1} {#2} { full } }
+\cs_new_protected:Npn \__cn_i_barcopy:nn #1#2 { \__cn_do_bar_item:nnn {#1} {#2} { copy } }
+\cs_new_protected:Npn \__cn_do_bar_item:nnn #1#2#3
+  {
+    \int_incr:N \l__cn_k_int
+    \__cn_get_decos:nn {#2} {#3}
+    \bool_lazy_and:nnT
+      { \bool_if_p:N \g__cn_hidel_bool }
+      { \int_compare_p:nNn { \l__cn_k_int } = { \l__cn_K_int } }
+      { \tl_clear:N \l__cn_decL_tl }
+    \__cn_make_bar:nN {#1} \l__cn_bbox
+    \dim_set:Nn \l__cn_w_dim { \box_wd:N \l__cn_bbox }
+    \bool_if:NTF \l__cn_scan_bool
+      {
+        \bool_set_true:N \l__cn_anys_bool
+        \__cn_aset:nnn { ty }  { \int_use:N \l__cn_k_int } { b }
+        \__cn_aset:nnn { w }   { \int_use:N \l__cn_k_int } { \dim_use:N \l__cn_w_dim }
+        \__cn_aset:nnn { lev } { \int_use:N \l__cn_k_int } { 0 }
+        \__cn_aset:nnn { nl }  { \int_use:N \l__cn_k_int } { 0 }
+      }
+      {
+        \__cn_row_put:nnnN { S } { 1 } { \l__cn_x_dim } \l__cn_bbox
+        \int_zero:N \l__cn_curlev_int
+        \__cn_set_gap:n { b }
+        \dim_add:Nn \l__cn_x_dim { \l__cn_w_dim + \l__cn_gap_dim }
+        \dim_set_eq:NN \l__cn_lastgap_dim \l__cn_gap_dim
+      }
+  }
+\cs_new_protected:Npn \__cn_i_pickup: { }
+
+% ---- spans: underline groups and gamakas
+\cs_new_protected:Npn \__cn_span_pop:NN #1#2
+  {
+    \seq_if_empty:NTF #1
+      { \dim_zero:N \l__cn_xs_dim \int_zero:N \l__cn_ch_int }
+      {
+        \seq_pop:NN #1 \l__cn_tmpa_tl
+        \dim_set:Nn \l__cn_xs_dim { \l__cn_tmpa_tl }
+        \seq_pop:NN #2 \l__cn_tmpa_tl
+        \int_set:Nn \l__cn_ch_int { \l__cn_tmpa_tl }
+      }
+  }
+\cs_new_protected:Npn \__cn_span_update:Nn #1#2
+  {
+    \seq_if_empty:NF #1
+      {
+        \seq_pop:NN #1 \l__cn_tmpb_tl
+        \seq_push:Ne #1 { \int_max:nn { \l__cn_tmpb_tl } {#2} }
+      }
+  }
+\cs_new_protected:Npn \__cn_i_ulb:
+  {
+    \bool_if:NF \l__cn_scan_bool
+      {
+        \seq_push:Ne \l__cn_ux_seq { \dim_use:N \l__cn_x_dim }
+        \seq_push:Nn \l__cn_uh_seq { 0 }
+      }
+  }
+\cs_new_protected:Npn \__cn_i_ule: { \bool_if:NF \l__cn_scan_bool { \__cn_end_ul: } }
+\seq_new:N \l__cn_bx_seq
+\seq_new:N \l__cn_bc_seq
+\seq_new:N \l__cn_bf_seq
+\seq_new:N \l__cn_bgs_seq
+\box_new:N \l__cn_bgbox
+\dim_new:N \l__cn_bgx_dim
+\dim_new:N \l__cn_bgw_dim
+\dim_new:N \l__cn_bgd_dim
+\cs_new_protected:Npn \__cn_i_bgb:nn #1#2
+  {
+    \bool_if:NF \l__cn_scan_bool
+      {
+        \seq_push:Ne \l__cn_bx_seq { \dim_use:N \l__cn_x_dim }
+        \seq_push:Nn \l__cn_bc_seq {#1}
+        \seq_push:Nn \l__cn_bf_seq {#2}
+      }
+  }
+\cs_new_protected:Npn \__cn_i_bge:nn #1#2 { \bool_if:NF \l__cn_scan_bool { \__cn_end_bg:nn {#1} {#2} } }
+\cs_new_protected:Npn \__cn_end_bg:nn #1#2
+  {
+    \seq_if_empty:NTF \l__cn_bx_seq
+      { \dim_zero:N \l__cn_xs_dim }
+      {
+        \seq_pop:NN \l__cn_bx_seq \l__cn_tmpa_tl
+        \dim_set:Nn \l__cn_xs_dim { \l__cn_tmpa_tl }
+        \seq_pop:NN \l__cn_bc_seq \l__cn_tmpa_tl
+        \seq_pop:NN \l__cn_bf_seq \l__cn_tmpa_tl
+      }
+    \dim_set:Nn \l__cn_xe_dim { \l__cn_x_dim - \l__cn_lastgap_dim }
+    \seq_put_right:Ne \l__cn_bgs_seq
+      { { \dim_use:N \l__cn_xs_dim } { \dim_use:N \l__cn_xe_dim } { \exp_not:n {#1} } { \exp_not:n {#2} } }
+  }
+\cs_new_protected:Npn \__cn_bg_rect:nnnn #1#2#3#4
+  {
+    \dim_set:Nn \l__cn_pdim_dim { \dim_max:nn { 0pt } { #1 - \dim_eval:n { \l__cn_bgp_tl } } }
+    \skip_horizontal:n { \l__cn_pdim_dim - \l__cn_bgx_dim }
+    \str_if_eq:nnTF {#4} { true }
+      { \dim_set_eq:NN \l__cn_bgd_dim \l__cn_tmpa_dim }
+      { \dim_set:Nn \l__cn_bgd_dim { \l__cn_rdp_tl } }
+    \dim_set:Nn \l__cn_bgx_dim { #2 + \dim_eval:n { \l__cn_bgp_tl } }
+    \group_begin:
+      \color {#3}
+      \vrule width \dim_eval:n { \l__cn_bgx_dim - \l__cn_pdim_dim }
+             height \dim_eval:n { \l__cn_rht_tl } depth \dim_eval:n { \l__cn_bgd_dim }
+    \group_end:
+  }
+\cs_new_protected:Npn \__cn_end_ul:
+  {
+    \__cn_span_pop:NN \l__cn_ux_seq \l__cn_uh_seq
+    \int_set:Nn \l__cn_tier_int { \l__cn_ch_int + 1 }
+    \dim_set:Nn \l__cn_xe_dim { \l__cn_x_dim - \l__cn_lastgap_dim }
+    \dim_set:Nn \l__cn_gw_dim
+      { \l__cn_xe_dim - \l__cn_xs_dim - \dim_eval:n { \l__cn_ultrim_tl } * 2 }
+    \dim_compare:nNnT { \l__cn_gw_dim } > { 0pt }
+      {
+        \hbox_set:Nn \l__cn_gbox
+          { \vrule width \l__cn_gw_dim height \dim_eval:n { \l__cn_ulth_tl } depth 0pt }
+        \__cn_row_put:nnnN { U } { \int_use:N \l__cn_tier_int }
+          { \l__cn_xs_dim + \dim_eval:n { \l__cn_ultrim_tl } } \l__cn_gbox
+      }
+    \__cn_span_update:Nn \l__cn_uh_seq { \l__cn_tier_int }
+    \int_set:Nn \l__cn_ulmax_int { \int_max:nn { \l__cn_ulmax_int } { \l__cn_tier_int } }
+  }
+% half the width of cell #1, used by ends=center
+\cs_new_protected:Npn \__cn_half:nN #1#2
+  {
+    \dim_zero:N #2
+    \__cn_aex:nnT { ty } {#1}
+      {
+        \__cn_if_cell:nT {#1}
+          { \dim_set:Nn #2 { \__cn_aget:nn { w } {#1} } \dim_set:Nn #2 { #2 / 2 } }
+      }
+  }
+\cs_new_protected:Npn \__cn_i_gamb:nn #1#2
+  {
+    \bool_if:NF \l__cn_scan_bool
+      {
+        \seq_push:Ne \l__cn_gx_seq { \dim_use:N \l__cn_x_dim }
+        \seq_push:Nn \l__cn_gh_seq { 0 }
+        \seq_push:Nn \l__cn_gn_seq {#1}
+        \seq_push:Nn \l__cn_gk_seq {#2}
+        \__cn_half:nN { \int_eval:n { \l__cn_k_int + 1 } } \l__cn_hl_dim
+        \seq_push:Ne \l__cn_gl_seq { \dim_use:N \l__cn_hl_dim }
+      }
+  }
+\cs_new_protected:Npn \__cn_i_game:nn #1#2
+  { \bool_if:NF \l__cn_scan_bool { \bool_set_false:N \l__cn_cutr_bool \__cn_end_gam:nn {#1} {#2} } }
+\cs_new_protected:Npn \__cn_i_between:nn #1#2
+  {
+    \bool_if:NF \l__cn_scan_bool
+      {
+        \dim_zero:N \l__cn_gw_dim
+        \bool_set_false:N \l__cn_cutl_bool
+        \bool_set_false:N \l__cn_cutr_bool
+        \__cn_draw_gam:nn {#1} {#2}
+        \dim_set:Nn \l__cn_pdim_dim
+          { \dim_max:nn { 0pt } { \l__cn_x_dim - \l__cn_lastgap_dim / 2 - \box_wd:N \l__cn_gbox / 2 } }
+        \__cn_row_put:nnnN { S } { 1 } { \l__cn_pdim_dim } \l__cn_gbox
+      }
+  }
+\cs_new_protected:Npn \__cn_end_gam:nn #1#2
+  {
+    \dim_zero:N \l__cn_hl_dim
+    \seq_if_empty:NTF \l__cn_gx_seq
+      { \bool_set_true:N \l__cn_cutl_bool }
+      {
+        \bool_set_false:N \l__cn_cutl_bool
+        \seq_pop:NN \l__cn_gn_seq \l__cn_tmpa_tl
+        \seq_pop:NN \l__cn_gk_seq \l__cn_tmpa_tl
+        \seq_pop:NN \l__cn_gl_seq \l__cn_tmpa_tl
+        \dim_set:Nn \l__cn_hl_dim { \l__cn_tmpa_tl }
+      }
+    \__cn_span_pop:NN \l__cn_gx_seq \l__cn_gh_seq
+    \int_set:Nn \l__cn_tier_int { \l__cn_ch_int + 1 }
+    \dim_set:Nn \l__cn_xe_dim { \l__cn_x_dim - \l__cn_lastgap_dim }
+    \__cn_half:nN { \int_use:N \l__cn_k_int } \l__cn_hr_dim
+    \bool_if:NT \l__cn_cutr_bool { \dim_zero:N \l__cn_hr_dim }
+    \__cn_gam_defaults:
+    \__cn_gam_apply:n {#1}
+    \keys_set:nn { carnatic/gam } {#2}
+    % trim to the centres, unless the span is a single cell
+    \bool_lazy_and:nnT
+      { \str_if_eq_p:Vn \l__cn_g_ends_tl { center } }
+      {
+        \dim_compare_p:n
+          { \l__cn_xe_dim - \l__cn_xs_dim - \l__cn_hl_dim - \l__cn_hr_dim > 0.3em }
+      }
+      {
+        \dim_add:Nn \l__cn_xs_dim { \l__cn_hl_dim }
+        \dim_sub:Nn \l__cn_xe_dim { \l__cn_hr_dim }
+      }
+    \dim_set:Nn \l__cn_gw_dim { \dim_max:nn { \l__cn_xe_dim - \l__cn_xs_dim } { 0.3em } }
+    \__cn_draw_gam:nn {#1} {#2}
+    \__cn_row_put:nnnN { G } { \int_use:N \l__cn_tier_int } { \l__cn_xs_dim } \l__cn_gbox
+    \__cn_span_update:Nn \l__cn_gh_seq { \l__cn_tier_int }
+    \int_set:Nn \l__cn_gmax_int { \int_max:nn { \l__cn_gmax_int } { \l__cn_tier_int } }
+  }
+\cs_new_protected:Npn \__cn_close_open:
+  {
+    \bool_until_do:nn { \seq_if_empty_p:N \l__cn_gx_seq }
+      {
+        \seq_get:NN \l__cn_gn_seq \l__cn_gnn_tl
+        \seq_get:NN \l__cn_gk_seq \l__cn_gkk_tl
+        \bool_set_true:N \l__cn_cutr_bool
+        \exp_args:NVV \__cn_end_gam:nn \l__cn_gnn_tl \l__cn_gkk_tl
+        \bool_set_false:N \l__cn_cutr_bool
+      }
+    \bool_until_do:nn { \seq_if_empty_p:N \l__cn_ux_seq } { \__cn_end_ul: }
+    \bool_until_do:nn { \seq_if_empty_p:N \l__cn_bx_seq }
+      {
+        \seq_get:NN \l__cn_bc_seq \l__cn_gnn_tl
+        \seq_get:NN \l__cn_bf_seq \l__cn_gkk_tl
+        \exp_args:NVV \__cn_end_bg:nn \l__cn_gnn_tl \l__cn_gkk_tl
+      }
+  }
+
+% ---- rows
+\cs_new_protected:Npn \__cn_ensure_row:nn #1#2
+  {
+    \box_if_exist:cF { l__cn_row_#1_#2_box }
+      {
+        \box_new:c { l__cn_row_#1_#2_box }
+        \dim_new:c { l__cn_row_#1_#2_dim }
+      }
+  }
+\cs_new_protected:Npn \__cn_row_put:nnnN #1#2#3#4
+  {
+    \__cn_ensure_row:nn {#1} {#2}
+    \dim_set:Nn \l__cn_pdim_dim {#3}
+    \dim_set:Nn \l__cn_pw_dim { \box_wd:N #4 }
+    \hbox_set:cn { l__cn_row_#1_#2_box }
+      {
+        \hbox_unpack:c { l__cn_row_#1_#2_box }
+        \skip_horizontal:n { \l__cn_pdim_dim - \dim_use:c { l__cn_row_#1_#2_dim } }
+        \box_use:N #4
+      }
+    \dim_set:cn { l__cn_row_#1_#2_dim } { \l__cn_pdim_dim + \l__cn_pw_dim }
+  }
+% pad a row to the full width, with a strut #3 = height, #4 = depth
+\cs_new_protected:Npn \__cn_pad_row:nnnnn #1#2#3#4#5
+  {
+    \__cn_ensure_row:nn {#1} {#2}
+    \hbox_set:cn { l__cn_row_#1_#2_box }
+      {
+        \vrule width 0pt height \dim_eval:n {#3} depth \dim_eval:n {#4}
+        \hbox_unpack:c { l__cn_row_#1_#2_box }
+        \skip_horizontal:n { #5 - \dim_use:c { l__cn_row_#1_#2_dim } }
+      }
+  }
+
+% ---- overhang of syllables over following hold / empty cells
+\cs_new_protected:Npn \__cn_resolve_overhang:
+  {
+    \str_if_eq:VnF \l__cn_syov_tl { overlap }
+      {
+        \str_if_eq:VnTF \l__cn_width_tl { fixed }
+          { \dim_zero:N \l__cn_ohgap_dim }
+          { \dim_set:Nn \l__cn_ohgap_dim { \l__cn_cs_tl } }
+        \int_step_function:nN { \l__cn_K_int } \__cn_oh_cell:n
+      }
+  }
+% with width=fixed only text-only cells (\sahitya*) grow; svara cells never do
+\cs_new_protected:Npn \__cn_oh_cell:n #1
+  {
+    \__cn_if_cell:nT {#1}
+      {
+        \bool_lazy_and:nnF
+          { \str_if_eq_p:Vn \l__cn_width_tl { fixed } }
+          { ! \str_if_eq_p:ee { \__cn_aget:nn { kind } {#1} } { t } }
+          {
+            \int_set:Nn \l__cn_oi_int {#1}
+            \int_step_function:nN { \__cn_aget:nn { nl } {#1} } \__cn_oh_line:n
+          }
+      }
+  }
+\cs_new_protected:Npn \__cn_oh_line:n #1
+  {
+    \__cn_aex:nnT { sw } { \int_use:N \l__cn_oi_int _ #1 }
+      {
+        \dim_set:Nn \l__cn_need_dim { \__cn_aget:nn { sw } { \int_use:N \l__cn_oi_int _ #1 } }
+        \int_set_eq:NN \l__cn_e_int \l__cn_oi_int
+        \dim_set:Nn \l__cn_avail_dim { \__cn_aget:nn { w } { \int_use:N \l__cn_oi_int } }
+        \bool_set_true:N \l__cn_run_bool
+        \bool_while_do:Nn \l__cn_run_bool
+          {
+            \bool_lazy_and:nnTF
+              { \int_compare_p:n { \l__cn_e_int + 1 <= \l__cn_K_int } }
+              {
+                \bool_lazy_and_p:nn
+                  { \__cn_if_cell_p:n { \int_eval:n { \l__cn_e_int + 1 } } }
+                  { ! \__cn_aex_p:nn { sw } { \int_eval:n { \l__cn_e_int + 1 } _ #1 } }
+              }
+              {
+                \int_incr:N \l__cn_e_int
+                \dim_add:Nn \l__cn_avail_dim
+                  { \l__cn_ohgap_dim + \__cn_aget:nn { w } { \int_use:N \l__cn_e_int } }
+              }
+              { \bool_set_false:N \l__cn_run_bool }
+          }
+        % a following syllable on the same line needs a small gap
+        \bool_lazy_and:nnT
+          { \int_compare_p:n { \l__cn_e_int + 1 <= \l__cn_K_int } }
+          { \__cn_if_cell_p:n { \int_eval:n { \l__cn_e_int + 1 } } }
+          { \dim_add:Nn \l__cn_need_dim { \l__cn_sylg_tl } }
+        \dim_compare:nNnT { \l__cn_avail_dim } < { \l__cn_need_dim }
+          {
+            \__cn_aset:nnn { w } { \int_use:N \l__cn_e_int }
+              { \dim_eval:n { \__cn_aget:nn { w } { \int_use:N \l__cn_e_int }
+                              + \l__cn_need_dim - \l__cn_avail_dim } }
+          }
+      }
+  }
+
+% ---- lay out one segment (an avartana or part of one)
+%   #1 items, #2 extra gap, #3 reserved underline rows, #4 reserved sahitya rows
+\cs_new_protected:Npn \__cn_layout:nnnn #1#2#3#4
+  {
+    \group_begin:
+      \dim_set:Nn \l__cn_extra_dim {#2}
+      \int_zero:N \l__cn_k_int
+      \int_zero:N \l__cn_sylmax_int
+      \bool_set_false:N \l__cn_anys_bool
+      \bool_set_true:N \l__cn_scan_bool
+      \tl_map_inline:nn {#1} { ##1 }
+      \int_set_eq:NN \l__cn_K_int \l__cn_k_int
+      \__cn_resolve_overhang:
+      \__cn_spread_sahitya:
+      \bool_set_false:N \l__cn_scan_bool
+      \int_zero:N \l__cn_k_int
+      \int_zero:N \l__cn_ulmax_int
+      \int_zero:N \l__cn_gmax_int
+      \dim_zero:N \l__cn_x_dim
+      \dim_zero:N \l__cn_lastgap_dim
+      \seq_clear:N \l__cn_ux_seq
+      \seq_clear:N \l__cn_uh_seq
+      \seq_clear:N \l__cn_gx_seq
+      \seq_clear:N \l__cn_gh_seq
+      \seq_clear:N \l__cn_gn_seq
+      \seq_clear:N \l__cn_gk_seq
+      \seq_clear:N \l__cn_bx_seq
+      \seq_clear:N \l__cn_bc_seq
+      \seq_clear:N \l__cn_bf_seq
+      \seq_clear:N \l__cn_bgs_seq
+      \tl_map_inline:nn {#1} { ##1 }
+      \__cn_close_open:
+      \__cn_compose:nn {#3} {#4}
+    \group_end:
+  }
+\cs_generate_variant:Nn \__cn_layout:nnnn { Vnnn }
+
+\cs_new_protected:Npn \__cn_compose:nn #1#2
+  {
+    \dim_set:Nn \l__cn_W_dim { \dim_max:nn { 0pt } { \l__cn_x_dim - \l__cn_lastgap_dim } }
+    \int_set:Nn \l__cn_ur_int { \int_max:nn { \l__cn_ulmax_int } {#1} }
+    \int_set:Nn \l__cn_lr_int { \int_max:nn { \l__cn_sylmax_int } {#2} }
+    \bool_if:NTF \l__cn_anys_bool
+      { \tl_set_eq:NN \l__cn_srht_tl \l__cn_rht_tl \tl_set_eq:NN \l__cn_srdp_tl \l__cn_rdp_tl }
+      { \tl_set:Nn \l__cn_srht_tl { 0pt } \tl_set:Nn \l__cn_srdp_tl { 0pt } }
+    \__cn_pad_row:nnnnn { S } { 1 } { \l__cn_srht_tl } { \l__cn_srdp_tl } { \l__cn_W_dim }
+    \vbox_set:Nn \l__cn_up_box
+      {
+        \offinterlineskip
+        \int_step_inline:nnnn { \l__cn_gmax_int } { -1 } { 1 }
+          {
+            \__cn_pad_row:nnnnn { G } {##1} { 0pt } { 0pt } { \l__cn_W_dim }
+            \box_use:c { l__cn_row_G_##1_box }
+            \int_compare:nNnTF {##1} > { 1 }
+              { \skip_vertical:n { \l__cn_tsep_tl } }
+              { \skip_vertical:n { \l__cn_gsep_tl } }
+          }
+        \box_use:c { l__cn_row_S_1_box }
+      }
+    \vbox_set:Nn \l__cn_low_box
+      {
+        \offinterlineskip
+        \int_compare:nNnT { \l__cn_ur_int } > { 0 }
+          {
+            \skip_vertical:n { \l__cn_ulgap_tl }
+            \int_step_inline:nn { \l__cn_ur_int }
+              {
+                \int_compare:nNnT {##1} > { 1 } { \skip_vertical:n { \l__cn_ulsep_tl } }
+                \__cn_pad_row:nnnnn { U } {##1} { \l__cn_ulth_tl } { 0pt } { \l__cn_W_dim }
+                \box_use:c { l__cn_row_U_##1_box }
+              }
+          }
+        \int_compare:nNnT { \l__cn_lr_int } > { 0 }
+          {
+            \skip_vertical:n { \l__cn_sygap_tl }
+            \int_step_inline:nn { \l__cn_lr_int }
+              {
+                \__cn_pad_row:nnnnn { L } {##1} { \l__cn_syht_tl } { \l__cn_sydp_tl } { \l__cn_W_dim }
+                \box_use:c { l__cn_row_L_##1_box }
+              }
+          }
+      }
+    \vbox_gset_top:Nn \g__cn_out_box
+      {
+        \offinterlineskip
+        \box_use:N \l__cn_up_box
+        \nointerlineskip
+        \box_use:N \l__cn_low_box
+      }
+    \seq_if_empty:NF \l__cn_bgs_seq
+      {
+        \dim_set:Nn \l__cn_tmpa_dim { \box_dp:N \g__cn_out_box }
+        \dim_zero:N \l__cn_bgx_dim
+        \hbox_set:Nn \l__cn_bgbox
+          { \seq_map_inline:Nn \l__cn_bgs_seq { \__cn_bg_rect:nnnn ##1 } }
+        \dim_set:Nn \l__cn_bgw_dim { \box_wd:N \l__cn_bgbox }
+        \hbox_gset:Nn \g__cn_out_box
+          { \box_use:N \l__cn_bgbox \skip_horizontal:n { - \l__cn_bgw_dim } \box_use:N \g__cn_out_box }
+      }
+    \dim_gset:Nn \g__cn_out_wd_dim { \l__cn_W_dim }
+    \int_gset_eq:NN \g__cn_out_ul_int \l__cn_ur_int
+    \int_gset_eq:NN \g__cn_out_syl_int \l__cn_lr_int
+    \int_gset:Nn \g__cn_out_ng_int { \int_max:nn { 0 } { \l__cn_K_int - 1 } }
+  }
+
+% ====================================================================
+% 12.  Finishing the parse, line breaking, the environment
+% ====================================================================
+\cs_new_protected:Npn \__cn_finish_parse:
+  {
+    \__cn_flush_pending:
+    \__cn_flush_bar:
+    \__cn_close_seg:
+    \prop_gput:NnV \g__cn_barL_prop { first } \g__cn_firstL_tl
+    \int_compare:nNnF { \g__cn_pos_int } = { 0 }
+      {
+        \tl_set:Ne \l__cn_msga_tl { \fp_eval:n { round ( \g__cn_pos_int / \l__cn_ticks_int , 3 ) } }
+        \tl_set:Ne \l__cn_msgb_tl { \fp_eval:n { round ( \l__cn_alen_int / \l__cn_ticks_int , 3 ) } }
+        \msg_warning:nnVV { carnatic } { incomplete } \l__cn_msga_tl \l__cn_msgb_tl
+      }
+  }
+
+\seq_new:N \l__cn_work_seq
+\seq_new:N \l__cn_lineseg_seq
+\seq_new:N \l__cn_units_seq
+\tl_new:N \l__cn_cur_tl
+\tl_new:N \l__cn_acc_tl
+\tl_new:N \l__cn_pre_tl
+\tl_new:N \l__cn_try_tl
+\tl_new:N \l__cn_rest_tl
+\dim_new:N \l__cn_lw_dim
+\dim_new:N \l__cn_nw_dim
+\dim_new:N \l__cn_ex_dim
+\int_new:N \l__cn_lcount_int
+\int_new:N \l__cn_lavs_int
+\int_new:N \l__cn_lul_int
+\int_new:N \l__cn_lsyl_int
+\int_new:N \l__cn_lng_int
+\int_new:N \l__cn_first_int
+\bool_new:N \l__cn_more_bool
+\bool_new:N \l__cn_forced_bool
+\box_new:N \l__cn_line_box
+
+\cs_new:Npn \__cn_bar_kind:w \__cn_i_bar:nn #1#2 {#1}
+\prg_new_conditional:Npnn \__cn_if_anga_item:n #1 { T , F , TF }
+  {
+    \tl_if_head_eq_meaning:nNTF {#1} \__cn_i_bar:nn
+      {
+        \str_if_eq:eeTF { \__cn_bar_kind:w #1 } { v }
+          { \prg_return_false: }
+          {
+            \str_if_eq:eeTF { \__cn_bar_kind:w #1 } { g }
+              { \prg_return_false: } { \prg_return_true: }
+          }
+      }
+      { \prg_return_false: }
+  }
+
+% the bar that starts a line: the very first line gets `first bar'; later lines
+% repeat the bar at which the previous line ended (if `repeat bars')
+\tl_new:N \l__cn_kindtmp_tl
+\bool_new:N \l__cn_hassv_bool
+\cs_new_protected:Npn \__cn_getkind:w \__cn_i_cell:nnnnnn #1#2#3#4#5#6
+  { \tl_set:Nn \l__cn_kindtmp_tl {#2} }
+\cs_new_protected:Npn \__cn_seg_has_svara:
+  {
+    \bool_set_false:N \l__cn_hassv_bool
+    \tl_map_inline:Nn \l__cn_cur_tl
+      {
+        \tl_if_head_eq_meaning:nNT {##1} \__cn_i_cell:nnnnnn
+          {
+            \__cn_getkind:w ##1
+            \str_if_eq:VnF \l__cn_kindtmp_tl { t } { \bool_set_true:N \l__cn_hassv_bool }
+          }
+      }
+  }
+\cs_new_protected:Npn \__cn_prepend_startbar:
+  {
+    \__cn_seg_has_svara:
+    \bool_if:NT \l__cn_hassv_bool { \__cn_prepend_startbar_aux: }
+  }
+\cs_new_protected:Npn \__cn_prepend_startbar_aux:
+  {
+    \int_compare:nNnTF { \g__cn_linecount_int } = { 0 }
+      {
+        \str_if_eq:VnF \l__cn_fb_tl { none }
+          {
+            \tl_put_left:Ne \l__cn_cur_tl
+              { { \exp_not:N \__cn_i_barcopy:nn { \l__cn_fb_tl } { first } } }
+          }
+      }
+      {
+        \bool_if:NT \l__cn_repbars_bool
+          {
+            \tl_if_empty:NF \g__cn_prevbar_tl
+              { \tl_put_left:Ne \l__cn_cur_tl { { \exp_not:V \g__cn_prevbar_tl } } }
+          }
+      }
+  }
+\cs_new_protected:Npn \__cn_remember_bar:
+  {
+    \seq_get_right:NN \l__cn_lineseg_seq \l__cn_tmpa_tl
+    \tl_clear:N \l__cn_tmpb_tl
+    \tl_map_inline:Nn \l__cn_tmpa_tl { \tl_set:Nn \l__cn_tmpb_tl {##1} }
+    \tl_if_head_eq_meaning:VNTF \l__cn_tmpb_tl \__cn_i_bar:nn
+      {
+        \tl_gset:Ne \g__cn_prevbar_tl
+          { \exp_not:N \__cn_i_barcopy:nn \tl_tail:N \l__cn_tmpb_tl }
+      }
+      { \tl_gclear:N \g__cn_prevbar_tl }
+  }
+
+\tl_new:N \l__cn_line_tl
+\tl_new:N \l__cn_segtmp_tl
+\int_new:N \l__cn_dacc_int
+\int_new:N \l__cn_dcur_int
+\int_new:N \l__cn_tgt_int
+\bool_new:N \l__cn_reached_bool
+\cs_new_protected:Npn \__cn_getdur:w \__cn_i_cell:nnnnnn #1#2#3#4#5#6
+  { \int_set:Nn \l__cn_dcur_int {#4} }
+\cs_new_protected:Npn \__cn_beats_item:n #1
+  {
+    \bool_lazy_and:nnT
+      { \bool_if_p:N \l__cn_reached_bool }
+      { \__cn_if_open_or_cell_p:n {#1} }
+      { \__cn_beats_flush:n { false } }
+    \tl_put_right:Nn \l__cn_line_tl { {#1} }
+    \tl_if_head_eq_meaning:nNT {#1} \__cn_i_cell:nnnnnn
+      {
+        \int_zero:N \l__cn_dcur_int
+        \__cn_getdur:w #1
+        \int_add:Nn \l__cn_dacc_int { \l__cn_dcur_int }
+        \int_compare:nT { \l__cn_dacc_int >= \l__cn_tgt_int }
+          { \bool_set_true:N \l__cn_reached_bool }
+      }
+  }
+\cs_new_protected:Npn \__cn_beats_flush:n #1
+  {
+    \tl_if_empty:NF \l__cn_line_tl
+      {
+        \tl_set_eq:NN \l__cn_cur_tl \l__cn_line_tl
+        \__cn_prepend_startbar:
+        \__cn_layout:Vnnn \l__cn_cur_tl { 0pt } { 0 } { 0 }
+        \dim_set:Nn \l__cn_nw_dim { \g__cn_out_wd_dim }
+        \seq_clear:N \l__cn_lineseg_seq
+        \dim_zero:N \l__cn_lw_dim
+        \int_zero:N \l__cn_lcount_int
+        \int_zero:N \l__cn_lavs_int
+        \int_zero:N \l__cn_lul_int
+        \int_zero:N \l__cn_lsyl_int
+        \int_zero:N \l__cn_lng_int
+        \__cn_accept_seg:
+        \bool_set_false:N \l__cn_forced_bool
+        \seq_clear:N \l__cn_work_seq
+        \str_if_eq:nnF {#1} { true } { \seq_put_right:Nn \l__cn_work_seq { x } }
+        \__cn_flush_line:
+      }
+    \tl_clear:N \l__cn_line_tl
+    \int_zero:N \l__cn_dacc_int
+    \bool_set_false:N \l__cn_reached_bool
+  }
+\cs_new_protected:Npn \__cn_typeset_beats:
+  {
+    \int_set:Nn \l__cn_tgt_int { \fp_eval:n { round ( \l__cn_bpl_tl * \l__cn_ticks_int , 0 ) } }
+    \tl_clear:N \l__cn_line_tl
+    \int_zero:N \l__cn_dacc_int
+    \bool_set_false:N \l__cn_reached_bool
+    \seq_map_inline:Nn \g__cn_segs_seq
+      {
+        \tl_set:Nn \l__cn_segtmp_tl {##1}
+        \tl_if_eq:NNTF \l__cn_segtmp_tl \c__cn_break_tl
+          { \__cn_beats_flush:n { false } }
+          { \tl_map_inline:Nn \l__cn_segtmp_tl { \__cn_beats_item:n {####1} } }
+      }
+    \__cn_beats_flush:n { true }
+  }
+
+\cs_new_protected:Npn \__cn_typeset:
+  {
+    \dim_set:Nn \l__cn_avail_dim { \linewidth - \dim_eval:n { \l__cn_indent_tl } }
+    \seq_set_eq:NN \l__cn_work_seq \g__cn_segs_seq
+    \parindent = 0pt
+    \parskip = 0pt
+    \baselineskip = 0pt
+    \lineskiplimit = 0pt
+    \lineskip = \skip_eval:n { \l__cn_lskip_tl }
+    \skip_vertical:n { \l__cn_above_tl }
+    \fp_compare:nNnTF { \l__cn_bpl_tl } > { 0 }
+      { \__cn_typeset_beats: }
+      { \bool_until_do:nn { \seq_if_empty_p:N \l__cn_work_seq } { \__cn_make_line: } }
+    \par
+    \skip_vertical:n { \l__cn_below_tl }
+  }
+
+\cs_new_protected:Npn \__cn_make_line:
+  {
+    \seq_clear:N \l__cn_lineseg_seq
+    \dim_zero:N \l__cn_lw_dim
+    \int_zero:N \l__cn_lcount_int
+    \int_zero:N \l__cn_lavs_int
+    \int_zero:N \l__cn_lul_int
+    \int_zero:N \l__cn_lsyl_int
+    \int_zero:N \l__cn_lng_int
+    \bool_set_false:N \l__cn_forced_bool
+    \bool_set_true:N \l__cn_more_bool
+    \bool_while_do:Nn \l__cn_more_bool { \__cn_line_step: }
+    \__cn_flush_line:
+  }
+\cs_new_protected:Npn \__cn_line_step:
+  {
+    \seq_if_empty:NTF \l__cn_work_seq
+      { \bool_set_false:N \l__cn_more_bool }
+      {
+        \seq_pop_left:NN \l__cn_work_seq \l__cn_cur_tl
+        \tl_if_eq:NNTF \l__cn_cur_tl \c__cn_break_tl
+          {
+            \bool_set_false:N \l__cn_more_bool
+            \bool_set_true:N \l__cn_forced_bool
+          }
+          { \__cn_try_seg: }
+      }
+  }
+\cs_new_protected:Npn \__cn_try_seg:
+  {
+    \int_compare:nNnT { \l__cn_lcount_int } = { 0 } { \__cn_prepend_startbar: }
+    \__cn_layout:Vnnn \l__cn_cur_tl { 0pt } { 0 } { 0 }
+    \dim_set:Nn \l__cn_nw_dim { \g__cn_out_wd_dim }
+    \int_compare:nNnTF { \l__cn_lcount_int } = { 0 }
+      {
+        \bool_lazy_and:nnTF
+          { \dim_compare_p:nNn { \l__cn_nw_dim } > { \l__cn_avail_dim + 0.3pt } }
+          { ! \bool_if_p:N \l__cn_strictl_bool }
+          { \__cn_split_oversize: }
+          { \__cn_accept_seg: }
+      }
+      {
+        \bool_lazy_and:nnTF
+          { \int_compare_p:nNn { \l__cn_lavs_int } < { \l__cn_apl_int } }
+          {
+            \bool_lazy_or_p:nn
+              { \bool_if_p:N \l__cn_strictl_bool }
+              {
+                \dim_compare_p:n
+                  { \l__cn_lw_dim + \dim_eval:n { \l__cn_avsep_tl } + \l__cn_nw_dim
+                    <= \l__cn_avail_dim + 0.3pt }
+              }
+          }
+          { \__cn_accept_seg: }
+          {
+            \seq_push:NV \l__cn_work_seq \l__cn_cur_tl
+            \bool_set_false:N \l__cn_more_bool
+          }
+      }
+  }
+\cs_new_protected:Npn \__cn_accept_seg:
+  {
+    \seq_put_right:NV \l__cn_lineseg_seq \l__cn_cur_tl
+    \int_compare:nNnF { \l__cn_lcount_int } = { 0 }
+      { \dim_add:Nn \l__cn_lw_dim { \dim_eval:n { \l__cn_avsep_tl } } }
+    \dim_add:Nn \l__cn_lw_dim { \l__cn_nw_dim }
+    \int_incr:N \l__cn_lcount_int
+    \tl_if_head_eq_meaning:VNF \l__cn_cur_tl \__cn_i_pickup: { \int_incr:N \l__cn_lavs_int }
+    \int_set:Nn \l__cn_lul_int { \int_max:nn { \l__cn_lul_int } { \g__cn_out_ul_int } }
+    \int_set:Nn \l__cn_lsyl_int { \int_max:nn { \l__cn_lsyl_int } { \g__cn_out_syl_int } }
+    \int_add:Nn \l__cn_lng_int { \g__cn_out_ng_int }
+    \int_compare:nNnT { \l__cn_lavs_int } = { \l__cn_apl_int }
+      { \bool_set_false:N \l__cn_more_bool }
+  }
+
+% an avartana that is wider than the line: break it after angas, and if an
+% anga is still too wide, after cells
+\bool_new:N \l__cn_seen_bool
+\prg_new_conditional:Npnn \__cn_if_open_or_cell:n #1 { p , T , F , TF }
+  {
+    \bool_if:nTF
+      {
+        \tl_if_head_eq_meaning_p:nN {#1} \__cn_i_cell:nnnnnn ||
+        \tl_if_head_eq_meaning_p:nN {#1} \__cn_i_ulb: ||
+        \tl_if_head_eq_meaning_p:nN {#1} \__cn_i_gamb:nn
+      }
+      { \prg_return_true: } { \prg_return_false: }
+  }
+\cs_new_protected:Npn \__cn_units_by_anga:
+  {
+    \seq_clear:N \l__cn_units_seq
+    \tl_clear:N \l__cn_acc_tl
+    \tl_map_inline:Nn \l__cn_cur_tl
+      {
+        \tl_put_right:Nn \l__cn_acc_tl { {##1} }
+        \__cn_if_anga_item:nT {##1}
+          {
+            \seq_put_right:NV \l__cn_units_seq \l__cn_acc_tl
+            \tl_clear:N \l__cn_acc_tl
+          }
+      }
+    \tl_if_empty:NF \l__cn_acc_tl { \seq_put_right:NV \l__cn_units_seq \l__cn_acc_tl }
+  }
+\cs_new_protected:Npn \__cn_units_by_cells:
+  {
+    \seq_clear:N \l__cn_units_seq
+    \tl_clear:N \l__cn_acc_tl
+    \bool_set_false:N \l__cn_seen_bool
+    \tl_map_inline:Nn \l__cn_cur_tl
+      {
+        \bool_lazy_and:nnT
+          { \bool_if_p:N \l__cn_seen_bool }
+          { \__cn_if_open_or_cell_p:n {##1} }
+          {
+            \seq_put_right:NV \l__cn_units_seq \l__cn_acc_tl
+            \tl_clear:N \l__cn_acc_tl
+            \bool_set_false:N \l__cn_seen_bool
+          }
+        \tl_put_right:Nn \l__cn_acc_tl { {##1} }
+        \tl_if_head_eq_meaning:nNT {##1} \__cn_i_cell:nnnnnn { \bool_set_true:N \l__cn_seen_bool }
+      }
+    \tl_if_empty:NF \l__cn_acc_tl { \seq_put_right:NV \l__cn_units_seq \l__cn_acc_tl }
+  }
+\cs_new_protected:Npn \__cn_greedy_units:
+  {
+    \tl_clear:N \l__cn_pre_tl
+    \tl_clear:N \l__cn_rest_tl
+    \bool_set_true:N \l__cn_run_bool
+    \seq_map_inline:Nn \l__cn_units_seq
+      {
+        \bool_if:NTF \l__cn_run_bool
+          {
+            \tl_set_eq:NN \l__cn_try_tl \l__cn_pre_tl
+            \tl_put_right:Nn \l__cn_try_tl {##1}
+            \__cn_layout:Vnnn \l__cn_try_tl { 0pt } { 0 } { 0 }
+            \bool_lazy_or:nnTF
+              { \tl_if_empty_p:N \l__cn_pre_tl }
+              { \dim_compare_p:n { \g__cn_out_wd_dim <= \l__cn_avail_dim + 0.3pt } }
+              { \tl_set_eq:NN \l__cn_pre_tl \l__cn_try_tl }
+              {
+                \bool_set_false:N \l__cn_run_bool
+                \tl_put_right:Nn \l__cn_rest_tl {##1}
+              }
+          }
+          { \tl_put_right:Nn \l__cn_rest_tl {##1} }
+      }
+  }
+\cs_new_protected:Npn \__cn_split_oversize:
+  {
+    \__cn_units_by_anga:
+    \__cn_greedy_units:
+    \__cn_layout:Vnnn \l__cn_pre_tl { 0pt } { 0 } { 0 }
+    \dim_compare:nNnT { \g__cn_out_wd_dim } > { \l__cn_avail_dim + 0.3pt }
+      { \__cn_units_by_cells: \__cn_greedy_units: }
+    \tl_set_eq:NN \l__cn_cur_tl \l__cn_pre_tl
+    \__cn_layout:Vnnn \l__cn_cur_tl { 0pt } { 0 } { 0 }
+    \dim_set:Nn \l__cn_nw_dim { \g__cn_out_wd_dim }
+    \dim_compare:nNnT { \l__cn_nw_dim } > { \l__cn_avail_dim + 0.3pt }
+      { \msg_warning:nn { carnatic } { overfull } }
+    \__cn_accept_seg:
+    \tl_if_empty:NF \l__cn_rest_tl { \seq_push:NV \l__cn_work_seq \l__cn_rest_tl }
+    \bool_set_false:N \l__cn_more_bool
+  }
+
+\cs_new_protected:Npn \__cn_flush_line:
+  {
+    \int_compare:nNnF { \l__cn_lcount_int } = { 0 }
+      {
+        \dim_zero:N \l__cn_ex_dim
+        \bool_lazy_or:nnT
+          { \str_if_eq_p:Vn \l__cn_justify_tl { all } }
+          {
+            \bool_lazy_and_p:nn
+              { \str_if_eq_p:Vn \l__cn_justify_tl { true } }
+              { ! \bool_if_p:N \l__cn_forced_bool && ! \seq_if_empty_p:N \l__cn_work_seq }
+          }
+          {
+            \int_compare:nNnT { \l__cn_lng_int + \l__cn_lcount_int - 1 } > { 0 }
+              {
+                \dim_set:Nn \l__cn_ex_dim
+                  {
+                    ( \l__cn_avail_dim - \l__cn_lw_dim )
+                    / \int_eval:n { \l__cn_lng_int + \l__cn_lcount_int - 1 }
+                  }
+                \dim_compare:nNnT { \l__cn_ex_dim } < { 0pt } { \dim_zero:N \l__cn_ex_dim }
+                \dim_compare:nNnT { \l__cn_ex_dim } > { \dim_eval:n { \l__cn_maxs_tl } }
+                  { \dim_set:Nn \l__cn_ex_dim { \l__cn_maxs_tl } }
+              }
+          }
+        \bool_if:NT \l__cn_strictl_bool
+          {
+            \bool_lazy_and:nnT
+              { \dim_compare_p:nNn { \l__cn_lw_dim } > { \l__cn_avail_dim } }
+              { \int_compare_p:nNn { \l__cn_lng_int + \l__cn_lcount_int - 1 } > { 0 } }
+              {
+                \dim_set:Nn \l__cn_ex_dim
+                  {
+                    \dim_max:nn { - \dim_eval:n { \l__cn_cs_tl } }
+                      {
+                        ( \l__cn_avail_dim - \l__cn_lw_dim )
+                        / \int_eval:n { \l__cn_lng_int + \l__cn_lcount_int - 1 }
+                      }
+                  }
+              }
+          }
+        \hbox_set:Nn \l__cn_line_box
+          {
+            \int_zero:N \l__cn_first_int
+            \seq_map_inline:Nn \l__cn_lineseg_seq
+              {
+                \int_compare:nNnT { \l__cn_first_int } > { 0 }
+                  { \skip_horizontal:n { \dim_eval:n { \l__cn_avsep_tl } + \l__cn_ex_dim } }
+                \bool_gset:Nn \g__cn_hidel_bool
+                  {
+                    \int_compare_p:nNn { \l__cn_first_int + 1 } = { \l__cn_lcount_int }
+                    && ! \seq_if_empty_p:N \l__cn_work_seq
+                  }
+                \__cn_layout:nnnn {##1} { \l__cn_ex_dim } { \l__cn_lul_int } { \l__cn_lsyl_int }
+                \box_use_drop:N \g__cn_out_box
+                \int_incr:N \l__cn_first_int
+              }
+          }
+        \bool_gset_false:N \g__cn_hidel_bool
+        \__cn_remember_bar:
+        \int_gincr:N \g__cn_linecount_int
+        \par
+        \noindent
+        \str_if_eq:VnTF \l__cn_align_tl { center }
+          { \hbox_to_wd:nn { \linewidth } { \hss \box_use_drop:N \l__cn_line_box \hss } }
+          { \skip_horizontal:n { \l__cn_indent_tl } \box_use_drop:N \l__cn_line_box }
+        \par
+      }
+  }
+
+% ---- the environment
+\cs_new_protected:Npn \__cn_run:nn #1#2
+  {
+    \par
+    \group_begin:
+      \keys_set:nn { carnatic } {#1}
+      \__cn_init:
+      \__cn_parse:n {#2}
+      \__cn_finish_parse:
+      \__cn_typeset:
+      \__cn_fn_emit:
+    \group_end:
+  }
+\NewDocumentEnvironment { carnatic } { O{} +b }
+  { \__cn_run:nn {#1} {#2} }
+  { }

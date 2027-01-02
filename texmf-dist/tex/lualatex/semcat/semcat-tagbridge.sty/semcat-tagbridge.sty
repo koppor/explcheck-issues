@@ -1,0 +1,146 @@
+%%
+%% This is file `semcat-tagbridge.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% semcat.dtx  (with options: `tagbridge')
+%% 
+%% ========================================================================
+%%  semcat - generalized semantic-category markup.
+%% 
+%%  (C) 2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+
+
+\NeedsTeXFormat{LaTeX2e}[2022-06-01]
+\ProvidesExplPackage{semcat-tagbridge}{2026-08-31}{v0.3.0}
+  {Tagging helpers for the third-party packages semcat builds on}
+\ExplSyntaxOn
+
+\cs_if_exist:NT \tagstructbegin
+  {
+    \tl_new:N \l__semcat_tagbridge_qrcode_tag_tl
+    \tl_new:N \l__semcat_tagbridge_qrcode_alt_tl
+    \tl_new:N \l__semcat_tagbridge_qrcode_tmpa_tl
+    \msg_new:nnn { semcat-tagbridge } { qrcode-critical-content }
+      {
+        This~QR~code's~content~starts~with~WIFI:~or~otpauth://~--~a~
+        format~that~typically~carries~a~credential~or~secret~(Wi-Fi~
+        password,~one-time-password~seed,~...).~Falling~back~to~the~
+        encoded~text~as~the~PDF~alt~text~would~leak~it~into~the~
+        document's~accessibility~tree,~where~it~is~trivially~
+        extractable.~Set~the~qrcode~option~alt=\{...\}~explicitly~
+        (describing~the~code~without~repeating~the~secret),~or~
+        tag=artifact~if~nothing~about~it~should~be~exposed~at~all.
+      }
+    \cs_new_protected:Npn \__semcat_tagbridge_qrcode_check_critical_content:
+      {
+        \tl_if_empty:NT \l__semcat_tagbridge_qrcode_alt_tl
+          {
+            \tl_if_eq:NnF \l__semcat_tagbridge_qrcode_tag_tl { artifact }
+              {
+                \tl_set:Ne \l__semcat_tagbridge_qrcode_tmpa_tl { \qr@texttoencode }
+                \regex_match:nVT { \A(WIFI:|otpauth://) }
+                  \l__semcat_tagbridge_qrcode_tmpa_tl
+                  { \msg_error:nn { semcat-tagbridge } { qrcode-critical-content } }
+              }
+          }
+      }
+    \cs_new:Npn \__semcat_tagbridge_qrcode_alt_text:
+      {
+        \tl_if_empty:NTF \l__semcat_tagbridge_qrcode_alt_tl
+          {
+            \str_if_eq:eeTF
+              {
+                \cs_if_exist:NTF \olsTargetLanguage
+                  { \olsTargetLanguage }
+                  {
+                    \cs_if_exist:NTF \OsgLectureLanguage
+                      { \OsgLectureLanguage }
+                      { en }
+                  }
+              }
+              { de }
+              { QR-Code:~\qr@texttoencode }
+              { QR~code:~\qr@texttoencode }
+          }
+          { \l__semcat_tagbridge_qrcode_alt_tl }
+      }
+    \cs_new_protected:Npn \__semcat_tagbridge_qrcode_tag_begin:
+      {
+        % qrcode's minipage would start the paragraph anyway, but only
+        % after paragraph tagging is switched off: the paragraph's end,
+        % outside qrcode's group, then closes a structure never opened.
+        \mode_leave_vertical:
+        % Close the surrounding marked content and reopen it afterwards;
+        % otherwise text following the code in the same paragraph is left
+        % unmarked.
+        \tag_mc_end_push:
+        \tagpdfparaOff
+        \__semcat_tagbridge_qrcode_check_critical_content:
+        \tl_if_eq:NnTF \l__semcat_tagbridge_qrcode_tag_tl { artifact }
+          { \tagmcbegin{artifact} }
+          {
+            \exp_args:Ne \tagstructbegin
+              {
+                tag=\l__semcat_tagbridge_qrcode_tag_tl,
+                alt={\__semcat_tagbridge_qrcode_alt_text:}
+              }
+            \exp_args:Ne \tagmcbegin { tag=\l__semcat_tagbridge_qrcode_tag_tl }
+          }
+        % The code is one marked-content item: qrcode's minipage and its
+        % one paragraph per row must not add structures of their own
+        % (as artifact they would even end up as a Div below a P).
+        \tag_suspend:n { semcat-tagbridge/qrcode }
+      }
+    \cs_new_protected:Npn \__semcat_tagbridge_qrcode_tag_end:
+      {
+        \tag_resume:n { semcat-tagbridge/qrcode }
+        \tl_if_eq:NnTF \l__semcat_tagbridge_qrcode_tag_tl { artifact }
+          { \tagmcend }
+          { \tagmcend \tagstructend }
+        \tag_mc_begin_pop:n { }
+      }
+    \AddToHook { package/qrcode/after } [ semcat-tagbridge/qrcode-tagging ]
+      {
+        \define@key{qr}{tag}{\tl_set:Nn \l__semcat_tagbridge_qrcode_tag_tl {#1}}
+        \define@key{qr}{alt}{\tl_set:Nn \l__semcat_tagbridge_qrcode_alt_tl {#1}}
+        \qrset{tag=Figure}
+        \let\osg@qrcode@printmatrix@orig\qr@printmatrix
+        \let\osg@qrcode@printsavedmatrix@orig\qr@printsavedbinarymatrix
+        \def\qr@printmatrix#1{%
+          \__semcat_tagbridge_qrcode_tag_begin:
+          \osg@qrcode@printmatrix@orig{#1}%
+          \__semcat_tagbridge_qrcode_tag_end:
+        }%
+        \def\qr@printsavedbinarymatrix#1{%
+          \__semcat_tagbridge_qrcode_tag_begin:
+          \osg@qrcode@printsavedmatrix@orig{#1}%
+          \__semcat_tagbridge_qrcode_tag_end:
+        }%
+      }
+  }
+\cs_if_exist:NF \tagstructbegin
+  {
+    \AddToHook { package/qrcode/after } [ semcat-tagbridge/qrcode-keys ]
+      {
+        \define@key{qr}{tag}{}
+        \define@key{qr}{alt}{}
+      }
+  }
+
+\cs_if_exist:NT \tagstructbegin
+  { \RequirePackage{latex-lab-testphase-tikz} }
+
+\ExplSyntaxOff
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `semcat-tagbridge.sty'.

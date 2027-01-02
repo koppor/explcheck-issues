@@ -1,0 +1,1467 @@
+%%
+%% This is file `osgmodes.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osgmodes.dtx  (with options: `package')
+%% 
+%% ========================================================================
+%%  osgmodes - generalized portable document modes
+%% 
+%%  (C) 2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See https://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+\ProvidesExplPackage{osgmodes}
+  {2026-12-21}
+  {v0.6.0}
+  {Portable document-modes}
+\prop_new:N \g_osglecture_modes_parents_prop
+\prop_new:N \g_osglecture_modes_alias_prop
+\prop_new:N \g_osglecture_modes_active_prop
+\seq_new:N  \g_osglecture_modes_known_seq
+\seq_new:N  \g_osglecture_modes_seed_seq
+\seq_new:N  \g_osglecture_modes_active_order_seq
+\bool_new:N \g_osglecture_modes_frozen_bool
+\bool_new:N \g_osglecture_modes_patch_overlays_bool
+\tl_new:N   \g_osglecture_modes_option_mode_tl
+
+\msg_new:nnn { osglecture_modes } { frozen }
+  { The~mode~graph~is~already~finalized;~'#1'~cannot~be~changed. }
+\msg_new:nnn { osglecture_modes } { unknown-mode }
+  { Unknown~mode~'#1'.~Declare~it~before~using~or~finalizing~the~graph. }
+\msg_new:nnn { osglecture_modes } { unknown-parent }
+  { Mode~'#1'~has~unknown~parent~'#2'. }
+\msg_new:nnn { osglecture_modes } { unknown-alias-target }
+  { Mode~alias~'#1'~has~unknown~target~'#2'. }
+\msg_new:nnn { osglecture_modes } { alias-cycle }
+  { Mode~alias~cycle~detected~at~'#1'. }
+\msg_new:nnn { osglecture_modes } { graph-cycle }
+  { Mode~parent~cycle~detected~at~'#1'. }
+
+\bool_new:N \g_osglecture_modes_deferred_bool
+\bool_new:N \g_osglecture_modes_ignorenonframetext_bool
+\clist_new:N \g_osglecture_modes_raw_skip_envs_clist
+
+\cs_new_protected:Npn \osglecture_modes_lua_register_raw_skip_env:n #1
+  {
+    \directlua{
+      osglecture_modes_lttalk.register_raw_skip_env(
+        "\luaescapestring{#1}")
+    }
+  }
+\cs_new_protected:Npn \osglecture_modes_sync_raw_skip_envs_lua:
+  {
+    \sys_if_engine_luatex:T
+      {
+        \directlua{ require("osgmodes-lttalk.lua") }
+        \directlua{ osglecture_modes_lttalk.clear_raw_skip_envs() }
+        \clist_map_function:NN \g_osglecture_modes_raw_skip_envs_clist
+          \osglecture_modes_lua_register_raw_skip_env:n
+      }
+  }
+
+\clist_gset:Nn \g_osglecture_modes_raw_skip_envs_clist
+  {
+    verbatim,
+    Verbatim,
+    lstlisting,
+    minted,
+    comment
+  }
+\osglecture_modes_sync_raw_skip_envs_lua:
+
+\keys_define:nn { osglecture_modes }
+  {
+    mode .tl_gset:N = \g_osglecture_modes_option_mode_tl,
+    mode .initial:n = auto,
+    patch-overlays .bool_gset:N =
+      \g_osglecture_modes_patch_overlays_bool,
+    patch-overlays .initial:n = true,
+    full .meta:n = { patch-overlays = #1 },
+    full .default:n = true,
+    % \ldeen{Aktiviert den eingebauten Modus \code{*} (siehe die
+    % Modell-Standardvorgaben weiter unten): Alles außerhalb einer
+    % Unit-Umgebung (etwa \cs{frame}) wird dann verworfen, mit den
+    % registrierten Ausnahmen. Entspricht genau dem Aufruf von \cs{mode*}
+    % an derselben Stelle, an der Beamer diese Option selbst
+    % auswertet.}{Activates the built-in \code{*} mode (see the model
+    % defaults below): everything outside a unit environment (such as
+    % \cs{frame}) is then dropped, with the registered exceptions.
+    % Equivalent to calling \cs{mode*} at the same point where Beamer
+    % itself evaluates this option.}
+    ignorenonframetext .bool_gset:N =
+      \g_osglecture_modes_ignorenonframetext_bool,
+    ignorenonframetext .default:n = true,
+    ignorenonframetext .initial:n = false,
+    raw-skip-envs .code:n =
+      {
+        \clist_gset:Nn \g_osglecture_modes_raw_skip_envs_clist {#1}
+        \osglecture_modes_sync_raw_skip_envs_lua:
+      },
+    % \ldeen{Wird von einer Klasse gesetzt, die dieses Paket noch vor ihrem
+    % eigenen \cs{LoadClass} lädt (osglecture tut das, damit der Modusgraph
+    % rechtzeitig für modusabhängige Klassenoptionen abgeschlossen ist): Die
+    % Auflösung des Blattmodus und das Patchen der Overlays warten dann auf
+    % \cs{LectureModesActivateOverlays}, aufgerufen sobald die Basisklasse
+    % vorhanden ist.}{A class that loads this package before its own
+    % \cs{LoadClass} (osglecture does, so the mode graph is finalized in
+    % time for class options keyed by mode) sets this: leaf-mode resolution
+    % and overlay patching then wait for \cs{LectureModesActivateOverlays},
+    % called once the base class is present.}
+    deferred .bool_gset:N = \g_osglecture_modes_deferred_bool,
+    deferred .initial:n = false,
+  }
+\ProcessKeyOptions [ osglecture_modes ]
+
+\prg_new_protected_conditional:Npnn \osglecture_modes_if_mutable:n #1 { TF }
+  {
+    \bool_if:NTF \g_osglecture_modes_frozen_bool
+      {
+        \msg_error:nnn { osglecture_modes } { frozen } {#1}
+        \prg_return_false:
+      }
+      { \prg_return_true: }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_declare:n #1
+  {
+    \osglecture_modes_if_mutable:nTF {#1}
+      {
+        \seq_if_in:NnF \g_osglecture_modes_known_seq {#1}
+          { \seq_gput_right:Nn \g_osglecture_modes_known_seq {#1} }
+      }
+      { }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_declare_parents:nn #1#2
+  {
+    \osglecture_modes_if_mutable:nTF {#1}
+      {
+        \osglecture_modes_declare:n {#1}
+        \clist_set:Nn \l_tmpa_clist {#2}
+        \clist_remove_duplicates:N \l_tmpa_clist
+        \prop_gput:NnV \g_osglecture_modes_parents_prop {#1} \l_tmpa_clist
+      }
+      { }
+  }
+
+\keys_define:nn { osglecture_modes / declare }
+  {
+    parent  .code:n = \osglecture_modes_declare_parents:Vn
+      \l_osglecture_modes_decl_mode_tl {#1},
+    parents .code:n = \osglecture_modes_declare_parents:Vn
+      \l_osglecture_modes_decl_mode_tl {#1},
+  }
+\tl_new:N \l_osglecture_modes_decl_mode_tl
+\cs_generate_variant:Nn \osglecture_modes_declare_parents:nn { Vn }
+\cs_generate_variant:Nn \clist_map_inline:nn { Vn }
+
+\NewDocumentCommand \DeclareLectureMode { O{} m }
+  {
+    \osglecture_modes_declare:n {#2}
+    \tl_set:Nn \l_osglecture_modes_decl_mode_tl {#2}
+    \keys_set:nn { osglecture_modes / declare } {#1}
+  }
+
+\NewDocumentCommand \DeclareLectureModeParents { m m }
+  { \osglecture_modes_declare_parents:nn {#1} {#2} }
+
+\NewDocumentCommand \DeclareLectureModeAlias { m m }
+  {
+    \osglecture_modes_if_mutable:nTF {#1}
+      { \prop_gput:Nnn \g_osglecture_modes_alias_prop {#1} {#2} }
+      { }
+  }
+
+\seq_new:N \l_osglecture_modes_alias_path_seq
+\cs_new_protected:Npn \osglecture_modes_resolve:nN #1#2
+  {
+    \seq_clear:N \l_osglecture_modes_alias_path_seq
+    \tl_set:Nn #2 {#1}
+    \osglecture_modes_resolve_loop:N #2
+  }
+\cs_new_protected:Npn \osglecture_modes_resolve_loop:N #1
+  {
+    \prop_get:NVNT \g_osglecture_modes_alias_prop #1 \l_tmpa_tl
+      {
+        \seq_if_in:NVTF \l_osglecture_modes_alias_path_seq #1
+          {
+            \msg_error:nnV { osglecture_modes } { alias-cycle } #1
+            \tl_clear:N #1
+          }
+          {
+            \seq_put_right:NV \l_osglecture_modes_alias_path_seq #1
+            \tl_set_eq:NN #1 \l_tmpa_tl
+            \osglecture_modes_resolve_loop:N #1
+          }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_activate:n #1
+  {
+    \osglecture_modes_if_mutable:nTF {#1}
+      {
+        \clist_map_inline:nn {#1}
+          {
+            \osglecture_modes_resolve:nN {##1} \l_tmpa_tl
+            \seq_if_in:NVTF \g_osglecture_modes_known_seq \l_tmpa_tl
+              {
+                \seq_if_in:NVF \g_osglecture_modes_seed_seq \l_tmpa_tl
+                  { \seq_gput_right:NV \g_osglecture_modes_seed_seq \l_tmpa_tl }
+              }
+              { \msg_error:nnV { osglecture_modes } { unknown-mode } \l_tmpa_tl }
+          }
+      }
+      { }
+  }
+
+\NewDocumentCommand \AddLectureModes { m }
+  { \osglecture_modes_activate:n {#1} }
+
+\NewDocumentCommand \SetLectureModes { m }
+  {
+    \osglecture_modes_if_mutable:nTF {#1}
+      {
+        \seq_gclear:N \g_osglecture_modes_seed_seq
+        \osglecture_modes_activate:n {#1}
+      }
+      { }
+  }
+
+\NewExpandableDocumentCommand \LectureModes { }
+  { \seq_use:Nn \g_osglecture_modes_seed_seq {,} }
+
+\prop_new:N \l_osglecture_modes_visiting_prop
+\prop_new:N \l_osglecture_modes_visited_prop
+\bool_new:N \l_osglecture_modes_mark_active_bool
+\cs_new_protected:Npn \osglecture_modes_visit:n #1
+  {
+    \prop_if_in:NnTF \l_osglecture_modes_visiting_prop {#1}
+      { \msg_error:nnn { osglecture_modes } { graph-cycle } {#1} }
+      {
+        \prop_if_in:NnF \l_osglecture_modes_visited_prop {#1}
+          {
+            \prop_put:Nnn \l_osglecture_modes_visiting_prop {#1} { }
+            \bool_if:NT \l_osglecture_modes_mark_active_bool
+              {
+                \prop_gput:Nnn \g_osglecture_modes_active_prop {#1} { }
+                % \ldeen{Spiegelt jeden neu aktivierten Modus einzeln nach
+                %   Lua -- dies ist der einzige Ort, an dem
+                %   \cs{g_osglecture_modes_active_prop} einen Eintrag
+                %   bekommt, sowohl über \cs{osglecture_modes_finalize:}s
+                %   Graphdurchlauf als auch über
+                %   \cs{osglecture_modes_activate_runtime:n} (z.\,B. die
+                %   Schalterform \cs{mode<name>}), die \emph{nicht} über
+                %   \cs{osglecture_modes_finalize:} läuft. Vorarbeit für
+                %   den Lua-Scanner (siehe
+                %   development-docs/osgmodes-lua-scan.md); ändert
+                %   das aktuelle Verhalten nicht.}{Mirrors each
+                %   newly-activated mode individually into Lua -- this is
+                %   the only place \cs{g_osglecture_modes_active_prop}
+                %   gains an entry, both via
+                %   \cs{osglecture_modes_finalize:}'s graph walk and via
+                %   \cs{osglecture_modes_activate_runtime:n} (e.g. the
+                %   switch form \cs{mode<name>}), which does \emph{not}
+                %   go through \cs{osglecture_modes_finalize:}. Groundwork
+                %   for the Lua scanner (see
+                %   development-docs/osgmodes-lua-scan.md); does
+                %   not change current behaviour.}
+                \sys_if_engine_luatex:T
+                  {
+                    \directlua{
+                      osglecture_modes_lttalk.add_active_mode(
+                        "\luaescapestring{#1}")
+                    }
+                  }
+              }
+            \prop_get:NnNT \g_osglecture_modes_parents_prop {#1} \l_tmpa_tl
+              {
+                \clist_map_inline:Vn \l_tmpa_tl
+                  {
+                    \seq_if_in:NnTF \g_osglecture_modes_known_seq {##1}
+                      { \osglecture_modes_visit:n {##1} }
+                      {
+                        \msg_error:nnnn { osglecture_modes } { unknown-parent }
+                          {#1} {##1}
+                      }
+                  }
+              }
+            \bool_if:NT \l_osglecture_modes_mark_active_bool
+              { \seq_gput_right:Nn \g_osglecture_modes_active_order_seq {#1} }
+            \prop_remove:Nn \l_osglecture_modes_visiting_prop {#1}
+            \prop_put:Nnn \l_osglecture_modes_visited_prop {#1} { }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_validate_aliases:
+  {
+    \prop_map_inline:Nn \g_osglecture_modes_alias_prop
+      {
+        \osglecture_modes_resolve:nN {##1} \l_tmpa_tl
+        \seq_if_in:NVF \g_osglecture_modes_known_seq \l_tmpa_tl
+          {
+            \msg_error:nnnn { osglecture_modes } { unknown-alias-target }
+              {##1} {\l_tmpa_tl}
+          }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_finalize:
+  {
+    \bool_if:NF \g_osglecture_modes_frozen_bool
+      {
+        \osglecture_modes_validate_aliases:
+        \prop_gclear:N \g_osglecture_modes_active_prop
+        \sys_if_engine_luatex:T
+          { \directlua{ osglecture_modes_lttalk.clear_active_modes() } }
+        \seq_gclear:N \g_osglecture_modes_active_order_seq
+        \prop_clear:N \l_osglecture_modes_visiting_prop
+        \prop_clear:N \l_osglecture_modes_visited_prop
+        \bool_set_false:N \l_osglecture_modes_mark_active_bool
+        \seq_map_inline:Nn \g_osglecture_modes_known_seq
+          { \osglecture_modes_visit:n {##1} }
+        \prop_clear:N \l_osglecture_modes_visiting_prop
+        \prop_clear:N \l_osglecture_modes_visited_prop
+        \bool_set_true:N \l_osglecture_modes_mark_active_bool
+        \seq_map_inline:Nn \g_osglecture_modes_seed_seq
+          { \osglecture_modes_visit:n {##1} }
+        \bool_gset_true:N \g_osglecture_modes_frozen_bool
+      }
+  }
+\NewDocumentCommand \FinalizeLectureModes { } { \osglecture_modes_finalize: }
+\NewExpandableDocumentCommand \ActiveLectureModes { }
+  { \seq_use:Nn \g_osglecture_modes_active_order_seq {,} }
+
+\cs_generate_variant:Nn \osglecture_modes_visit:n { V }
+\cs_new_protected:Npn \osglecture_modes_activate_runtime:n #1
+  {
+    \osglecture_modes_resolve:nN {#1} \l_tmpa_tl
+    \seq_if_in:NVTF \g_osglecture_modes_known_seq \l_tmpa_tl
+      {
+        \bool_if:NF \g_osglecture_modes_frozen_bool { \osglecture_modes_finalize: }
+        \osglecture_modes_visit:V \l_tmpa_tl
+      }
+      { \msg_error:nnV { osglecture_modes } { unknown-mode } \l_tmpa_tl }
+  }
+
+\cs_new:Npn \osglecture_modes_value_seg:w #1#2#3#4|#5\q_stop
+  {
+    % \ldeen{\#1 = Kandidatenmodus ; \#2 = verbleibende Kandidaten ; \#3 =
+    % Spezifikation-mit-"|" (für den nächsten Kandidaten aufbewahrt) ; \#4 =
+    % dieses Segment ; \#5 = verbleibende Segmente}{\#1 = candidate mode ;
+    % \#2 = remaining candidates ; \#3 = spec-with-"|" (kept for the next
+    % candidate) ; \#4 = this segment ; \#5 = remaining segments}
+    \osglecture_modes_value_kv_aux {#1} {#2} {#3} {#5} #4 \q_stop
+  }
+
+\cs_new:Npn \osglecture_modes_value_kv_aux #1#2#3#4#5\q_stop
+  {
+    \osglecture_modes_value_kv_test:w #5 = \q_no_value {#1} {#2} {#3} {#4} {#5}
+  }
+
+\cs_new:Npn \osglecture_modes_value_kv_test:w #1=#2\q_no_value #3#4#5#6#7
+  {
+    \tl_if_empty:nTF {#2}
+      { \osglecture_modes_value_bare:nnnnn {#3} {#4} {#5} {#6} {#7} }
+      { \osglecture_modes_value_kv_extract:w #7 \q_stop {#3} {#4} {#5} {#6} }
+  }
+
+\cs_new:Npn \osglecture_modes_value_kv_extract:w #1=#2\q_stop #3#4#5#6
+  {
+    % \ldeen{\#1 = Schlüssel dieses Segments ; \#2 = sein Wert (darf selbst
+    % \code{=}-Zeichen enthalten, da er nur durch \cs{q_stop} begrenzt
+    % wurde)}{\#1 = this segment's key ; \#2 = its value (may itself
+    % contain "=" signs, since it was delimited only by \cs{q_stop})}
+    \str_if_eq:eeTF { \tl_trim_spaces:n {#1} } {#3}
+      { \tl_trim_spaces:n {#2} }
+      { \osglecture_modes_value_continue:nnnn {#3} {#4} {#5} {#6} }
+  }
+
+\cs_new:Npn \osglecture_modes_value_bare:nnnnn #1#2#3#4#5
+  {
+    \str_if_eq:eeTF {#1} {default}
+      { \tl_trim_spaces:n {#5} }
+      { \osglecture_modes_value_continue:nnnn {#1} {#2} {#3} {#4} }
+  }
+
+\cs_new:Npn \osglecture_modes_value_continue:nnnn #1#2#3#4
+  {
+    \tl_if_empty:nTF {#4}
+      { \osglecture_modes_value_next:nn {#2} {#3} }
+      { \osglecture_modes_value_seg:w {#1} {#2} {#3} #4 \q_stop }
+  }
+
+\cs_new:Npn \osglecture_modes_value_next:nn #1#2
+  {
+    \tl_if_empty:nTF {#1}
+      { }
+      { \osglecture_modes_value_pop:w #1 \q_stop {#2} }
+  }
+
+\cs_new:Npn \osglecture_modes_value_pop:w #1,#2\q_stop #3
+  { \osglecture_modes_value_seg:w {#1} {#2} {#3} #3 \q_stop }
+
+\cs_new:Npn \osglecture_modes_value_priority: { \ActiveLectureModes , default }
+
+\cs_new:Npn \osglecture_modes_value_start:nn #1#2
+  { \osglecture_modes_value_pop:w #1 , \q_stop {#2|} }
+\cs_generate_variant:Nn \osglecture_modes_value_start:nn { fn }
+
+\NewExpandableDocumentCommand \ModeValue { m }
+  { \osglecture_modes_value_start:fn { \osglecture_modes_value_priority: } {#1} }
+
+\prg_new_conditional:Npnn \osglecture_modes_if_active:n #1 { T, F, TF }
+  {
+    \bool_if:NF \g_osglecture_modes_frozen_bool { \osglecture_modes_finalize: }
+    \bool_set_false:N \l_tmpa_bool
+    \tl_set:Nn \l_tmpa_tl {#1}
+    % \ldeen{\code{||} ist der portable Oder-Operator; ein bloßes \code{|} ist
+    % Backend-Overlaysyntax und hat in einem portablen Modusausdruck keine
+    % Bedeutung.}{"||" is the portable disjunction operator; a bare "|"
+    % is backend overlay syntax and has no meaning in a portable mode
+    % expression.}
+    \tl_replace_all:Nnn \l_tmpa_tl {||} {,}
+    \clist_map_inline:Vn \l_tmpa_tl
+      {
+        \str_if_eq:nnTF {##1} {all}
+          { \bool_set_true:N \l_tmpa_bool }
+          {
+            \osglecture_modes_resolve:nN {##1} \l_tmpa_tl
+            \prop_if_in:NVTF \g_osglecture_modes_active_prop \l_tmpa_tl
+              { \bool_set_true:N \l_tmpa_bool }
+              {
+                \seq_if_in:NVF \g_osglecture_modes_known_seq \l_tmpa_tl
+                  { \msg_error:nnV { osglecture_modes } { unknown-mode } \l_tmpa_tl }
+              }
+          }
+      }
+    \bool_if:NTF \l_tmpa_bool
+      { \prg_return_true: } { \prg_return_false: }
+  }
+
+\NewDocumentCommand \IfLectureModeTF { m +m +m }
+  { \osglecture_modes_if_active:nTF {#1} {#2} {#3} }
+\NewDocumentCommand \IfLectureModeT { m +m }
+  { \osglecture_modes_if_active:nT {#1} {#2} }
+\NewDocumentCommand \IfLectureModeF { m +m }
+  { \osglecture_modes_if_active:nF {#1} {#2} }
+
+\NewDocumentCommand \lecturemode { d<> +m }
+  {
+    \IfNoValueTF {#1}
+      {#2}
+      { \osglecture_modes_if_active:nT {#1} {#2} }
+  }
+
+\seq_new:N  \g_osglecture_modes_behavior_classes_seq
+\prop_new:N \g_osglecture_modes_mode_behavior_prop
+\seq_new:N  \g_osglecture_modes_aware_commands_seq
+\prop_new:N \g_osglecture_modes_command_requirements_prop
+\prop_new:N \g_osglecture_modes_command_implementations_prop
+\bool_new:N \g_osglecture_modes_commands_frozen_bool
+\tl_new:N   \l_osglecture_modes_selected_behavior_tl
+\cs_generate_variant:Nn \prop_gput:Nnn { NxV, Nxx }
+\cs_generate_variant:Nn \prop_put:Nnn { NxV }
+\cs_generate_variant:Nn \prop_get:NnN { NxN }
+\cs_generate_variant:Nn \prop_get:NnNTF { NxNTF }
+
+\msg_new:nnn { osglecture_modes } { commands-frozen }
+  { The~mode-aware~command~registry~is~already~finalized. }
+\msg_new:nnn { osglecture_modes } { unknown-behavior }
+  { Unknown~mode~behavior~class~'#1'. }
+\msg_new:nnn { osglecture_modes } { command-exists }
+  {
+    Mode-aware~command~'\token_to_str:N #1'~already~exists.
+    ~Use~a~new~semantic~command~or~an~explicitly~saved~implementation.
+  }
+\msg_new:nnn { osglecture_modes } { unknown-aware-command }
+  { Mode-aware~command~'\token_to_str:N #1'~has~not~been~declared. }
+\msg_new:nnnn { osglecture_modes } { missing-implementation }
+  {
+    Mode-aware~command~'#1'~has~no~implementation
+    ~for~behavior~'#2'.
+  }
+  { Register~one~before~finalizing~the~mode-aware~command~registry. }
+\msg_new:nnnn { osglecture_modes } { undefined-implementation }
+  {
+    Implementation~'#2'~for~mode-aware~command~'#1'~is~undefined.
+  }
+  { Define~the~implementation~command~before~finalizing~the~registry. }
+\msg_new:nnn { osglecture_modes } { no-active-behavior }
+  { No~behavior~class~is~assigned~to~the~active~leaf~modes. }
+\msg_new:nnnn { osglecture_modes } { conflicting-behaviors }
+  { Active~leaf~modes~select~both~behavior~'#1'~and~'#2'. }
+  { Assign~all~simultaneously~active~leaf~modes~to~one~behavior~class. }
+
+\cs_new_protected:Npn \osglecture_modes_commands_if_mutable:T #1
+  {
+    \bool_if:NTF \g_osglecture_modes_commands_frozen_bool
+      { \msg_error:nn { osglecture_modes } { commands-frozen } }
+      {#1}
+  }
+
+\NewDocumentCommand \DeclareModeBehaviorClass { m }
+  {
+    \osglecture_modes_commands_if_mutable:T
+      {
+        \seq_if_in:NnF \g_osglecture_modes_behavior_classes_seq {#1}
+          { \seq_gput_right:Nn \g_osglecture_modes_behavior_classes_seq {#1} }
+      }
+  }
+
+\NewDocumentCommand \AssignLectureModeBehavior { m m }
+  {
+    \osglecture_modes_commands_if_mutable:T
+      {
+        \seq_if_in:NnTF \g_osglecture_modes_behavior_classes_seq {#2}
+          {
+            \clist_map_inline:nn {#1}
+              {
+                \osglecture_modes_resolve:nN {##1} \l_tmpa_tl
+                \seq_if_in:NVTF \g_osglecture_modes_known_seq \l_tmpa_tl
+                  {
+                    \prop_gput:NVn
+                      \g_osglecture_modes_mode_behavior_prop \l_tmpa_tl {#2}
+                  }
+                  {
+                    \msg_error:nnV
+                      { osglecture_modes } { unknown-mode } \l_tmpa_tl
+                  }
+              }
+          }
+          { \msg_error:nnn { osglecture_modes } { unknown-behavior } {#2} }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_use_aware_command:N #1
+  {
+    \osglecture_modes_finalize_commands:
+    #1
+  }
+
+\NewDocumentCommand \DeclareModeAwareCommand { m m }
+  {
+    \osglecture_modes_commands_if_mutable:T
+      {
+        \cs_if_exist:NTF #1
+          { \msg_error:nnN { osglecture_modes } { command-exists } #1 }
+          {
+            \seq_gput_right:Nx \g_osglecture_modes_aware_commands_seq
+              { \cs_to_str:N #1 }
+            \clist_set:Nn \l_tmpa_clist {#2}
+            \clist_remove_duplicates:N \l_tmpa_clist
+            \prop_gput:NxV \g_osglecture_modes_command_requirements_prop
+              { \cs_to_str:N #1 } \l_tmpa_clist
+            \cs_new_protected:Npn #1
+              { \osglecture_modes_use_aware_command:N #1 }
+          }
+      }
+  }
+
+\NewDocumentCommand \DeclareModeAwareCommandImplementation { m m m }
+  {
+    \osglecture_modes_commands_if_mutable:T
+      {
+        \seq_if_in:NxTF \g_osglecture_modes_aware_commands_seq
+          { \cs_to_str:N #1 }
+          {
+            \seq_if_in:NnTF \g_osglecture_modes_behavior_classes_seq {#2}
+              {
+                \prop_gput:Nxx
+                  \g_osglecture_modes_command_implementations_prop
+                  { \cs_to_str:N #1 / #2 } { \cs_to_str:N #3 }
+              }
+              {
+                \msg_error:nnn
+                  { osglecture_modes } { unknown-behavior } {#2}
+              }
+          }
+          {
+            \msg_error:nnN
+              { osglecture_modes } { unknown-aware-command } #1
+          }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_validate_aware_command:n #1
+  {
+    \prop_get:NnN \g_osglecture_modes_command_requirements_prop
+      {#1} \l_tmpa_tl
+    \clist_map_inline:Vn \l_tmpa_tl
+      {
+        \seq_if_in:NnTF \g_osglecture_modes_behavior_classes_seq {##1}
+          {
+            \prop_get:NnNTF \g_osglecture_modes_command_implementations_prop
+              {#1 / ##1} \l_tmpb_tl
+              {
+                \cs_if_exist:cF {\l_tmpb_tl}
+                  {
+                    \msg_error:nnxx
+                      { osglecture_modes } { undefined-implementation }
+                      {#1} {\l_tmpb_tl}
+                  }
+              }
+              {
+                \msg_error:nnxx
+                  { osglecture_modes } { missing-implementation }
+                  {#1} {##1}
+              }
+          }
+          { \msg_error:nnn { osglecture_modes } { unknown-behavior } {##1} }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_select_behavior:
+  {
+    \tl_clear:N \l_osglecture_modes_selected_behavior_tl
+    \seq_map_inline:Nn \g_osglecture_modes_seed_seq
+      {
+        \prop_get:NnNT \g_osglecture_modes_mode_behavior_prop
+          {##1} \l_tmpa_tl
+          {
+            \tl_if_empty:NTF \l_osglecture_modes_selected_behavior_tl
+              {
+                \tl_set_eq:NN
+                  \l_osglecture_modes_selected_behavior_tl \l_tmpa_tl
+              }
+              {
+                \str_if_eq:VVF
+                  \l_osglecture_modes_selected_behavior_tl \l_tmpa_tl
+                  {
+                    \msg_error:nnVV
+                      { osglecture_modes } { conflicting-behaviors }
+                      \l_osglecture_modes_selected_behavior_tl \l_tmpa_tl
+                  }
+              }
+          }
+      }
+    \tl_if_empty:NT \l_osglecture_modes_selected_behavior_tl
+      { \msg_error:nn { osglecture_modes } { no-active-behavior } }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_bind_aware_command:n #1
+  {
+    \prop_get:NxNTF \g_osglecture_modes_command_implementations_prop
+      {#1 / \l_osglecture_modes_selected_behavior_tl} \l_tmpa_tl
+      { \cs_gset_eq:cc {#1} {\l_tmpa_tl} }
+      {
+        \msg_error:nnxx { osglecture_modes } { missing-implementation }
+          {#1} {\l_osglecture_modes_selected_behavior_tl}
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_finalize_commands:
+  {
+    \bool_if:NF \g_osglecture_modes_commands_frozen_bool
+      {
+        \osglecture_modes_finalize:
+        \seq_map_inline:Nn \g_osglecture_modes_aware_commands_seq
+          { \osglecture_modes_validate_aware_command:n {##1} }
+        \seq_if_empty:NF \g_osglecture_modes_aware_commands_seq
+          {
+            \osglecture_modes_select_behavior:
+            \seq_map_inline:Nn \g_osglecture_modes_aware_commands_seq
+              { \osglecture_modes_bind_aware_command:n {##1} }
+          }
+        \bool_gset_true:N \g_osglecture_modes_commands_frozen_bool
+      }
+  }
+
+\NewDocumentCommand \FinalizeModeAwareCommands { }
+  { \osglecture_modes_finalize_commands: }
+
+\tl_new:N \l_osglecture_modes_overlay_default_tl
+\tl_new:N \l_osglecture_modes_overlay_fallback_tl
+\tl_new:N \l_osglecture_modes_overlay_arguments_tl
+\prop_new:N \g_osglecture_modes_overlay_default_prop
+\prop_new:N \g_osglecture_modes_overlay_fallback_prop
+\msg_new:nnn { osglecture_modes } { overlay-fallback-error }
+  { Overlay~specification~'#1'~requires~a~native~overlay~backend. }
+\keys_define:nn { osglecture_modes / overlay-aware }
+  {
+    arguments .tl_set:N = \l_osglecture_modes_overlay_arguments_tl,
+    default-mode .tl_set:N = \l_osglecture_modes_overlay_default_tl,
+    fallback .choices:nn = { flatten, omit, error }
+      { \tl_set_eq:NN \l_osglecture_modes_overlay_fallback_tl \l_keys_choice_tl },
+    fallback .initial:n = flatten,
+  }
+
+\cs_new_protected:Npn \osglecture_modes_overlay_original:n #1
+  { \use:c { osglecture_modes_overlay_original_#1 } }
+
+\cs_new_protected:Npn \osglecture_modes_overlay_gobble:n #1
+  { \use:c { osglecture_modes_overlay_gobble_#1 } }
+
+\cs_new_protected:Npn \osglecture_modes_overlay_fallback:nn #1#2
+  {
+    \prop_get:NnN \g_osglecture_modes_overlay_fallback_prop {#1} \l_tmpa_tl
+    \str_case:Vn \l_tmpa_tl
+      {
+        {flatten}{ \osglecture_modes_overlay_original:n {#1} }
+        {omit}{ \osglecture_modes_overlay_gobble:n {#1} }
+        {error}{
+          \msg_error:nnn
+            { osglecture_modes } { overlay-fallback-error } {#2}
+          \osglecture_modes_overlay_gobble:n {#1}
+        }
+      }
+  }
+
+\bool_new:N \g_osglecture_modes_native_alt_bool
+
+\cs_new_protected:Npn \osglecture_modes_overlay_alt:nnn #1#2#3
+  { \alt<#1>{#2}{#3} }
+\cs_generate_variant:Nn \osglecture_modes_overlay_alt:nnn { Vnn }
+
+\cs_new_protected:Npn \osglecture_modes_overlay_apply:nn #1#2
+  {
+    \osglecture_modes_classify:n {#2}
+    \str_case:Vn \l_osglecture_modes_action_tl
+      {
+        { show } { \osglecture_modes_overlay_original:n {#1} }
+        { hide } { \osglecture_modes_overlay_gobble:n {#1} }
+        { native }
+          {
+            \bool_if:NTF \g_osglecture_modes_native_alt_bool
+              {
+                \osglecture_modes_overlay_alt:Vnn
+                  \l_osglecture_modes_native_tl
+                  { \osglecture_modes_overlay_original:n {#1} }
+                  { \osglecture_modes_overlay_gobble:n {#1} }
+              }
+              { \osglecture_modes_overlay_fallback:nn {#1} {#2} }
+          }
+      }
+  }
+
+\NewDocumentCommand \MakeOverlayAwareCommand { O{} m }
+  {
+    \tl_clear:N \l_osglecture_modes_overlay_default_tl
+    \tl_clear:N \l_osglecture_modes_overlay_arguments_tl
+    \tl_set:Nn \l_osglecture_modes_overlay_fallback_tl {flatten}
+    \keys_set:nn { osglecture_modes / overlay-aware } {#1}
+    \cs_if_exist:NTF #2
+      {
+        \cs_if_exist:cTF
+          { osglecture_modes_overlay_original_\cs_to_str:N #2 }
+          {
+            \exp_args:Nc \RenewCommandCopy
+              { osglecture_modes_overlay_original_\cs_to_str:N #2 } #2
+          }
+          {
+            \exp_args:Nc \NewCommandCopy
+              { osglecture_modes_overlay_original_\cs_to_str:N #2 } #2
+          }
+        \exp_args:NcV \DeclareDocumentCommand
+          { osglecture_modes_overlay_gobble_\cs_to_str:N #2 }
+          \l_osglecture_modes_overlay_arguments_tl
+          { }
+        \prop_put:NxV \g_osglecture_modes_overlay_default_prop
+          { \cs_to_str:N #2 } \l_osglecture_modes_overlay_default_tl
+        \prop_put:NxV \g_osglecture_modes_overlay_fallback_prop
+          { \cs_to_str:N #2 } \l_osglecture_modes_overlay_fallback_tl
+        \RenewDocumentCommand #2 { d<> }
+          {
+            \IfNoValueTF {##1}
+              {
+                \prop_get:NxN \g_osglecture_modes_overlay_default_prop
+                  { \cs_to_str:N #2 } \l_tmpa_tl
+                \tl_if_empty:NTF \l_tmpa_tl
+                  {
+                    \osglecture_modes_overlay_original:n
+                      { \cs_to_str:N #2 }
+                  }
+                  {
+                    \exp_args:Nx \osglecture_modes_overlay_apply:nV
+                      { \cs_to_str:N #2 }
+                      \l_tmpa_tl
+                  }
+              }
+              {
+                \exp_args:Nx \osglecture_modes_overlay_apply:nn
+                  { \cs_to_str:N #2 } {##1}
+              }
+          }
+      }
+      { \msg_error:nnN { kernel } { command-not-defined } #2 }
+  }
+\cs_generate_variant:Nn \osglecture_modes_overlay_apply:nn { nV }
+
+\tl_new:N    \l_osglecture_modes_action_tl
+\tl_new:N    \l_osglecture_modes_native_tl
+\bool_new:N  \l_osglecture_modes_spec_ok_bool
+\bool_new:N  \l_osglecture_modes_spec_qual_bool
+\seq_new:N   \l_osglecture_modes_spec_atoms_seq
+\seq_new:N   \l_osglecture_modes_spec_segs_seq
+\seq_new:N   \l_osglecture_modes_spec_colon_seq
+\clist_new:N \l_osglecture_modes_spec_parts_clist
+\tl_new:N    \l_osglecture_modes_spec_mode_tl
+\tl_new:N    \l_osglecture_modes_spec_rest_tl
+\tl_new:N    \l_osglecture_modes_spec_resolved_tl
+
+\cs_generate_variant:Nn \osglecture_modes_resolve:nN { VN }
+\prg_generate_conditional_variant:Nnn \osglecture_modes_if_active:n
+  { V } { T, F, TF }
+\cs_generate_variant:Nn \seq_set_split:Nnn { NVn }
+\cs_generate_variant:Nn \seq_use:Nn { NV }
+
+\prg_new_protected_conditional:Npnn \osglecture_modes_spec_if_portable:n #1
+  { TF }
+  {
+    \seq_set_split:Nnn \l_osglecture_modes_spec_atoms_seq { || } {#1}
+    \bool_set_true:N \l_osglecture_modes_spec_ok_bool
+    \seq_map_inline:Nn \l_osglecture_modes_spec_atoms_seq
+      {
+        \tl_set:Nn \l_osglecture_modes_spec_mode_tl {##1}
+        \tl_trim_spaces:N \l_osglecture_modes_spec_mode_tl
+        \str_if_eq:VnF \l_osglecture_modes_spec_mode_tl { all }
+          {
+            \osglecture_modes_resolve:VN \l_osglecture_modes_spec_mode_tl
+              \l_osglecture_modes_spec_resolved_tl
+            \seq_if_in:NVF \g_osglecture_modes_known_seq
+              \l_osglecture_modes_spec_resolved_tl
+              { \bool_set_false:N \l_osglecture_modes_spec_ok_bool }
+          }
+      }
+    \bool_if:NTF \l_osglecture_modes_spec_ok_bool
+      { \prg_return_true: } { \prg_return_false: }
+  }
+
+\prg_new_protected_conditional:Npnn \osglecture_modes_spec_if_native_shape:n
+  #1 { TF }
+  {
+    \bool_set_true:N \l_osglecture_modes_spec_ok_bool
+    \str_map_inline:nn {#1}
+      {
+        \str_if_in:nnF { 0123456789+-.(),~ } {##1}
+          {
+            \bool_set_false:N \l_osglecture_modes_spec_ok_bool
+            \str_map_break:
+          }
+      }
+    \bool_if:NTF \l_osglecture_modes_spec_ok_bool
+      { \prg_return_true: } { \prg_return_false: }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_spec_segment_bare:n #1
+  {
+    \tl_set:Nn \l_osglecture_modes_spec_mode_tl {#1}
+    \osglecture_modes_resolve:VN \l_osglecture_modes_spec_mode_tl
+      \l_osglecture_modes_spec_resolved_tl
+    \seq_if_in:NVTF \g_osglecture_modes_known_seq
+      \l_osglecture_modes_spec_resolved_tl
+      {
+        % \ldeen{Ein bloßer registrierter Modus bedeutet \emph{in diesem
+        % Modus, auf jeder Folie}.}{A bare registered mode means "in
+        % this mode, on every slide".}
+        \osglecture_modes_if_active:VT \l_osglecture_modes_spec_resolved_tl
+          { \clist_put_right:Nn \l_osglecture_modes_spec_parts_clist { all } }
+      }
+      {
+        \osglecture_modes_spec_if_native_shape:nTF {#1}
+          { \clist_put_right:Nn \l_osglecture_modes_spec_parts_clist {#1} }
+          { \bool_set_false:N \l_osglecture_modes_spec_qual_bool }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_spec_segment_colon:n #1
+  {
+    \seq_set_split:NVn \l_osglecture_modes_spec_colon_seq \c_colon_str {#1}
+    \seq_pop_left:NN \l_osglecture_modes_spec_colon_seq
+      \l_osglecture_modes_spec_mode_tl
+    \tl_set:Nx \l_osglecture_modes_spec_rest_tl
+      { \seq_use:NV \l_osglecture_modes_spec_colon_seq \c_colon_str }
+    \tl_trim_spaces:N \l_osglecture_modes_spec_mode_tl
+    \tl_trim_spaces:N \l_osglecture_modes_spec_rest_tl
+    \osglecture_modes_resolve:VN \l_osglecture_modes_spec_mode_tl
+      \l_osglecture_modes_spec_resolved_tl
+    \seq_if_in:NVTF \g_osglecture_modes_known_seq
+      \l_osglecture_modes_spec_resolved_tl
+      {
+        \osglecture_modes_if_active:VT \l_osglecture_modes_spec_resolved_tl
+          {
+            \clist_put_right:NV \l_osglecture_modes_spec_parts_clist
+              \l_osglecture_modes_spec_rest_tl
+          }
+      }
+      { \bool_set_false:N \l_osglecture_modes_spec_qual_bool }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_spec_segment:n #1
+  {
+    \bool_if:NT \l_osglecture_modes_spec_qual_bool
+      {
+        \tl_set:Nn \l_osglecture_modes_spec_mode_tl {#1}
+        \tl_trim_spaces:N \l_osglecture_modes_spec_mode_tl
+        \tl_if_empty:NF \l_osglecture_modes_spec_mode_tl
+          {
+            \exp_args:NV \str_if_in:nnTF \l_osglecture_modes_spec_mode_tl { : }
+              {
+                \exp_args:NV \osglecture_modes_spec_segment_colon:n
+                  \l_osglecture_modes_spec_mode_tl
+              }
+              {
+                \exp_args:NV \osglecture_modes_spec_segment_bare:n
+                  \l_osglecture_modes_spec_mode_tl
+              }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_classify:n #1
+  {
+    \tl_clear:N \l_osglecture_modes_native_tl
+    \osglecture_modes_spec_if_portable:nTF {#1}
+      {
+        \osglecture_modes_if_active:nTF {#1}
+          { \tl_set:Nn \l_osglecture_modes_action_tl { show } }
+          { \tl_set:Nn \l_osglecture_modes_action_tl { hide } }
+      }
+      {
+        \bool_set_true:N \l_osglecture_modes_spec_qual_bool
+        \clist_clear:N \l_osglecture_modes_spec_parts_clist
+        \seq_set_split:Nnn \l_osglecture_modes_spec_segs_seq { | } {#1}
+        \seq_map_inline:Nn \l_osglecture_modes_spec_segs_seq
+          { \osglecture_modes_spec_segment:n {##1} }
+        \bool_if:NTF \l_osglecture_modes_spec_qual_bool
+          {
+            \clist_if_empty:NTF \l_osglecture_modes_spec_parts_clist
+              { \tl_set:Nn \l_osglecture_modes_action_tl { hide } }
+              {
+                \tl_set:Nn \l_osglecture_modes_action_tl { native }
+                \tl_set:Nx \l_osglecture_modes_native_tl
+                  { \clist_use:Nn \l_osglecture_modes_spec_parts_clist { , } }
+              }
+          }
+          {
+            \tl_set:Nn \l_osglecture_modes_action_tl { native }
+            \tl_set:Nn \l_osglecture_modes_native_tl {#1}
+          }
+      }
+  }
+
+\prg_new_protected_conditional:Npnn \osglecture_modes_if_reveal:n #1
+  { T, F, TF }
+  {
+    \osglecture_modes_classify:n {#1}
+    \str_if_eq:VnTF \l_osglecture_modes_action_tl { hide }
+      { \prg_return_false: } { \prg_return_true: }
+  }
+
+\DeclareLectureMode{presentation}
+\DeclareLectureMode[parents=presentation]{beamer}
+\DeclareLectureMode[parents=presentation]{projector}
+\DeclareLectureMode[parents={presentation,print}]{handout}
+\DeclareLectureMode[parents=presentation]{trans}
+\DeclareLectureMode{longform}
+\DeclareLectureMode[parents={longform,print}]{article}
+\DeclareLectureMode[parents=article]{script}
+\DeclareLectureMode{print}
+\DeclareLectureMode[parents=longform]{web}
+\DeclareLectureModeAlias{slides}{projector}
+
+\DeclareLectureMode{*}
+
+\bool_new:N  \g_osglecture_modes_scanner_active_bool
+\bool_new:N  \g_osglecture_modes_after_structure_bool
+\bool_new:N  \g_osglecture_modes_scan_engaged_bool
+\bool_new:N  \g_osglecture_modes_scan_extended_bool
+\bool_new:N  \g_osglecture_modes_native_mode_exists_bool
+\clist_new:N \g_osglecture_modes_keep_envs_clist
+\clist_new:N \g_osglecture_modes_hooked_envs_clist
+\prop_new:N  \g_osglecture_modes_dispatch_prop
+\prop_new:N  \g_osglecture_modes_dispatch_mode_prop
+\prop_new:N  \g_osglecture_modes_keep_envs_mode_prop
+\tl_new:N    \l_osglecture_modes_keep_mode_tl
+
+\msg_new:nnn { osglecture_modes } { unknown-environment }
+  { Environment~'#1'~is~not~defined. }
+
+\keys_define:nn { osglecture_modes / keep }
+  {
+    mode .tl_set:N = \l_osglecture_modes_keep_mode_tl,
+  }
+
+\sys_if_engine_luatex:T
+  { \directlua{require("osgmodes-lttalk.lua")} }
+
+\cs_new_protected:Npn \osglecture_modes_lua_raw_skip:n #1
+  {
+    \sys_if_engine_luatex:T
+      {
+        \directlua{
+          osglecture_modes_lttalk.start_raw_skip("\luaescapestring{#1}")
+        }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_start_scan:
+  {
+    \bool_if:NT \g_osglecture_modes_scan_engaged_bool
+      {
+        \bool_if:NT \g_osglecture_modes_scanner_active_bool
+          { \osglecture_modes_scan: }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_scan:
+  {
+    \sys_if_engine_luatex:TF
+      { \directlua{ osglecture_modes_lttalk.scan() } }
+      {
+        \peek_remove_spaces:n
+          {
+            \peek_meaning:NTF \begin
+              { \osglecture_modes_scan_begin: }
+              {
+                \peek_meaning:NTF \end
+                  { \osglecture_modes_scan_end: }
+                  { \osglecture_modes_scan_token: }
+              }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_scan_begin:
+  {
+    \peek_meaning_remove:NT \begin
+    \osglecture_modes_scan_begin_aux:n
+  }
+
+\cs_new_protected:Npn \osglecture_modes_scan_begin_aux:n #1
+  {
+    \clist_if_in:NnTF \g_osglecture_modes_keep_envs_clist {#1}
+      {
+        \prop_get:NnNTF \g_osglecture_modes_keep_envs_mode_prop {#1} \l_tmpa_tl
+          {
+            \osglecture_modes_if_active:VTF \l_tmpa_tl
+              { \begin{#1} }
+              {
+                \osglecture_modes_skip_environment:n {#1}
+                \osglecture_modes_scan:
+              }
+          }
+          { \begin{#1} }
+      }
+      {
+        \clist_if_in:NnTF \g_osglecture_modes_raw_skip_envs_clist {#1}
+          {
+            \osglecture_modes_lua_raw_skip:n {#1}
+            \osglecture_modes_scan:
+          }
+          {
+            \osglecture_modes_skip_environment:n {#1}
+            \osglecture_modes_scan:
+          }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_scan_end:
+  {
+    \peek_meaning_remove:NT \end
+    \osglecture_modes_scan_end_aux:n
+  }
+
+\cs_new_protected:Npn \osglecture_modes_scan_end_aux:n #1
+  {
+    \str_if_eq:nnTF {#1} {document}
+      {
+        \end{document}
+      }
+      {
+        % \ldeen{fremdes \cs{end}\code{\{...\}} außerhalb von Unit-Umgebungen
+        % ignorieren}{ignore a foreign \cs{end}\code{\{...\}} outside unit
+        % environments}
+        \osglecture_modes_scan:
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_skip_environment:n #1
+  {
+    \cs_set_protected:Npn \osglecture_modes_skip:w ##1 \end ##2
+      {
+        \str_if_eq:nnF {#1} {##2}
+          { \osglecture_modes_skip:w }
+      }
+    \osglecture_modes_skip:w
+  }
+
+\cs_new_protected:Npn \osglecture_modes_ensure_env_hook:n #1
+  {
+    \cs_if_exist:cTF {#1}
+      {
+        \clist_if_in:NnF \g_osglecture_modes_hooked_envs_clist {#1}
+          {
+            \clist_gput_right:Nn \g_osglecture_modes_hooked_envs_clist {#1}
+            \AddToHook{env/#1/after}{ \osglecture_modes_start_scan: }
+          }
+      }
+      { \msg_error:nnn { osglecture_modes } { unknown-environment } {#1} }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_declare_keep_environment:nn #1#2
+  {
+    \osglecture_modes_ensure_env_hook:n {#1}
+    \clist_if_in:NnF \g_osglecture_modes_keep_envs_clist {#1}
+      { \clist_gput_right:Nn \g_osglecture_modes_keep_envs_clist {#1} }
+    \tl_if_empty:nF {#2}
+      { \prop_gput:Nnn \g_osglecture_modes_keep_envs_mode_prop {#1} {#2} }
+    \sys_if_engine_luatex:T
+      {
+        \directlua{
+          osglecture_modes_lttalk.register_keep_env(
+            "\luaescapestring{#1}", "\luaescapestring{#2}")
+        }
+      }
+  }
+\cs_generate_variant:Nn \osglecture_modes_declare_keep_environment:nn { nV }
+
+\NewDocumentCommand \DeclareLectureKeepEnvironment { O{} m }
+  {
+    \tl_clear:N \l_osglecture_modes_keep_mode_tl
+    \keys_set:nn { osglecture_modes / keep } {#1}
+    \bool_gset_true:N \g_osglecture_modes_scan_extended_bool
+    \clist_map_inline:nn {#2}
+      {
+        \osglecture_modes_declare_keep_environment:nV
+          {##1} \l_osglecture_modes_keep_mode_tl
+      }
+  }
+
+\cs_if_exist:cT { frame }
+  { \osglecture_modes_declare_keep_environment:nn { frame } { } }
+\cs_if_exist:cT { frame* }
+  { \osglecture_modes_declare_keep_environment:nn { frame* } { } }
+
+\cs_new_protected:Npn \osglecture_modes_declare_allowed_command:nn #1#2
+  {
+    \prop_gput:Nnn \g_osglecture_modes_dispatch_prop {#1} {#2}
+    \sys_if_engine_luatex:T
+      {
+        \directlua{
+          osglecture_modes_lttalk.register_keep_cmd(
+            "\luaescapestring{#1}", "\luaescapestring{#2}", "")
+        }
+      }
+  }
+\cs_generate_variant:Nn \osglecture_modes_declare_allowed_command:nn { xx }
+
+\cs_new_protected:Npn \osglecture_modes_register_command:nnn #1#2#3
+  {
+    \osglecture_modes_declare_allowed_command:nn {#1} {#2}
+    \tl_if_empty:nF {#3}
+      {
+        \prop_gput:Nnn \g_osglecture_modes_dispatch_mode_prop {#1} {#3}
+        \sys_if_engine_luatex:T
+          {
+            \directlua{
+              osglecture_modes_lttalk.register_keep_cmd(
+                "\luaescapestring{#1}", "", "\luaescapestring{#3}")
+            }
+          }
+      }
+  }
+\cs_generate_variant:Nn \osglecture_modes_register_command:nnn { VVV }
+
+\cs_new_protected:Npn \osglecture_modes_keep_generic:Nn #1#2
+  {
+    #1 {#2}
+    \bool_gset_false:N \g_osglecture_modes_after_structure_bool
+    \osglecture_modes_scan:
+  }
+
+\cs_new_protected:Npn \osglecture_modes_keep_generic_label:Nn #1#2
+  {
+    \bool_if:NT \g_osglecture_modes_after_structure_bool
+      { #1 {#2} }
+    \bool_gset_false:N \g_osglecture_modes_after_structure_bool
+    \osglecture_modes_scan:
+  }
+
+\tl_new:N \l_osglecture_modes_reg_cmd_tl
+\tl_new:N \l_osglecture_modes_reg_handler_tl
+
+\NewDocumentCommand \DeclareLectureKeepCommand { O{} m }
+  {
+    \tl_clear:N \l_osglecture_modes_keep_mode_tl
+    \keys_set:nn { osglecture_modes / keep } {#1}
+    \bool_gset_true:N \g_osglecture_modes_scan_extended_bool
+    \cs_if_exist:NTF #2
+      {
+        \exp_args:Nc \cs_set_protected:Npn
+          { osglecture_modes_keep_generic_ \cs_to_str:N #2 : }
+          { \osglecture_modes_keep_generic:Nn #2 }
+        \tl_set:Nx \l_osglecture_modes_reg_cmd_tl { \cs_to_str:N #2 }
+        \tl_set:Nx \l_osglecture_modes_reg_handler_tl
+          { osglecture_modes_keep_generic_ \cs_to_str:N #2 : }
+        \osglecture_modes_register_command:VVV
+          \l_osglecture_modes_reg_cmd_tl
+          \l_osglecture_modes_reg_handler_tl
+          \l_osglecture_modes_keep_mode_tl
+      }
+      { \msg_error:nnN { kernel } { command-not-defined } #2 }
+  }
+
+\NewDocumentCommand \DeclareLectureKeepLabelCommand { O{} m }
+  {
+    \tl_clear:N \l_osglecture_modes_keep_mode_tl
+    \keys_set:nn { osglecture_modes / keep } {#1}
+    \bool_gset_true:N \g_osglecture_modes_scan_extended_bool
+    \cs_if_exist:NTF #2
+      {
+        \exp_args:Nc \cs_set_protected:Npn
+          { osglecture_modes_keep_generic_ \cs_to_str:N #2 : }
+          { \osglecture_modes_keep_generic_label:Nn #2 }
+        \tl_set:Nx \l_osglecture_modes_reg_cmd_tl { \cs_to_str:N #2 }
+        \tl_set:Nx \l_osglecture_modes_reg_handler_tl
+          { osglecture_modes_keep_generic_ \cs_to_str:N #2 : }
+        \osglecture_modes_register_command:VVV
+          \l_osglecture_modes_reg_cmd_tl
+          \l_osglecture_modes_reg_handler_tl
+          \l_osglecture_modes_keep_mode_tl
+      }
+      { \msg_error:nnN { kernel } { command-not-defined } #2 }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_scan_token:
+  {
+    \peek_N_type:TF
+      { \osglecture_modes_scan_control_sequence:N }
+      { \osglecture_modes_discard_one: }
+  }
+
+\tl_new:N \l_osglecture_modes_scan_key_tl
+\tl_new:N \l_osglecture_modes_scan_handler_tl
+\tl_new:N \l_osglecture_modes_scan_dispatch_mode_tl
+\cs_generate_variant:Nn \prop_item:Nn { NV }
+\cs_new_protected:Npn \osglecture_modes_scan_control_sequence:N #1
+  {
+    \tl_set:Nx \l_osglecture_modes_scan_key_tl { \cs_to_str:N #1 }
+    \tl_set:Nx \l_osglecture_modes_scan_handler_tl
+      {
+        \prop_item:NV \g_osglecture_modes_dispatch_prop
+          \l_osglecture_modes_scan_key_tl
+      }
+    \tl_if_empty:NTF \l_osglecture_modes_scan_handler_tl
+      { \osglecture_modes_scan: }
+      {
+        \tl_set:Nx \l_osglecture_modes_scan_dispatch_mode_tl
+          {
+            \prop_item:NV \g_osglecture_modes_dispatch_mode_prop
+              \l_osglecture_modes_scan_key_tl
+          }
+        \tl_if_empty:NTF \l_osglecture_modes_scan_dispatch_mode_tl
+          { \use:c { \l_osglecture_modes_scan_handler_tl } }
+          {
+            \osglecture_modes_if_active:VTF \l_osglecture_modes_scan_dispatch_mode_tl
+              { \use:c { \l_osglecture_modes_scan_handler_tl } }
+              { \osglecture_modes_scan: }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_modes_keep_part:
+  { \osglecture_modes_keep_structure:N \part }
+\cs_new_protected:Npn \osglecture_modes_keep_section:
+  { \osglecture_modes_keep_structure:N \section }
+\cs_new_protected:Npn \osglecture_modes_keep_subsection:
+  { \osglecture_modes_keep_structure:N \subsection }
+\cs_new_protected:Npn \osglecture_modes_keep_subsubsection:
+  { \osglecture_modes_keep_structure:N \subsubsection }
+\cs_new_protected:Npn \osglecture_modes_keep_appendix:
+  {
+    \appendix
+    \bool_gset_true:N \g_osglecture_modes_after_structure_bool
+    \osglecture_modes_scan:
+  }
+
+\NewDocumentCommand \osglecture_modes_keep_lecturemode: { d<> +m }
+  {
+    \IfNoValueTF {#1}
+      { \lecturemode{#2} }
+      { \lecturemode<#1>{#2} }
+    \bool_gset_false:N \g_osglecture_modes_after_structure_bool
+    \osglecture_modes_scan:
+  }
+
+\cs_new_protected:Npn \osglecture_modes_keep_mode_resume:
+  {
+    \bool_gset_false:N \g_osglecture_modes_after_structure_bool
+    \osglecture_modes_scan:
+  }
+\cs_new_protected:Npn \osglecture_modes_keep_mode_bare_content:n #1
+  { #1 \osglecture_modes_keep_mode_resume: }
+\cs_new_protected:Npn \osglecture_modes_keep_mode_inline_content:nn #1#2
+  { \mode<#1>{#2} \osglecture_modes_keep_mode_resume: }
+\NewDocumentCommand \osglecture_modes_keep_mode: { s d<> }
+  {
+    \IfBooleanTF {#1}
+      { \osglecture_modes_switch:n {*} }
+      {
+        \IfNoValueTF {#2}
+          {
+            \peek_meaning:NTF \c_group_begin_token
+              { \osglecture_modes_keep_mode_bare_content:n }
+              { \osglecture_modes_keep_mode_resume: }
+          }
+          {
+            \peek_meaning:NTF \c_group_begin_token
+              { \osglecture_modes_keep_mode_inline_content:nn {#2} }
+              { \osglecture_modes_switch:n {#2} }
+          }
+      }
+  }
+
+\NewDocumentCommand \osglecture_modes_keep_maketitle: { O{} }
+  {
+    \bool_gset_false:N \g_osglecture_modes_scanner_active_bool
+    \tl_if_blank:nTF {#1} { \maketitle } { \maketitle[#1] }
+  }
+
+\osglecture_modes_declare_allowed_command:nn { part }          { osglecture_modes_keep_part: }
+\osglecture_modes_declare_allowed_command:nn { section }       { osglecture_modes_keep_section: }
+\osglecture_modes_declare_allowed_command:nn { subsection }    { osglecture_modes_keep_subsection: }
+\osglecture_modes_declare_allowed_command:nn { subsubsection } { osglecture_modes_keep_subsubsection: }
+\osglecture_modes_declare_allowed_command:nn { appendix }      { osglecture_modes_keep_appendix: }
+\osglecture_modes_declare_allowed_command:nn { lecturemode }   { osglecture_modes_keep_lecturemode: }
+\osglecture_modes_declare_allowed_command:nn { mode }          { osglecture_modes_keep_mode: }
+\osglecture_modes_declare_allowed_command:nn { maketitle }     { osglecture_modes_keep_maketitle: }
+
+\cs_if_exist:cT { againframe }
+  {
+    \NewDocumentCommand \osglecture_modes_keep_againframe: { d<> O{} m }
+      {
+        \IfNoValueTF {#1}
+          { \againframe [#2] {#3} }
+          { \againframe <#1> [#2] {#3} }
+        \bool_gset_false:N \g_osglecture_modes_after_structure_bool
+        \osglecture_modes_scan:
+      }
+    \osglecture_modes_declare_allowed_command:nn { againframe }
+      { osglecture_modes_keep_againframe: }
+  }
+
+\NewDocumentCommand \osglecture_modes_keep_structure:N { m s o m }
+  {
+    \IfBooleanTF {#2}
+      {
+        \IfNoValueTF {#3}
+          { #1*{#4} }
+          { #1*[#3]{#4} }
+      }
+      {
+        \IfNoValueTF {#3}
+          { #1{#4} }
+          { #1[#3]{#4} }
+      }
+    \bool_gset_true:N \g_osglecture_modes_after_structure_bool
+    \osglecture_modes_scan:
+  }
+
+\cs_new_protected:Npn \osglecture_modes_discard_one:
+  { \osglecture_modes_discard_one:n }
+\cs_new_protected:Npn \osglecture_modes_discard_one:n #1
+  {
+    \bool_gset_false:N \g_osglecture_modes_after_structure_bool
+    \osglecture_modes_scan:
+  }
+
+\AddToHook{cmd/maketitle/after}
+  {
+    \bool_gset_true:N \g_osglecture_modes_scanner_active_bool
+    \bool_gset_false:N \g_osglecture_modes_after_structure_bool
+    \osglecture_modes_start_scan:
+  }
+
+\cs_new_protected:Npn \osglecture_modes_switch_own:
+  {
+    \bool_gset_true:N \g_osglecture_modes_scan_engaged_bool
+    \osglecture_modes_start_scan:
+  }
+
+\cs_new_protected:Npn \osglecture_modes_switch:n #1
+  {
+    \osglecture_modes_activate_runtime:n {#1}
+    \str_if_eq:nnTF {#1} {*}
+      {
+        \bool_if:NTF \g_osglecture_modes_native_mode_exists_bool
+          {
+            \bool_if:NTF \g_osglecture_modes_scan_extended_bool
+              { \osglecture_modes_switch_own: }
+              { \osglecture_modes_native_mode * }
+          }
+          { \osglecture_modes_switch_own: }
+      }
+      { \osglecture_modes_switch_own: }
+  }
+\cs_generate_variant:Nn \osglecture_modes_switch:n { V }
+
+\AddToHook{begindocument/end}
+  {
+    \bool_if:NT \g_osglecture_modes_ignorenonframetext_bool
+      { \osglecture_modes_switch:n {*} }
+  }
+
+\cs_new_protected:Npn \__osglecture_modes_resolve_leaf:
+  {
+\tl_if_eq:NnTF \g_osglecture_modes_option_mode_tl {auto}
+  {
+    \@ifclassloaded{beamer}
+      {
+        \str_if_eq:eeTF { \use:c { beamer@currentmode } } {handout}
+          {
+          \SetLectureModes{handout,beamer}
+          }
+          { \SetLectureModes{slides,beamer} }
+      }
+      {
+        \@ifclassloaded{ltx-talk}
+          {
+            \cs_if_exist:NTF \l__talk_mode_str
+              {
+                \str_case:VnF \l__talk_mode_str
+                  {
+                    { handout }  { \SetLectureModes{handout} }
+                    { article }  { \SetLectureModes{article} }
+                    { projector }{ \SetLectureModes{slides} }
+                  }
+                  {
+                    \seq_if_in:NVTF \g_osglecture_modes_known_seq \l__talk_mode_str
+                      { \exp_args:NV \SetLectureModes \l__talk_mode_str }
+                      { \SetLectureModes{slides} }
+                  }
+              }
+              { \SetLectureModes{slides} }
+          }
+          { \SetLectureModes{article} }
+      }
+  }
+  { \exp_args:NV \SetLectureModes \g_osglecture_modes_option_mode_tl }
+  }
+
+\cs_new_protected:Npn \__osglecture_modes_patch_overlays:
+  { \file_input:n { osgmodes-overlays.code.tex } }
+\NewDocumentCommand \LectureModesActivateOverlays { }
+  { \__osglecture_modes_patch_overlays: }
+
+\bool_if:NF \g_osglecture_modes_deferred_bool
+  {
+    \__osglecture_modes_resolve_leaf:
+    \__osglecture_modes_patch_overlays:
+  }
+
+\AddToHook{begindocument/before}{\osglecture_modes_finalize_commands:}
+
+
+
+%% 
+%% This work is "maintained" (as per LPPL maintenance status) by
+%% Matthias Werner.
+%%
+%% End of file `osgmodes.sty'.

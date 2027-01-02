@@ -1,0 +1,1105 @@
+% tornpaper.sty -- torn paper for any LaTeX document (LuaLaTeX).
+% Copyright (C) 2026 Anton Alkin.
+%
+% This work may be distributed and/or modified under the conditions of the
+% LaTeX Project Public License, version 1.3c or later
+% (https://www.latex-project.org/lppl.txt).  Maintenance status: maintained.
+% The work consists of the files listed in README.md.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesExplPackage{tornpaper}{2026-12-27}{0.2.0}{Torn paper for LaTeX}
+
+\msg_new:nnn { tornpaper } { engine }
+  { The~package~tornpaper~needs~LuaLaTeX.\\ Please~compile~with~lualatex. }
+\sys_if_engine_luatex:F
+  {
+    \msg_critical:nn { tornpaper } { engine }
+  }
+
+% Draft mode: nothing is written, made or searched for.  The options may come
+% from the document class; those of the package win.
+\bool_new:N \g__tornpaper_draft_bool
+\DeclareOption { draft } { \bool_gset_true:N \g__tornpaper_draft_bool }
+\DeclareOption { final } { \bool_gset_false:N \g__tornpaper_draft_bool }
+\ProcessOptions * \scan_stop:
+
+\RequirePackage{graphicx,xcolor,tikz,varwidth}
+\lua_now:n { tornpaper = require("tornpaper") }
+
+\msg_new:nnn { tornpaper } { torn }
+  { Unknown~side~'#1'~in~'torn'.~Use~all,~none,~or~a~list~of~top,~bottom,~left,~right. }
+\msg_new:nnn { tornpaper } { shift }
+  { 'shadow~shift'~needs~two~lengths,~as~in~\{0.9mm,-1.4mm\};~got~'#1'. }
+\msg_new:nnn { tornpaper } { grain-width }
+  { The~'grain~width'~#1~is~not~positive;~170mm~is~used. }
+\msg_new:nnn { tornpaper } { outside }
+  {
+    \iow_char:N\\tornpaper~works~only~inside~a~tikzpicture~\msg_line_context:.~
+    In~an~axis~of~pgfplots,~put~it~into~\iow_char:N\\pgfplotsextra.
+  }
+\msg_new:nnn { tornpaper } { style }
+  { The~style~'#1'~is~not~declared~(\iow_char:N\\DeclareTornPaperStyle). }
+\msg_new:nnn { tornpaper } { empty-path }
+  { The~path~of~\iow_char:N\\tornpaper~encloses~no~area;~nothing~is~drawn~\msg_line_context:. }
+\msg_new:nnn { tornpaper } { subpaths }
+  { The~path~has~several~parts~\msg_line_context:;~only~the~longest~one~is~torn. }
+\msg_new:nnn { tornpaper } { open }
+  { The~path~is~open~\msg_line_context:;~it~is~closed~with~a~straight~line. }
+\msg_new:nnn { tornpaper } { resolution }
+  { The~resolution~#1~is~outside~50~to~1200~dpi;~#2~is~used. }
+\msg_new:nnn { tornpaper } { missing }
+  {
+    #1~piece(s)~of~torn~paper~have~no~pictures;~a~plain~vector~rim~was~drawn:
+    #2
+    \tl_if_empty:nF {#3} { \\ Shipped~folders~searched~as~well:~#3. }
+    \\ Build~with~-shell-escape,~or~run~the~command(s)~printed~below~once~in~the~
+    directory~of~the~build~and~build~again.
+  }
+\msg_new:nnn { tornpaper } { draft }
+  { Draft~mode:~plain~vector~rims~are~drawn,~and~no~pictures~are~made. }
+\msg_new:nnn { tornpaper } { required }
+  {
+    The~pictures~of~a~piece~are~missing~(images=required)~\msg_line_context:.~
+    Build~with~-shell-escape,~or~run:\\ \\ #1
+  }
+
+% ------------------------------------------------------------------- keys
+\tl_new:N  \l__tornpaper_color_tl
+\tl_new:N  \l__tornpaper_textcolor_tl
+\tl_new:N  \l__tornpaper_rimcolor_tl
+\tl_new:N  \l__tornpaper_image_tl
+\tl_new:N  \l__tornpaper_imageopts_tl
+\tl_new:N  \l__tornpaper_folder_tl
+\tl_new:N  \l__tornpaper_python_tl
+\tl_new:N  \l__tornpaper_grain_tl
+\tl_new:N  \l__tornpaper_grainimage_tl
+\dim_new:N \l__tornpaper_grainwidth_dim
+\tl_new:N  \l__tornpaper_images_tl
+\tl_new:N  \l__tornpaper_baseline_tl
+\tl_new:N  \l__tornpaper_torn_tl
+\clist_new:N \l__tornpaper_cut_clist
+\clist_new:N \l__tornpaper_shipped_clist
+\dim_new:N \l__tornpaper_rim_dim
+\dim_new:N \l__tornpaper_sdx_dim
+\dim_new:N \l__tornpaper_sdy_dim
+\dim_new:N \l__tornpaper_sblur_dim
+\dim_new:N \l__tornpaper_padding_dim
+\dim_new:N \l__tornpaper_width_dim
+\fp_new:N  \l__tornpaper_rough_fp
+\fp_new:N  \l__tornpaper_fibres_fp
+\fp_new:N  \l__tornpaper_salpha_fp
+\int_new:N \l__tornpaper_seed_int
+\int_new:N \l__tornpaper_dpi_int
+\bool_new:N \l__tornpaper_shadow_bool
+\bool_new:N \l__tornpaper_clip_bool
+\bool_new:N \l__tornpaper_padding_bool
+\prop_new:N \g__tornpaper_styles_prop
+
+\cs_new_protected:Npn \__tornpaper_torn:n #1
+  {
+    \tl_clear:N \l__tornpaper_torn_tl
+    \clist_map_inline:nn {#1}
+      {
+        \str_case:nnF {##1}
+          {
+            { all }    { \tl_put_right:Nn \l__tornpaper_torn_tl { all=true, } }
+            { none }   { }
+            { top }    { \tl_put_right:Nn \l__tornpaper_torn_tl { top=true, } }
+            { bottom } { \tl_put_right:Nn \l__tornpaper_torn_tl { bottom=true, } }
+            { left }   { \tl_put_right:Nn \l__tornpaper_torn_tl { left=true, } }
+            { right }  { \tl_put_right:Nn \l__tornpaper_torn_tl { right=true, } }
+          }
+          { \msg_error:nnn { tornpaper } { torn } {##1} }
+      }
+  }
+
+\cs_new_protected:Npn \__tornpaper_shift:w #1 , #2 \q_stop
+  {
+    \dim_set:Nn \l__tornpaper_sdx_dim {#1}
+    \dim_set:Nn \l__tornpaper_sdy_dim {#2}
+  }
+
+\keys_define:nn { tornpaper }
+  {
+    color         .tl_set:N   = \l__tornpaper_color_tl ,
+    text~color    .tl_set:N   = \l__tornpaper_textcolor_tl ,
+    image         .tl_set:N   = \l__tornpaper_image_tl ,
+    image~options .tl_set:N   = \l__tornpaper_imageopts_tl ,
+    torn          .code:n     = \__tornpaper_torn:n {#1} ,
+    cut~segments  .clist_set:N = \l__tornpaper_cut_clist ,
+    rim~color     .tl_set:N   = \l__tornpaper_rimcolor_tl ,
+    rim~width     .dim_set:N  = \l__tornpaper_rim_dim ,
+    roughness     .fp_set:N   = \l__tornpaper_rough_fp ,
+    fibres        .fp_set:N   = \l__tornpaper_fibres_fp ,
+    shadow        .bool_set:N = \l__tornpaper_shadow_bool ,
+    shadow        .default:n  = true ,
+    shadow~shift  .code:n     =
+      {
+        \int_compare:nNnTF { \clist_count:n {#1} } = { 2 }
+          { \__tornpaper_shift:w #1 \q_stop }
+          { \msg_error:nnn { tornpaper } { shift } {#1} }
+      } ,
+    shadow~blur   .dim_set:N  = \l__tornpaper_sblur_dim ,
+    shadow~opacity .fp_set:N  = \l__tornpaper_salpha_fp ,
+    grain         .tl_set:N   = \l__tornpaper_grain_tl ,
+    grain         .default:n  = true ,
+    grain~image   .code:n     =
+      {
+        \tl_if_blank:nTF {#1}
+          { \tl_set:Nn \l__tornpaper_grainimage_tl { tornpaper-grain.jpg } }
+          { \tl_set:Nn \l__tornpaper_grainimage_tl {#1} }
+      } ,
+    grain~width   .code:n     =
+      {
+        \dim_set:Nn \l__tornpaper_grainwidth_dim {#1}
+        \dim_compare:nNnF { \l__tornpaper_grainwidth_dim } > { 0pt }
+          {
+            \msg_error:nnn { tornpaper } { grain-width } {#1}
+            \dim_set:Nn \l__tornpaper_grainwidth_dim { 170mm }
+          }
+      } ,
+    seed          .int_set:N  = \l__tornpaper_seed_int ,
+    resolution    .int_set:N  = \l__tornpaper_dpi_int ,
+    image~folder  .tl_set:N   = \l__tornpaper_folder_tl ,
+    python        .tl_set:N   = \l__tornpaper_python_tl ,
+    shipped~images .code:n    =
+      {
+        \tl_if_empty:nTF {#1}
+          { \clist_clear:N \l__tornpaper_shipped_clist }
+          {
+            \clist_put_right:Nn \l__tornpaper_shipped_clist {#1}
+            \clist_remove_duplicates:N \l__tornpaper_shipped_clist
+          }
+      } ,
+    images        .choices:nn = { auto , never , required }
+      { \tl_set_eq:NN \l__tornpaper_images_tl \l_keys_choice_tl } ,
+    padding       .code:n     =
+      {
+        \dim_set:Nn \l__tornpaper_padding_dim {#1}
+        \bool_set_true:N \l__tornpaper_padding_bool
+      } ,
+    width         .dim_set:N  = \l__tornpaper_width_dim ,
+    clip~content  .bool_set:N = \l__tornpaper_clip_bool ,
+    clip~content  .default:n  = true ,
+    baseline      .choices:nn = { first , center , bottom }
+      { \tl_set_eq:NN \l__tornpaper_baseline_tl \l_keys_choice_tl } ,
+    style         .code:n     =
+      {
+        \prop_get:NnNTF \g__tornpaper_styles_prop {#1} \l__tornpaper_tmp_tl
+          { \keys_set:nV { tornpaper } \l__tornpaper_tmp_tl }
+          { \msg_error:nnn { tornpaper } { style } {#1} }
+      } ,
+  }
+\tl_new:N \l__tornpaper_tmp_tl
+\cs_generate_variant:Nn \keys_set:nn { nV }
+
+\keys_set:nn { tornpaper }
+  {
+    color = , text~color = , image = , image~options = , torn = all ,
+    cut~segments = ,
+    rim~color = {rgb,255:red,244;green,241;blue,233} , rim~width = 1.25mm ,
+    roughness = 1 , fibres = 1 ,
+    shadow = true , shadow~shift = {0.9mm,-1.4mm} , shadow~blur = 1.3mm ,
+    shadow~opacity = 0.42 , grain = auto ,
+    grain~image = , grain~width = 170mm , seed = 1 , resolution = 300 ,
+    image~folder = , python = python3 , images = auto ,
+    width = 0pt , clip~content = false , baseline = first ,
+  }
+
+\NewDocumentCommand \tornpapersetup { m }
+  { \keys_set:nn { tornpaper } {#1} \ignorespaces }
+\NewDocumentCommand \DeclareTornPaperStyle { m m }
+  { \prop_gput:Nnn \g__tornpaper_styles_prop {#1} {#2} }
+
+% --------------------------------------------------------------- geometry
+\tl_new:N \l__tornpaper_hash_tl
+\tl_new:N \l__tornpaper_x_tl
+\tl_new:N \l__tornpaper_y_tl
+\tl_new:N \l__tornpaper_w_tl
+\tl_new:N \l__tornpaper_h_tl
+\tl_new:N \l__tornpaper_margin_tl
+\tl_new:N \l__tornpaper_exx_tl
+\tl_new:N \l__tornpaper_exy_tl
+\tl_new:N \l__tornpaper_exw_tl
+\tl_new:N \l__tornpaper_exh_tl
+\tl_new:N \l__tornpaper_notes_tl
+\tl_new:N \l__tornpaper_path_tl
+\tl_new:N \l__tornpaper_fill_tl
+\tl_new:N \l__tornpaper_rimspec_tl
+\tl_new:N \l__tornpaper_rgb_tl
+\tl_new:N \l__tornpaper_strength_tl
+\tl_new:N \l__tornpaper_dir_tl
+\tl_new:N \l__tornpaper_mode_tl
+\tl_new:N \l__tornpaper_opts_tl
+\bool_new:N \l__tornpaper_inpicture_bool
+
+\cs_new:Npn \__tornpaper_mm:n #1
+  { \fp_eval:n { round ( \dim_to_decimal_in_unit:nn {#1} { 1mm } , 4 ) } }
+
+% colour expressions are resolved where the piece is drawn
+\cs_new_protected:Npn \__tornpaper_colors:
+  {
+    \tl_set_eq:NN \l__tornpaper_tmp_tl \l__tornpaper_color_tl
+    \tl_if_empty:NT \l__tornpaper_tmp_tl
+      {
+        \bool_if:NTF \l__tornpaper_clip_bool
+          { \tl_set:Nn \l__tornpaper_tmp_tl { white } }
+          { \tl_set:Nn \l__tornpaper_tmp_tl { rgb,255:red,233;green,222;blue,196 } }
+      }
+    \exp_args:NV \extractcolorspec \l__tornpaper_tmp_tl \l__tornpaper_fill_tl
+    \exp_args:NV \extractcolorspec \l__tornpaper_rimcolor_tl \l__tornpaper_rimspec_tl
+    \exp_after:wN \convertcolorspec \l__tornpaper_rimspec_tl { RGB } \l__tornpaper_rgb_tl
+    \use:x
+      {
+        \__tornpaper_define:nnn { tpfill } \exp_not:V \l__tornpaper_fill_tl
+        \__tornpaper_define:nnn { tprim } \exp_not:V \l__tornpaper_rimspec_tl
+      }
+  }
+\cs_new_protected:Npn \__tornpaper_define:nnn #1#2#3 { \definecolor {#1} {#2} {#3} }
+
+\cs_new_protected:Npn \__tornpaper_options:
+  {
+    \int_compare:nNnT { \l__tornpaper_dpi_int } < { 50 }
+      {
+        \msg_warning:nnxx { tornpaper } { resolution }
+          { \int_use:N \l__tornpaper_dpi_int } { 50 }
+        \int_set:Nn \l__tornpaper_dpi_int { 50 }
+      }
+    \int_compare:nNnT { \l__tornpaper_dpi_int } > { 1200 }
+      {
+        \msg_warning:nnxx { tornpaper } { resolution }
+          { \int_use:N \l__tornpaper_dpi_int } { 1200 }
+        \int_set:Nn \l__tornpaper_dpi_int { 1200 }
+      }
+    \tl_set:Nx \l__tornpaper_opts_tl
+      {
+        seed = \int_use:N \l__tornpaper_seed_int ,
+        rim = \fp_eval:n { max ( 0 , \__tornpaper_mm:n { \l__tornpaper_rim_dim } / 1.25 ) } ,
+        rough = \fp_to_decimal:n { max ( 0 , \l__tornpaper_rough_fp ) } ,
+        fibres = \fp_to_decimal:n { max ( 0 , \l__tornpaper_fibres_fp ) } ,
+        dpi = \int_use:N \l__tornpaper_dpi_int ,
+        inside = \bool_if:NTF \l__tornpaper_clip_bool { true } { false } ,
+        shadow = \bool_if:NTF \l__tornpaper_shadow_bool { true } { false } ,
+        sdx = \__tornpaper_mm:n { \l__tornpaper_sdx_dim } ,
+        sdy = \__tornpaper_mm:n { \l__tornpaper_sdy_dim } ,
+        sblur = \__tornpaper_mm:n { \l__tornpaper_sblur_dim } ,
+        salpha = \fp_to_decimal:n { max ( 0 , min ( 1 , \l__tornpaper_salpha_fp ) ) } ,
+        rgb = \c_left_brace_str \l__tornpaper_rgb_tl \c_right_brace_str ,
+        torn = \c_left_brace_str \l__tornpaper_torn_tl \c_right_brace_str ,
+        cut = \c_left_brace_str
+          \clist_map_function:NN \l__tornpaper_cut_clist \__tornpaper_cut:n
+          \c_right_brace_str
+      }
+  }
+\cs_new:Npn \__tornpaper_cut:n #1 { [ \int_eval:n {#1} ] = true , }
+
+% ------------------------------------------------------- pictures or vector
+\prop_new:N \g__tornpaper_missing_prop
+\prop_new:N \g__tornpaper_folders_prop
+\seq_new:N \g__tornpaper_searched_seq
+\bool_new:N \l__tornpaper_missing_bool
+\int_new:N \l__tornpaper_listed_int
+\tl_new:N \l__tornpaper_list_tl
+
+% the option, or the engine run with -draftmode, which writes no PDF
+\prg_new_conditional:Npnn \__tornpaper_if_draft: { T , TF }
+  {
+    \bool_lazy_or:nnTF
+      { \g__tornpaper_draft_bool }
+      { \int_compare_p:nNn { \tex_draftmode:D } > { 0 } }
+      { \prg_return_true: }
+      { \prg_return_false: }
+  }
+\bool_new:N \g__tornpaper_told_bool
+\cs_new_protected:Npn \__tornpaper_mode:
+  {
+    \tl_set:Nn \l__tornpaper_mode_tl { vector }
+    \bool_set_false:N \l__tornpaper_missing_bool
+    \__tornpaper_if_draft:TF
+      {
+        \bool_if:NF \g__tornpaper_told_bool
+          {
+            \msg_info:nn { tornpaper } { draft }
+            \bool_gset_true:N \g__tornpaper_told_bool
+          }
+      }
+      { \str_if_eq:VnF \l__tornpaper_images_tl { never } { \__tornpaper_find: } }
+  }
+\cs_new_protected:Npn \__tornpaper_find:
+  {
+    \tl_set:Nx \l__tornpaper_dir_tl
+      {
+        \lua_now:e
+          {
+            tex.sprint(-2, tornpaper.folder(
+              "\lua_escape:e { \tl_to_str:N \l__tornpaper_folder_tl }",
+              "\lua_escape:e { \c_sys_jobname_str }"))
+          }
+      }
+    % the folder that has the pictures, empty if there are none
+    \tl_set:Nx \l__tornpaper_tmp_tl
+      {
+        \lua_now:e
+          {
+            tex.sprint(-2, tornpaper.pictures("\l__tornpaper_hash_tl",
+              "\lua_escape:e { \tl_to_str:N \l__tornpaper_dir_tl }",
+              "\lua_escape:e { \tl_to_str:N \l__tornpaper_python_tl }",
+              { \clist_map_function:NN \l__tornpaper_shipped_clist
+                  \__tornpaper_folder:n }))
+          }
+      }
+    \tl_if_empty:NTF \l__tornpaper_tmp_tl
+      { \__tornpaper_missing: }
+      {
+        \tl_set_eq:NN \l__tornpaper_dir_tl \l__tornpaper_tmp_tl
+        \tl_set:Nn \l__tornpaper_mode_tl { pictures }
+      }
+  }
+\cs_new:Npn \__tornpaper_folder:n #1
+  { "\lua_escape:e { \tl_to_str:n {#1} }" , }
+
+\cs_generate_variant:Nn \str_if_eq:nnF { VnF }
+\cs_generate_variant:Nn \str_if_eq:nnT { VnT }
+
+\cs_new:Npn \__tornpaper_command:n #1
+  {
+    \lua_now:e
+      {
+        tex.sprint(-2, tornpaper.command(
+          "\lua_escape:e { \tl_to_str:N \l__tornpaper_python_tl }",
+          "\lua_escape:e {#1}"))
+      }
+  }
+
+\cs_new_protected:Npn \__tornpaper_missing:
+  {
+    \str_if_eq:VnT \l__tornpaper_images_tl { required }
+      {
+        \msg_error:nnx { tornpaper } { required }
+          { \__tornpaper_command:n { \tl_to_str:N \l__tornpaper_dir_tl } }
+      }
+    \bool_set_true:N \l__tornpaper_missing_bool
+    % size in mm and the input line, kept for the first use only
+    \prop_if_in:NVF \g__tornpaper_missing_prop \l__tornpaper_hash_tl
+      {
+        \prop_gput:NVx \g__tornpaper_missing_prop \l__tornpaper_hash_tl
+          {
+            { \fp_eval:n { round ( \l__tornpaper_w_tl , 1 ) } }
+            { \fp_eval:n { round ( \l__tornpaper_h_tl , 1 ) } }
+            { \int_use:N \tex_inputlineno:D }
+          }
+      }
+    \clist_map_inline:Nn \l__tornpaper_shipped_clist
+      {
+        \seq_if_in:NnF \g__tornpaper_searched_seq {##1}
+          { \seq_gput_right:Nn \g__tornpaper_searched_seq {##1} }
+      }
+    \prop_gput:Nxx \g__tornpaper_folders_prop
+      { \tl_to_str:N \l__tornpaper_dir_tl }
+      { \__tornpaper_command:n { \tl_to_str:N \l__tornpaper_dir_tl } }
+  }
+\cs_generate_variant:Nn \prop_gput:Nnn { NVx , Nxx }
+\cs_generate_variant:Nn \prop_if_in:NnF { NVF }
+
+% A piece may be built in a box long before its page: the page is noted when
+% the box is shipped out.
+\cs_new_protected:Npn \__tornpaper_note_page:
+  {
+    \use:x
+      {
+        \exp_not:N \lua_shipout_e:n
+          {
+            tornpaper.seen("\l__tornpaper_hash_tl",
+              \exp_not:N \int_use:N \exp_not:N \g_shipout_readonly_int)
+          }
+      }
+  }
+
+% one line of the list of missing pieces: hash, width, height, input line
+\cs_new_protected:Npn \__tornpaper_list:nnnn #1#2#3#4
+  {
+    \int_incr:N \l__tornpaper_listed_int
+    \int_compare:nNnF { \l__tornpaper_listed_int } > { 10 }
+      {
+        \tl_put_right:Nx \l__tornpaper_list_tl
+          {
+            \iow_newline: \c_space_tl \c_space_tl #2~x~#3~mm,~
+            \lua_now:e { tex.sprint(-2, tornpaper.where("#1", #4)) }
+          }
+      }
+  }
+\cs_new_protected:Npn \__tornpaper_report:
+  {
+    \int_zero:N \l__tornpaper_listed_int
+    \tl_clear:N \l__tornpaper_list_tl
+    \prop_map_inline:Nn \g__tornpaper_missing_prop
+      { \__tornpaper_list:nnnn {##1} ##2 }
+    \int_compare:nNnT { \l__tornpaper_listed_int } > { 10 }
+      {
+        \tl_put_right:Nx \l__tornpaper_list_tl
+          {
+            \iow_newline: \c_space_tl \c_space_tl and~
+            \int_eval:n { \l__tornpaper_listed_int - 10 } ~ more
+          }
+      }
+    \msg_warning:nnxxx { tornpaper } { missing }
+      { \prop_count:N \g__tornpaper_missing_prop }
+      { \exp_not:V \l__tornpaper_list_tl }
+      { \seq_use:Nn \g__tornpaper_searched_seq { ,~ } }
+  }
+
+\hook_gput_code:nnn { enddocument / afterlastpage } { tornpaper }
+  {
+    \prop_if_empty:NF \g__tornpaper_missing_prop
+      {
+        \__tornpaper_report:
+        \prop_map_inline:Nn \g__tornpaper_folders_prop
+          {
+            \iow_log:n {} \iow_log:n { ~~#2 }
+            % TeX breaks long lines on the terminal, which would spoil a
+            % command that is copied from there
+            \lua_now:e { tornpaper.say("\lua_escape:n {#2}") }
+          }
+        \iow_log:n {}
+      }
+  }
+
+% ------------------------------------------------- the stored form objects
+\prop_new:N \g__tornpaper_forms_prop
+\int_new:N \g__tornpaper_forms_int
+\box_new:N \l__tornpaper_form_box
+\box_new:N \l__tornpaper_grain_box
+\box_new:N \l__tornpaper_image_box
+\dim_new:N \l__tornpaper_tile_wd_dim
+\dim_new:N \l__tornpaper_tile_ht_dim
+\tl_new:N \l__tornpaper_index_tl
+\tl_new:N \l__tornpaper_key_tl
+\tl_new:N \g__tornpaper_mix_tl
+
+% 'artifact' is known to graphicx only in newer formats
+\tl_new:N \g__tornpaper_artifact_tl
+\AtBeginDocument
+  {
+    \cs_if_exist:cT { KV@Gin@artifact }
+      { \tl_gset:Nn \g__tornpaper_artifact_tl { artifact } }
+  }
+\cs_new_protected:Npn \__tornpaper_graphics:nn #1#2
+  {
+    \use:x
+      {
+        \exp_not:N \includegraphics
+          [ \g__tornpaper_artifact_tl , \exp_not:n {#1} ] { \exp_not:n {#2} }
+      }
+  }
+\cs_generate_variant:Nn \__tornpaper_graphics:nn { xx , xV , VV }
+
+% material that a tagged PDF must treat as decoration
+\cs_new_protected:Npn \__tornpaper_artifact:n #1
+  {
+    \cs_if_exist:NTF \tag_mc_end_push:
+      {
+        \tag_mc_end_push:
+        \tag_mc_begin:n { artifact }
+        #1
+        \tag_mc_end:
+        \tag_mc_begin_pop:n { }
+      }
+      {#1}
+  }
+
+\cs_new:Npn \__tornpaper_pt:nn #1#2 { \pgfpoint { #1 mm } { #2 mm } }
+\cs_new:Npn \__tornpaper_ops:nnn #1#2#3
+  {
+    \lua_now:e
+      {
+        tex.sprint(-2, tornpaper.operators("\l__tornpaper_hash_tl", "#1", #2, #3))
+      }
+  }
+\cs_new_protected:Npn \__tornpaper_path:nn #1#2
+  { \use:x { \exp_not:N \pgfsys@invoke { \__tornpaper_ops:nnn {#1} { 0 } { 0 } ~ #2 } } }
+
+\cs_new_protected:Npn \__tornpaper_picture:n #1
+  {
+    \pgftext [ left , bottom , at =
+      { \__tornpaper_pt:nn { -\l__tornpaper_margin_tl } { -\l__tornpaper_margin_tl } } ]
+      {
+        \__tornpaper_graphics:xx
+          {
+            % not a frame with a file name if only graphicx is in draft mode
+            draft = false ,
+            % the shadow is coarse on purpose; smooth it when enlarged
+            \str_if_eq:nnT {#1} { shadow } { interpolate , }
+            width = \fp_eval:n { \l__tornpaper_w_tl + 2 * \l__tornpaper_margin_tl } mm ,
+            height = \fp_eval:n { \l__tornpaper_h_tl + 2 * \l__tornpaper_margin_tl } mm
+          }
+          { \l__tornpaper_dir_tl / \l__tornpaper_hash_tl - #1 .png }
+      }
+  }
+
+% the outer edge, shifted as far as the shadow
+\cs_new_protected:Npn \__tornpaper_shifted:n #1
+  {
+    \use:x
+      {
+        \exp_not:N \pgfsys@invoke
+          {
+            \__tornpaper_ops:nnn { outer }
+              { \__tornpaper_mm:n { \l__tornpaper_sdx_dim } }
+              { \__tornpaper_mm:n { \l__tornpaper_sdy_dim } } ~ #1
+          }
+      }
+  }
+
+% the shadow without its picture: a shifted copy with a soft border
+\cs_new_protected:Npn \__tornpaper_vector_shadow:
+  {
+    \pgfscope
+      \color { black }
+      \pgfsetroundjoin
+      \pgfsetfillopacity { \fp_eval:n { min ( 1 , 0.38 * \l__tornpaper_salpha_fp ) } }
+      \pgfsetstrokeopacity { \fp_eval:n { min ( 1 , 0.15 * \l__tornpaper_salpha_fp ) } }
+      \__tornpaper_shifted:n { f }
+      \clist_map_inline:nn { 0.7 , 1.6 , 2.6 }
+        {
+          \pgfsetlinewidth
+            { \fp_eval:n { \dim_to_fp:n { \l__tornpaper_sblur_dim } * ##1 / 1.3 } pt }
+          \__tornpaper_shifted:n { S }
+        }
+    \endpgfscope
+  }
+
+% The grain at its own physical size, mirrored from tile to tile so that no
+% border shows.  The tiles are one transparency group, multiplied as a whole:
+% a viewer that widens neighbouring images by a pixel would otherwise draw a
+% dark seam.  One such object serves all pieces that need as many tiles.
+\prop_new:N \g__tornpaper_grains_prop
+\box_new:N \l__tornpaper_tiles_box
+\box_new:N \l__tornpaper_tile_box
+\int_new:N \l__tornpaper_cols_int
+\int_new:N \l__tornpaper_rows_int
+\cs_new_protected:Npn \__tornpaper_tiles:
+  {
+    \hbox_set:Nn \l__tornpaper_tiles_box
+      {
+        \int_step_inline:nnnn { 0 } { 1 } { \l__tornpaper_cols_int - 1 }
+          {
+            \int_step_inline:nnnn { 0 } { 1 } { \l__tornpaper_rows_int - 1 }
+              {
+                \hbox_set:Nn \l__tornpaper_tile_box
+                  {
+                    \use:x
+                      {
+                        \exp_not:N \scalebox
+                          { \int_if_odd:nTF {##1} { -1 } { 1 } }
+                          [ \int_if_odd:nTF {####1} { -1 } { 1 } ]
+                      }
+                      { \box_use:N \l__tornpaper_grain_box }
+                  }
+                \hbox_overlap_right:n
+                  {
+                    \skip_horizontal:n { \l__tornpaper_tile_wd_dim * ##1 }
+                    \box_move_up:nn
+                      {
+                        \l__tornpaper_tile_ht_dim * ####1
+                        + \box_dp:N \l__tornpaper_tile_box
+                      }
+                      { \box_use_drop:N \l__tornpaper_tile_box }
+                  }
+              }
+          }
+      }
+    \box_set_wd:Nn \l__tornpaper_tiles_box
+      { \l__tornpaper_tile_wd_dim * \l__tornpaper_cols_int }
+    \box_set_ht:Nn \l__tornpaper_tiles_box
+      { \l__tornpaper_tile_ht_dim * \l__tornpaper_rows_int }
+    \box_set_dp:Nn \l__tornpaper_tiles_box { 0pt }
+  }
+\cs_new_protected:Npn \__tornpaper_grain:
+  {
+    % each grain picture is read once for each width: its box is kept
+    \tl_set:Nx \l__tornpaper_grain_key_tl
+      {
+        \tl_to_str:N \l__tornpaper_grainimage_tl /
+        \dim_use:N \l__tornpaper_grainwidth_dim
+      }
+    \box_if_exist:cF { g__tornpaper_grain_ \l__tornpaper_grain_key_tl _box }
+      {
+        \box_new:c { g__tornpaper_grain_ \l__tornpaper_grain_key_tl _box }
+        \hbox_gset:cn { g__tornpaper_grain_ \l__tornpaper_grain_key_tl _box }
+          {
+            \__tornpaper_graphics:xV
+              { draft = false , width = \dim_use:N \l__tornpaper_grainwidth_dim }
+              \l__tornpaper_grainimage_tl
+          }
+      }
+    \box_set_eq:Nc \l__tornpaper_grain_box
+      { g__tornpaper_grain_ \l__tornpaper_grain_key_tl _box }
+    \dim_set:Nn \l__tornpaper_tile_wd_dim { \box_wd:N \l__tornpaper_grain_box }
+    \dim_set:Nn \l__tornpaper_tile_ht_dim { \box_ht:N \l__tornpaper_grain_box }
+    \int_set:Nn \l__tornpaper_cols_int
+      {
+        \fp_to_int:n
+          {
+            ceil ( ( \l__tornpaper_w_tl + 2 * \l__tornpaper_margin_tl )
+              / \__tornpaper_mm:n { \l__tornpaper_tile_wd_dim } )
+          }
+      }
+    \int_set:Nn \l__tornpaper_rows_int
+      {
+        \fp_to_int:n
+          {
+            ceil ( ( \l__tornpaper_h_tl + 2 * \l__tornpaper_margin_tl )
+              / \__tornpaper_mm:n { \l__tornpaper_tile_ht_dim } )
+          }
+      }
+    \tl_set:Nx \l__tornpaper_tmp_tl
+      {
+        \int_use:N \l__tornpaper_cols_int x \int_use:N \l__tornpaper_rows_int /
+        \l__tornpaper_grain_key_tl
+      }
+    \prop_get:NVNF \g__tornpaper_grains_prop \l__tornpaper_tmp_tl \l__tornpaper_grain_index_tl
+      {
+        \__tornpaper_tiles:
+        \tex_saveboxresource:D attr { /Group~<<~/S~/Transparency~>> }
+          \l__tornpaper_tiles_box
+        \tl_set:Nx \l__tornpaper_grain_index_tl
+          { \int_value:w \tex_lastsavedboxresourceindex:D }
+        \prop_gput:NVV \g__tornpaper_grains_prop
+          \l__tornpaper_tmp_tl \l__tornpaper_grain_index_tl
+      }
+    \pgfsetblendmode { multiply }
+    \pgfsetfillopacity { \l__tornpaper_strength_tl }
+    \pgftext [ left , bottom , at =
+      { \__tornpaper_pt:nn { -\l__tornpaper_margin_tl } { -\l__tornpaper_margin_tl } } ]
+      { \hbox:n { \tex_useboxresource:D \l__tornpaper_grain_index_tl \scan_stop: } }
+  }
+\tl_new:N \l__tornpaper_grain_index_tl
+\tl_new:N \l__tornpaper_grain_key_tl
+
+% A picture as the fill, covering the whole piece.  It is read once, with the
+% user's options, and that box is scaled: so its proportions stay whatever the
+% options are.
+\cs_new_protected:Npn \__tornpaper_image:
+  {
+    \hbox_set:Nn \l__tornpaper_image_box
+      {
+        \__tornpaper_graphics:VV
+          \l__tornpaper_imageopts_tl \l__tornpaper_image_tl
+      }
+    \tl_set:Nx \l__tornpaper_tmp_tl
+      {
+        % 0.35 mm more on each side, so that a border drawn around the picture
+        % does not show where the rim is thin
+        \fp_eval:n
+          {
+            max (
+              ( \l__tornpaper_exw_tl + 0.7 )
+                / \__tornpaper_mm:n { \box_wd:N \l__tornpaper_image_box } ,
+              ( \l__tornpaper_exh_tl + 0.7 ) / \__tornpaper_mm:n
+                { \box_ht:N \l__tornpaper_image_box + \box_dp:N \l__tornpaper_image_box } )
+          }
+      }
+    \pgftext [ at =
+      {
+        \__tornpaper_pt:nn
+          { \fp_eval:n { \l__tornpaper_exx_tl + \l__tornpaper_exw_tl / 2 } }
+          { \fp_eval:n { \l__tornpaper_exy_tl + \l__tornpaper_exh_tl / 2 } }
+      } ]
+      {
+        \box_scale:Nnn \l__tornpaper_image_box
+          { \l__tornpaper_tmp_tl } { \l__tornpaper_tmp_tl }
+        \box_use_drop:N \l__tornpaper_image_box
+      }
+  }
+
+% under the content: shadow and paper
+\cs_new_protected:Npn \__tornpaper_under:
+  {
+    \str_if_eq:VnTF \l__tornpaper_mode_tl { pictures }
+      {
+        \bool_if:NT \l__tornpaper_shadow_bool { \__tornpaper_picture:n { shadow } }
+        \pgfscope
+          \color { tpfill }
+          \__tornpaper_path:nn { face } { f }
+        \endpgfscope
+      }
+      {
+        \bool_if:NT \l__tornpaper_shadow_bool { \__tornpaper_vector_shadow: }
+        \pgfscope
+          \color { tprim }
+          \__tornpaper_path:nn { outer } { f }
+          \color { tpfill }
+          \__tornpaper_path:nn { inner } { f }
+        \endpgfscope
+      }
+    \bool_lazy_and:nnF
+      { \tl_if_empty_p:N \l__tornpaper_image_tl }
+      { \fp_compare_p:nNn { \l__tornpaper_strength_tl } = { 0 } }
+      {
+        \pgfscope
+          \__tornpaper_path:nn { \__tornpaper_facename: } { W~n }
+          \tl_if_empty:NF \l__tornpaper_image_tl { \__tornpaper_image: }
+          \fp_compare:nNnF { \l__tornpaper_strength_tl } = { 0 } { \__tornpaper_grain: }
+        \endpgfscope
+      }
+  }
+\cs_new:Npn \__tornpaper_facename:
+  { \str_if_eq:VnTF \l__tornpaper_mode_tl { pictures } { face } { inner } }
+\cs_generate_variant:Nn \str_if_eq:nnTF { VnTF }
+
+% over the content: the pale rim
+\cs_new_protected:Npn \__tornpaper_over:
+  {
+    \str_if_eq:VnTF \l__tornpaper_mode_tl { pictures }
+      { \__tornpaper_picture:n { rim } }
+      {
+        \pgfscope
+          \color { tprim }
+          \__tornpaper_path:nn { fibres } { }
+        \endpgfscope
+      }
+  }
+
+% Leaves in \l__tornpaper_index_tl the form object of the part 'under', 'over'
+% or 'all'; it is built at its first use only.
+\cs_new_protected:Npn \__tornpaper_form:n #1
+  {
+    % The colours as they come out here: a colour mix that is in force (the
+    % covered text of beamer, \blendcolors) is part of what is stored.
+    \hbox_set:Nn \l__tornpaper_form_box
+      {
+        \color { tpfill }
+        \tl_gset:Nx \g__tornpaper_mix_tl { \use:c { current@color } }
+        \color { tprim }
+        \tl_gput_right:Nx \g__tornpaper_mix_tl { \use:c { current@color } }
+      }
+    \tl_set:Nx \l__tornpaper_key_tl
+      {
+        \l__tornpaper_hash_tl / #1 / \l__tornpaper_mode_tl /
+        \tl_to_str:N \g__tornpaper_mix_tl /
+        \exp_not:V \l__tornpaper_fill_tl / \exp_not:V \l__tornpaper_rimspec_tl /
+        \l__tornpaper_strength_tl / \tl_to_str:N \l__tornpaper_image_tl /
+        \fp_compare:nNnF { \l__tornpaper_strength_tl } = { 0 }
+          {
+            \tl_to_str:N \l__tornpaper_grainimage_tl /
+            \dim_use:N \l__tornpaper_grainwidth_dim /
+          }
+        \tl_to_str:N \l__tornpaper_imageopts_tl /
+        \tl_to_str:N \l__tornpaper_dir_tl
+      }
+    \prop_get:NVNF \g__tornpaper_forms_prop \l__tornpaper_key_tl \l__tornpaper_index_tl
+      {
+        \hbox_set:Nn \l__tornpaper_form_box
+          {
+            \cs_if_exist:NT \tag_suspend:n { \tag_suspend:n { tornpaper } }
+            \bool_if:NT \l__tornpaper_inpicture_bool { \pgfinterruptpicture }
+            \pgfpicture
+              \pgfpathrectangle
+                { \__tornpaper_pt:nn { -\l__tornpaper_margin_tl } { -\l__tornpaper_margin_tl } }
+                {
+                  \__tornpaper_pt:nn
+                    { \fp_eval:n { \l__tornpaper_w_tl + 2 * \l__tornpaper_margin_tl } }
+                    { \fp_eval:n { \l__tornpaper_h_tl + 2 * \l__tornpaper_margin_tl } }
+                }
+              \pgfusepath { use~as~bounding~box }
+              \pgfinterruptboundingbox
+                \str_case:nn {#1}
+                  {
+                    { under } { \__tornpaper_under: }
+                    { over }  { \__tornpaper_over: }
+                    { all }   { \__tornpaper_under: \__tornpaper_over: }
+                  }
+              \endpgfinterruptboundingbox
+            \endpgfpicture
+            \bool_if:NT \l__tornpaper_inpicture_bool { \endpgfinterruptpicture }
+            \cs_if_exist:NT \tag_resume:n { \tag_resume:n { tornpaper } }
+          }
+        % pgf's opacities and blend modes are named resources: the object
+        % must list them itself, or a strict viewer drops them
+        \cs_if_exist_use:c { pgf@sys@pdf@check@resources }
+        % a transparency group: an opacity or a blend mode set around the
+        % piece then applies to it as a whole, not layer by layer
+        \tex_saveboxresource:D
+          attr { /Group~<<~/S~/Transparency~>> }
+          resources { \cs_if_exist_use:c { pgf@sys@pdf@possible@resources } }
+          \l__tornpaper_form_box
+        \tl_set:Nx \l__tornpaper_index_tl
+          { \int_value:w \tex_lastsavedboxresourceindex:D }
+        \prop_gput:NVV \g__tornpaper_forms_prop \l__tornpaper_key_tl \l__tornpaper_index_tl
+        \int_gincr:N \g__tornpaper_forms_int
+        \iow_log:x
+          {
+            tornpaper:~new~object~\int_use:N \g__tornpaper_forms_int \c_space_tl
+            (#1,~\l__tornpaper_mode_tl,~\l__tornpaper_w_tl x\l__tornpaper_h_tl)
+          }
+      }
+  }
+\cs_generate_variant:Nn \prop_gput:Nnn { NVV }
+\cs_generate_variant:Nn \prop_get:NnNF { NVNF }
+\cs_if_exist:NF \tex_saveboxresource:D
+  { \cs_new_eq:NN \tex_saveboxresource:D \saveboxresource }
+\cs_if_exist:NF \tex_useboxresource:D
+  { \cs_new_eq:NN \tex_useboxresource:D \useboxresource }
+\cs_if_exist:NF \tex_lastsavedboxresourceindex:D
+  { \cs_new_eq:NN \tex_lastsavedboxresourceindex:D \lastsavedboxresourceindex }
+
+\cs_new_protected:Npn \__tornpaper_use_form:
+  {
+    \__tornpaper_artifact:n
+      { \hbox:n { \tex_useboxresource:D \l__tornpaper_index_tl \scan_stop: } }
+    \bool_if:NT \l__tornpaper_missing_bool { \__tornpaper_note_page: }
+  }
+
+% settings that follow from the others, once the geometry is known
+\cs_new_protected:Npn \__tornpaper_finish:
+  {
+    \str_case:VnF \l__tornpaper_grain_tl
+      {
+        { true }  { \tl_set:Nn \l__tornpaper_strength_tl { 1 } }
+        { false } { \tl_set:Nn \l__tornpaper_strength_tl { 0 } }
+        { auto }
+          {
+            \bool_lazy_and:nnTF
+              { \tl_if_empty_p:N \l__tornpaper_image_tl }
+              { ! \l__tornpaper_clip_bool }
+              { \tl_set:Nn \l__tornpaper_strength_tl { 1 } }
+              { \tl_set:Nn \l__tornpaper_strength_tl { 0 } }
+          }
+      }
+      {
+        \tl_set:Nx \l__tornpaper_strength_tl
+          { \fp_eval:n { max ( 0 , min ( 1 , \l__tornpaper_grain_tl ) ) } }
+      }
+    % the grain is a picture as well
+    \__tornpaper_if_draft:T { \tl_set:Nn \l__tornpaper_strength_tl { 0 } }
+    \tl_clear:N \l__tornpaper_dir_tl
+    \__tornpaper_mode:
+  }
+\cs_generate_variant:Nn \str_case:nnF { VnF }
+
+% --------------------------------------------------------- \tornpaper path
+\cs_new_protected:Npn \__tornpaper_tikz:nn #1#2
+  {
+    % TikZ makes \path its own command inside a picture only.  pgfplots
+    % replaces it in an axis, where it keeps the paths for later: there a
+    % piece needs \pgfplotsextra
+    \exp_args:Nc \cs_if_eq:NNTF { tikz@command@path } \path
+      { \__tornpaper_draw:nn {#1} {#2} }
+      { \msg_error:nn { tornpaper } { outside } }
+  }
+\cs_new_protected:Npn \__tornpaper_draw:nn #1#2
+  {
+    \group_begin:
+      \keys_set:nn { tornpaper } {#1}
+      \bool_set_false:N \l__tornpaper_clip_bool
+      \bool_set_true:N \l__tornpaper_inpicture_bool
+      \path [ save~path = \l__tornpaper_path_tl , draw = none , fill = none ] #2 ;
+      \pgfprocessround \l__tornpaper_path_tl \l__tornpaper_path_tl
+      \__tornpaper_colors:
+      \__tornpaper_options:
+      \lua_now:e
+        {
+          tornpaper.frompath(
+            "\lua_escape:e { \tl_to_str:N \l__tornpaper_path_tl }",
+            { \l__tornpaper_opts_tl })
+        }
+      \clist_map_inline:Nn \l__tornpaper_notes_tl
+        {
+          \str_if_eq:nnTF {##1} { empty }
+            { \msg_warning:nn { tornpaper } { empty-path } }
+            { \msg_warning:nn { tornpaper } {##1} }
+        }
+      \tl_if_empty:NF \l__tornpaper_hash_tl
+        {
+          \__tornpaper_finish:
+          \__tornpaper_form:n { all }
+          % placed by the driver, so that the picture's size does not
+          % grow by the margin of the rim and the shadow
+          \hbox_set:Nn \l__tornpaper_form_box { \__tornpaper_use_form: }
+          \pgfsys@beginscope
+            \use:x
+              {
+                \exp_not:N \pgfsys@transformshift
+                  { \fp_eval:n { \l__tornpaper_x_tl - \l__tornpaper_margin_tl } mm }
+                  { \fp_eval:n { \l__tornpaper_y_tl - \l__tornpaper_margin_tl } mm }
+              }
+            \pgfsys@hbox \l__tornpaper_form_box
+          \pgfsys@endscope
+          % building the object has left its extent in the size of the path
+          \use:c { pgf@resetpathsizes }
+          \tl_gset_eq:NN \g_tornpaper_last_hash_tl \l__tornpaper_hash_tl
+        }
+    \group_end:
+  }
+\tl_new:N \g_tornpaper_last_hash_tl
+
+% the path ends at the semicolon; languages may make it an active character
+\NewDocumentCommand \tornpaper { O{} } { \__tornpaper_grab:n {#1} }
+\cs_new_protected:Npn \__tornpaper_grab:n #1
+  {
+    \int_compare:nNnTF { \char_value_catcode:n { `\; } } = { 13 }
+      { \__tornpaper_active:nw {#1} }
+      { \__tornpaper_other:nw {#1} }
+  }
+\cs_new_protected:Npn \__tornpaper_other:nw #1#2 ;
+  { \__tornpaper_tikz:nn {#1} {#2} }
+\group_begin:
+  \char_set_catcode_active:N \;
+  \cs_new_protected:Npn \__tornpaper_active:nw #1#2 ;
+    { \__tornpaper_tikz:nn {#1} {#2} }
+\group_end:
+
+% ------------------------------------------------------------------- boxes
+\box_new:N \l__tornpaper_content_box
+\bool_new:N \l__tornpaper_minipage_bool
+\box_new:N \l__tornpaper_sheet_box
+\dim_new:N \l__tornpaper_pad_dim
+\dim_new:N \l__tornpaper_ht_dim
+\dim_new:N \l__tornpaper_dp_dim
+\dim_new:N \l__tornpaper_wd_dim
+\dim_new:N \l__tornpaper_tall_dim
+\dim_new:N \l__tornpaper_depth_dim
+\dim_new:N \l__tornpaper_m_dim
+
+\cs_new_protected:Npn \__tornpaper_box_begin:n #1
+  {
+    \keys_set:nn { tornpaper } {#1}
+    \bool_set_false:N \l__tornpaper_inpicture_bool
+    \bool_if:NTF \l__tornpaper_padding_bool
+      { \dim_set_eq:NN \l__tornpaper_pad_dim \l__tornpaper_padding_dim }
+      {
+        \dim_set:Nn \l__tornpaper_pad_dim
+          { \bool_if:NTF \l__tornpaper_clip_bool { 0pt } { 6mm } }
+      }
+    % the sheet is part of a paragraph; started first, so that a tagged PDF
+    % puts the content inside it
+    \mode_leave_vertical:
+    \hbox_set:Nw \l__tornpaper_content_box
+      \color_group_begin:
+      \tl_if_empty:NF \l__tornpaper_textcolor_tl
+        { \exp_args:NV \color \l__tornpaper_textcolor_tl }
+      \dim_compare:nNnTF { \l__tornpaper_width_dim } > { 0pt }
+        {
+          \bool_set_true:N \l__tornpaper_minipage_bool
+          \minipage [ t ]
+            { \dim_eval:n { \l__tornpaper_width_dim - 2 \l__tornpaper_pad_dim } }
+        }
+        {
+          \bool_set_false:N \l__tornpaper_minipage_bool
+          \varwidth [ t ] { \dim_eval:n { \linewidth - 2 \l__tornpaper_pad_dim } }
+        }
+      % a box inside this one takes its settings, but not its size
+      \dim_zero:N \l__tornpaper_width_dim
+      \bool_set_false:N \l__tornpaper_clip_bool
+      \bool_set_false:N \l__tornpaper_padding_bool
+      \ignorespaces
+  }
+
+\cs_new_protected:Npn \__tornpaper_box_end:
+  {
+      \bool_if:NTF \l__tornpaper_minipage_bool
+        { \endminipage }
+        { \endvarwidth }
+      \color_group_end:
+    \hbox_set_end:
+    \dim_set:Nn \l__tornpaper_ht_dim { \box_ht:N \l__tornpaper_content_box }
+    \dim_set:Nn \l__tornpaper_dp_dim { \box_dp:N \l__tornpaper_content_box }
+    % text gets the room of a strut, so that sheets with one line match
+    \bool_if:NF \l__tornpaper_clip_bool
+      {
+        \dim_set:Nn \l__tornpaper_ht_dim
+          { \dim_max:nn { \l__tornpaper_ht_dim } { \box_ht:N \strutbox } }
+        \dim_set:Nn \l__tornpaper_dp_dim
+          { \dim_max:nn { \l__tornpaper_dp_dim } { \box_dp:N \strutbox } }
+      }
+    \dim_compare:nNnTF { \l__tornpaper_width_dim } > { 0pt }
+      { \dim_set_eq:NN \l__tornpaper_wd_dim \l__tornpaper_width_dim }
+      {
+        \dim_set:Nn \l__tornpaper_wd_dim
+          { \box_wd:N \l__tornpaper_content_box + 2 \l__tornpaper_pad_dim }
+      }
+    \dim_set:Nn \l__tornpaper_tall_dim
+      { \l__tornpaper_ht_dim + \l__tornpaper_dp_dim + 2 \l__tornpaper_pad_dim }
+    \__tornpaper_colors:
+    \__tornpaper_options:
+    \lua_now:e
+      {
+        tornpaper.frombox(
+          \__tornpaper_mm:n { \l__tornpaper_wd_dim } ,
+          \__tornpaper_mm:n { \l__tornpaper_tall_dim } ,
+          { \l__tornpaper_opts_tl })
+      }
+    \__tornpaper_finish:
+    \dim_set:Nn \l__tornpaper_m_dim { \l__tornpaper_margin_tl mm }
+    \hbox_set:Nn \l__tornpaper_sheet_box
+      {
+        \bool_if:NTF \l__tornpaper_clip_bool
+          {
+            \__tornpaper_sheet_form:n { under }
+            \__tornpaper_literal:x
+              { q~ \__tornpaper_ops:nnn { \__tornpaper_facename: } { 0 } { 0 } ~ W~n }
+            \__tornpaper_sheet_content:
+            \__tornpaper_literal:x { Q }
+            \__tornpaper_sheet_form:n { over }
+          }
+          {
+            \__tornpaper_sheet_form:n { all }
+            \__tornpaper_sheet_content:
+          }
+      }
+    \box_set_wd:Nn \l__tornpaper_sheet_box { \l__tornpaper_wd_dim }
+    \box_set_ht:Nn \l__tornpaper_sheet_box { \l__tornpaper_tall_dim }
+    \box_set_dp:Nn \l__tornpaper_sheet_box { 0pt }
+    \str_case:Vn \l__tornpaper_baseline_tl
+      {
+        { first }
+          {
+            \dim_set:Nn \l__tornpaper_depth_dim
+              { \l__tornpaper_pad_dim + \l__tornpaper_dp_dim }
+          }
+        { center }
+          { \dim_set:Nn \l__tornpaper_depth_dim { 0.5 \l__tornpaper_tall_dim - 0.5ex } }
+        { bottom } { \dim_zero:N \l__tornpaper_depth_dim }
+      }
+    \tl_gset_eq:NN \g_tornpaper_last_hash_tl \l__tornpaper_hash_tl
+    \box_move_down:nn { \l__tornpaper_depth_dim }
+      { \box_use_drop:N \l__tornpaper_sheet_box }
+  }
+\cs_generate_variant:Nn \str_case:nn { Vn }
+
+\cs_new_protected:Npn \__tornpaper_sheet_form:n #1
+  {
+    \__tornpaper_form:n {#1}
+    \hbox_overlap_right:n
+      {
+        \skip_horizontal:n { -\l__tornpaper_m_dim }
+        \box_move_down:nn { \l__tornpaper_m_dim } { \hbox:n { \__tornpaper_use_form: } }
+      }
+  }
+\cs_new_protected:Npn \__tornpaper_sheet_content:
+  {
+    \hbox_overlap_right:n
+      {
+        \skip_horizontal:n { \l__tornpaper_pad_dim }
+        \box_move_up:nn { \l__tornpaper_pad_dim + \l__tornpaper_dp_dim }
+          { \box_use:N \l__tornpaper_content_box }
+      }
+  }
+\cs_new_protected:Npn \__tornpaper_literal:n #1
+  { \tex_pdfextension:D literal {#1} }
+\cs_generate_variant:Nn \__tornpaper_literal:n { x }
+\cs_if_exist:NF \tex_pdfextension:D
+  { \cs_new_eq:NN \tex_pdfextension:D \pdfextension }
+
+\NewDocumentCommand \tornbox { O{} +m }
+  {
+    \group_begin:
+      \__tornpaper_box_begin:n {#1}
+      #2
+      \__tornpaper_box_end:
+    \group_end:
+  }
+% an environment is a group already; the content is not read as an argument,
+% so that it may hold verbatim text
+\NewDocumentEnvironment { tornpaperbox } { O{} }
+  { \__tornpaper_box_begin:n {#1} }
+  { \__tornpaper_box_end: }

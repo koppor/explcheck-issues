@@ -1,0 +1,425 @@
+%% braidedribbons.sty -- schematic Canlubo--Dacillo braided ribbons
+%% Copyright (C) 2026. Distributed under LPPL 1.3c or later.
+%% Current Maintainer: Garry P. Dacillo.
+%% Development version; see README.md for mathematical reference and scope.
+\NeedsTeXFormat{LaTeX2e}[2020-10-01]
+\ProvidesPackage{braidedribbons}[2026/12/18 v0.1.1 Braided ribbon diagrams]
+\RequirePackage{tikz}
+\RequirePackage{xparse}
+\usetikzlibrary{patterns}
+\ExplSyntaxOn
+\tl_new:N \g__rb_setup_tl
+\tl_new:N \g__rb_last_permutation_tl
+\tl_new:N \g__rb_last_twists_tl
+\int_new:N \g__rb_last_levels_int
+\int_new:N \l__rb_n_int
+\int_new:N \l__rb_index_int
+\int_new:N \l__rb_power_int
+\int_new:N \l__rb_level_int
+\int_new:N \l__rb_sign_int
+\dim_new:N \l__rb_sep_dim
+\dim_new:N \l__rb_width_dim
+\dim_new:N \l__rb_height_dim
+\dim_new:N \l__rb_end_dim
+\dim_new:N \l__rb_edge_dim
+\dim_new:N \l__rb_gap_dim
+\clist_new:N \l__rb_colors_clist
+\tl_new:N \l__rb_back_tl
+\tl_new:N \l__rb_edge_tl
+\tl_new:N \l__rb_background_tl
+\tl_new:N \l__rb_name_tl
+\tl_new:N \l__rb_tikz_tl
+\tl_new:N \l__rb_word_tl
+\tl_new:N \l__rb_kind_tl
+\tl_new:N \l__rb_a_tl
+\tl_new:N \l__rb_b_tl
+\bool_new:N \l__rb_valid_bool
+\bool_new:N \l__rb_labels_bool
+\bool_new:N \l__rb_guides_bool
+\bool_new:N \l__rb_hatch_bool
+\bool_new:N \l__rb_mirror_bool
+\bool_new:N \l__rb_reverse_bool
+\seq_new:N \l__rb_tokens_seq
+\seq_new:N \l__rb_match_seq
+\seq_new:N \l__rb_events_seq
+\seq_new:N \l__rb_export_seq
+\prop_new:N \l__rb_positions_prop
+\prop_new:N \l__rb_faces_prop
+\prop_new:N \l__rb_twists_prop
+\cs_generate_variant:Nn \regex_match:nnTF { nV }
+\cs_generate_variant:Nn \regex_extract_all:nnN { nVN }
+\cs_generate_variant:Nn \regex_extract_once:nnNTF { nVNTF }
+\cs_generate_variant:Nn \prop_item:Nn { Ne }
+\cs_generate_variant:Nn \prop_put:Nnn { Nee, Nne }
+
+\msg_new:nnn {braidedribbons}{word}
+  {Invalid~ribbon~word~'#1'.~Use~s1,t2^-1~or~s_1~t_2^{-1}.}
+\msg_new:nnn {braidedribbons}{range}
+  {Generator~'#1'~is~out~of~range~for~the~chosen~number~of~strips.}
+\msg_new:nnn {braidedribbons}{geometry}
+  {Invalid~option:~#1.}
+\keys_define:nn {braidedribbons}
+  {
+    strands .int_set:N = \l__rb_n_int,
+    strand~sep .dim_set:N = \l__rb_sep_dim,
+    ribbon~width .dim_set:N = \l__rb_width_dim,
+    level~height .dim_set:N = \l__rb_height_dim,
+    end~length .dim_set:N = \l__rb_end_dim,
+    edge~width .dim_set:N = \l__rb_edge_dim,
+    crossing~gap .dim_set:N = \l__rb_gap_dim,
+    colors .clist_set:N = \l__rb_colors_clist,
+    back~color .tl_set:N = \l__rb_back_tl,
+    edge~color .tl_set:N = \l__rb_edge_tl,
+    background .tl_set:N = \l__rb_background_tl,
+    labels .bool_set:N = \l__rb_labels_bool,
+    labels .default:n = true,
+    guides .bool_set:N = \l__rb_guides_bool,
+    guides .default:n = true,
+    back~hatch .bool_set:N = \l__rb_hatch_bool,
+    back~hatch .default:n = true,
+    mirror .bool_set:N = \l__rb_mirror_bool,
+    mirror .default:n = true,
+    word~order .choice:,
+    word~order / top~down .code:n = {\bool_set_false:N \l__rb_reverse_bool},
+    word~order / bottom~up .code:n = {\bool_set_true:N \l__rb_reverse_bool},
+    name .tl_set:N = \l__rb_name_tl,
+    tikz .tl_set:N = \l__rb_tikz_tl,
+  }
+\cs_new_protected:Npn \__rb_bad_geometry:n #1
+  {\bool_set_false:N \l__rb_valid_bool
+   \msg_error:nnn {braidedribbons}{geometry}{#1}}
+\cs_new_protected:Npn \__rb_defaults:
+  {
+    \keys_set:nn {braidedribbons}
+      {strands=3,strand~sep=12mm,ribbon~width=3mm,
+       level~height=11mm,end~length=3mm,edge~width=.45pt,
+       crossing~gap=.6mm,colors={white},back~color=black!14,
+       edge~color=black,background=white,labels=false,guides=false,
+       back~hatch=true,mirror=false,word~order=top~down,name=,tikz={}}
+  }
+\cs_new_protected:Npn \__rb_validate:
+  {
+    \int_compare:nNnT {\l__rb_n_int} < {1}
+      {\__rb_bad_geometry:n {strands~must~be~a~positive~integer}}
+    \dim_compare:nNnF {\l__rb_sep_dim} > {0pt}
+      {\__rb_bad_geometry:n {strand~sep~must~be~positive}}
+    \dim_compare:nNnF {\l__rb_width_dim} > {0pt}
+      {\__rb_bad_geometry:n {ribbon~width~must~be~positive}}
+    \dim_compare:nNnF {\l__rb_width_dim+2\l__rb_gap_dim} < {\l__rb_sep_dim}
+      {\__rb_bad_geometry:n {ribbon~width+2(crossing~gap)~must~be~less~than~strand~sep}}
+    \dim_compare:nNnF {\l__rb_height_dim} > {0pt}
+      {\__rb_bad_geometry:n {level~height~must~be~positive}}
+    \dim_compare:nNnT {\l__rb_end_dim} < {0pt}
+      {\__rb_bad_geometry:n {end~length~must~be~nonnegative}}
+    \dim_compare:nNnT {\l__rb_gap_dim} < {0pt}
+      {\__rb_bad_geometry:n {crossing~gap~must~be~nonnegative}}
+    \dim_compare:nNnF {\l__rb_edge_dim} > {0pt}
+      {\__rb_bad_geometry:n {edge~width~must~be~positive}}
+    \clist_if_empty:NT \l__rb_colors_clist
+      {\__rb_bad_geometry:n {colors~must~contain~at~least~one~color}}
+  }
+
+% Normalize strings before parsing. No user input is executed as TeX code.
+% Whitespace and commas are separators, braces/underscores are cosmetic.
+\cs_new_protected:Npn \__rb_parse:n #1
+  {
+    \seq_clear:N \l__rb_events_seq
+    \tl_set:Nx \l__rb_word_tl {\tl_to_str:n {#1}}
+    \regex_replace_all:nnN { \\sigma } {s} \l__rb_word_tl
+    \regex_replace_all:nnN { \\tau } {t} \l__rb_word_tl
+    \regex_replace_all:nnN { [\s,\{\}_] } {} \l__rb_word_tl
+    \regex_match:nVTF
+      {\A (?: [st][0-9]+(?:\^[+\-]?[0-9]+)? | 1 )* \Z}
+      \l__rb_word_tl
+      {
+        \regex_extract_all:nVN
+          {[st][0-9]+(?:\^[+\-]?[0-9]+)?|1}
+          \l__rb_word_tl \l__rb_tokens_seq
+        \seq_map_inline:Nn \l__rb_tokens_seq {\__rb_parse_token:n {##1}}
+      }
+      {\bool_set_false:N \l__rb_valid_bool
+       \msg_error:nnx {braidedribbons}{word}{\tl_to_str:n {#1}}}
+    \seq_if_empty:NT \l__rb_events_seq
+      {\seq_put_right:Nn \l__rb_events_seq {{e}{0}{1}}}
+    \bool_if:NT \l__rb_reverse_bool {\seq_reverse:N \l__rb_events_seq}
+  }
+\cs_new_protected:Npn \__rb_parse_token:n #1
+  {
+    \str_if_eq:nnTF {#1}{1}
+      {\seq_put_right:Nn \l__rb_events_seq {{e}{0}{1}}}
+      {
+        \regex_extract_once:nnNTF
+          {\A([st])([0-9]+)(?:\^([+\-]?[0-9]+))?\Z}
+          {#1} \l__rb_match_seq
+          {
+            \tl_set:Nx \l__rb_kind_tl {\seq_item:Nn \l__rb_match_seq {2}}
+            \int_set:Nn \l__rb_index_int {\seq_item:Nn \l__rb_match_seq {3}}
+            \tl_set:Nx \l__rb_a_tl {\seq_item:Nn \l__rb_match_seq {4}}
+            \tl_if_empty:NTF \l__rb_a_tl
+              {\int_set:Nn \l__rb_power_int {1}}
+              {\int_set:Nn \l__rb_power_int {\l__rb_a_tl}}
+            \int_compare:nNnT {\l__rb_index_int} < {1}
+              {\bool_set_false:N \l__rb_valid_bool
+               \msg_error:nnn {braidedribbons}{range}{#1}}
+            \int_set_eq:NN \l__rb_sign_int \l__rb_n_int
+            \str_if_eq:VnT \l__rb_kind_tl {s}{\int_decr:N \l__rb_sign_int}
+            \int_compare:nNnT {\l__rb_index_int} > {\l__rb_sign_int}
+              {\bool_set_false:N \l__rb_valid_bool
+               \msg_error:nnn {braidedribbons}{range}{#1}}
+            \int_set:Nn \l__rb_sign_int {1}
+            \int_compare:nNnT {\l__rb_power_int} < {0}
+              {\int_set:Nn \l__rb_sign_int {-1}}
+            \bool_if:NT \l__rb_mirror_bool
+              {\int_set:Nn \l__rb_sign_int {-\l__rb_sign_int}}
+            \int_step_inline:nn {\int_abs:n {\l__rb_power_int}}
+              {\seq_put_right:Nx \l__rb_events_seq
+                 {{\l__rb_kind_tl}{\int_use:N \l__rb_index_int}
+                  {\int_use:N \l__rb_sign_int}}}
+          }
+          {\bool_set_false:N \l__rb_valid_bool
+           \msg_error:nnn {braidedribbons}{word}{#1}}
+      }
+  }
+
+\cs_new_protected:Npn \__rb_init_state:
+  {
+    \prop_clear:N \l__rb_positions_prop
+    \prop_clear:N \l__rb_faces_prop
+    \prop_clear:N \l__rb_twists_prop
+    \int_step_inline:nn {\l__rb_n_int}
+      {\prop_put:Nnn \l__rb_positions_prop {##1}{##1}
+       \prop_put:Nnn \l__rb_faces_prop {##1}{0}
+       \prop_put:Nnn \l__rb_twists_prop {##1}{0}}
+    \cs_set:Npx \rbsep {\dim_to_decimal_in_unit:nn {\l__rb_sep_dim}{1cm}}
+    \cs_set:Npx \rbwidth {\dim_to_decimal_in_unit:nn {\l__rb_width_dim}{1cm}}
+    \cs_set:Npx \rbheight {\dim_to_decimal_in_unit:nn {\l__rb_height_dim}{1cm}}
+    \cs_set:Npx \rbend {\dim_to_decimal_in_unit:nn {\l__rb_end_dim}{1cm}}
+    \cs_set:Npx \rbgap {\dim_to_decimal_in_unit:nn {\l__rb_gap_dim}{1cm}}
+    \cs_set:Npx \rbbottom
+      {\fp_eval:n {-2*\rbend-\seq_count:N \l__rb_events_seq*\rbheight}}
+    \tikzset{rb/edge/.style={draw=\l__rb_edge_tl,
+      line~width=\l__rb_edge_dim,line~cap=round,line~join=round}}
+  }
+\cs_new_protected:Npn \__rb_surface:nn #1#2
+  {
+    \tl_set:Nx \l__rb_a_tl
+      {\clist_item:Nn \l__rb_colors_clist
+        {1+\int_mod:nn {#1-1}{\clist_count:N \l__rb_colors_clist}}}
+    \colorlet{rbfront}{\l__rb_a_tl}
+    \int_if_odd:nTF {#2}
+      {
+        \tl_if_eq:NnTF \l__rb_back_tl {auto}
+          {\colorlet{rbfill}{rbfront!65!black}}
+          {\colorlet{rbfill}{\l__rb_back_tl}}
+        \bool_if:NTF \l__rb_hatch_bool
+          {\tikzset{rb/surface/.style={fill=rbfill,draw=none,
+             postaction={pattern=horizontal~lines,pattern~color=black!35}}}}
+          {\tikzset{rb/surface/.style={fill=rbfill,draw=none}}}
+      }
+      {\colorlet{rbfill}{rbfront}
+       \tikzset{rb/surface/.style={fill=rbfill,draw=none}}}
+  }
+
+% A band is bounded by two translated cubic curves. Horizontal joins
+% between consecutive levels are not stroked, so no artificial seams appear.
+\cs_new_protected:Npn \__rb_geometry:nnnn #1#2#3#4
+  {
+    \cs_set:Npx \rbxa {\fp_eval:n {#1}}
+    \cs_set:Npx \rbya {\fp_eval:n {#2}}
+    \cs_set:Npx \rbxb {\fp_eval:n {#3}}
+    \cs_set:Npx \rbyb {\fp_eval:n {#4}}
+    \cs_set:Npx \rbyc {\fp_eval:n {#2+(#4-#2)/3}}
+    \cs_set:Npx \rbyd {\fp_eval:n {#2+2*(#4-#2)/3}}
+  }
+\cs_new_protected:Npn \__rb_band_fill:nn #1#2
+  {
+    \path[#1]
+      ({\rbxa-(#2)},\rbya)
+      ..~controls~({\rbxa-(#2)},\rbyc)~and~({\rbxb-(#2)},\rbyd)
+      ..~({\rbxb-(#2)},\rbyb)
+      --~({\rbxb+(#2)},\rbyb)
+      ..~controls~({\rbxb+(#2)},\rbyd)~and~({\rbxa+(#2)},\rbyc)
+      ..~({\rbxa+(#2)},\rbya)~--~cycle;
+  }
+\cs_new_protected:Npn \__rb_band:nnnnnn #1#2#3#4#5#6
+  {
+    \__rb_geometry:nnnn {#1}{#2}{#3}{#4}
+    \int_compare:nNnT {#6} = {1}
+      {\__rb_band_fill:nn {fill=\l__rb_background_tl,draw=none}
+        {\rbwidth/2+\rbgap}}
+    \__rb_surface:nn {#5}{\prop_item:Ne \l__rb_faces_prop {#5}}
+    \__rb_band_fill:nn {rb/surface}{\rbwidth/2}
+    \draw[rb/edge]
+      ({\rbxa-\rbwidth/2},\rbya)
+      ..~controls~({\rbxa-\rbwidth/2},\rbyc)~and~({\rbxb-\rbwidth/2},\rbyd)
+      ..~({\rbxb-\rbwidth/2},\rbyb);
+    \draw[rb/edge]
+      ({\rbxa+\rbwidth/2},\rbya)
+      ..~controls~({\rbxa+\rbwidth/2},\rbyc)~and~({\rbxb+\rbwidth/2},\rbyd)
+      ..~({\rbxb+\rbwidth/2},\rbyb);
+  }
+
+% Half-twist outline: x(t)=x0 +/- (w/2)(1-6t^2+4t^3).
+% The under boundary has a small projection gap; the other is continuous.
+% For a positive twist the TOP RIGHT boundary passes over the TOP LEFT.
+\cs_new_protected:Npn \__rb_twist:nnnn #1#2#3#4
+  {
+    \cs_set:Npx \rbx {\fp_eval:n {(#1-1)*\rbsep}}
+    \cs_set:Npx \rby {\fp_eval:n {#2}}
+    \cs_set:Npx \rbym {\fp_eval:n {#2-\rbheight/2}}
+    \cs_set:Npx \rbyend {\fp_eval:n {#2-\rbheight}}
+    \__rb_surface:nn {#3}{\prop_item:Ne \l__rb_faces_prop {#3}}
+    \path[rb/surface]
+      ({\rbx-\rbwidth/2},\rby)~--~({\rbx+\rbwidth/2},\rby)
+      ..~controls~({\rbx+\rbwidth/2},{\rby-\rbheight/6})
+        ~and~({\rbx+\rbwidth/4},{\rby-\rbheight/3})
+      ..~(\rbx,\rbym)
+      ..~controls~({\rbx-\rbwidth/4},{\rby-\rbheight/3})
+        ~and~({\rbx-\rbwidth/2},{\rby-\rbheight/6})
+      ..~({\rbx-\rbwidth/2},\rby)~--~cycle;
+    \__rb_surface:nn {#3}{1+\prop_item:Ne \l__rb_faces_prop {#3}}
+    \path[rb/surface]
+      (\rbx,\rbym)
+      ..~controls~({\rbx+\rbwidth/4},{\rby-2*\rbheight/3})
+        ~and~({\rbx+\rbwidth/2},{\rby-5*\rbheight/6})
+      ..~({\rbx+\rbwidth/2},\rbyend)
+      --~({\rbx-\rbwidth/2},\rbyend)
+      ..~controls~({\rbx-\rbwidth/2},{\rby-5*\rbheight/6})
+        ~and~({\rbx-\rbwidth/4},{\rby-2*\rbheight/3})
+      ..~(\rbx,\rbym)~--~cycle;
+    \draw[rb/edge]~plot[domain/.expanded={\tl_to_str:n {0:.44}},samples=14,variable=\rbt]
+      ({\rbx-(#4)*\rbwidth/2*(1-6*\rbt^2+4*\rbt^3)},
+       {\rby-\rbheight*\rbt});
+    \draw[rb/edge]~plot[domain/.expanded={\tl_to_str:n {.56:1}},samples=14,variable=\rbt]
+      ({\rbx-(#4)*\rbwidth/2*(1-6*\rbt^2+4*\rbt^3)},
+       {\rby-\rbheight*\rbt});
+    \draw[rb/edge]~plot[domain/.expanded={\tl_to_str:n {0:1}},samples=31,variable=\rbt]
+      ({\rbx+(#4)*\rbwidth/2*(1-6*\rbt^2+4*\rbt^3)},
+       {\rby-\rbheight*\rbt});
+    \prop_put:Nee \l__rb_faces_prop {#3}
+      {\int_mod:nn {1+\prop_item:Ne \l__rb_faces_prop {#3}}{2}}
+    \prop_put:Nee \l__rb_twists_prop {#3}
+      {\int_eval:n {#4+\prop_item:Ne \l__rb_twists_prop {#3}}}
+  }
+\cs_new_protected:Npn \__rb_event:nnn #1#2#3
+  {
+    \cs_set:Npx \rbytop {\fp_eval:n {-\rbend-\l__rb_level_int*\rbheight}}
+    \cs_set:Npx \rbybot {\fp_eval:n {\rbytop-\rbheight}}
+    \int_step_inline:nn {\l__rb_n_int}
+      {
+        \bool_set_true:N \l_tmpa_bool
+        \str_if_eq:nnT {#1}{s}
+          {\int_compare:nNnT {##1} = {#2}{\bool_set_false:N \l_tmpa_bool}
+           \int_compare:nNnT {##1} = {#2+1}{\bool_set_false:N \l_tmpa_bool}}
+        \str_if_eq:nnT {#1}{t}
+          {\int_compare:nNnT {##1} = {#2}{\bool_set_false:N \l_tmpa_bool}}
+        \bool_if:NT \l_tmpa_bool
+          {\__rb_band:nnnnnn {(##1-1)*\rbsep}{\rbytop}
+             {(##1-1)*\rbsep}{\rbybot}
+             {\prop_item:Nn \l__rb_positions_prop {##1}}{0}}
+      }
+    \str_case:nn {#1}
+      {
+        {s}{
+          \tl_set:Nx \l__rb_a_tl {\prop_item:Nn \l__rb_positions_prop {#2}}
+          \tl_set:Nx \l__rb_b_tl {\prop_item:Ne \l__rb_positions_prop {\int_eval:n {#2+1}}}
+          % Save identities independently of temporary color selection.
+          \cs_set:Npx \rbida {\l__rb_a_tl}
+          \cs_set:Npx \rbidb {\l__rb_b_tl}
+          \int_compare:nNnTF {#3} = {1}
+            {\__rb_band:nnnnnn {(#2-1)*\rbsep}{\rbytop}
+               {#2*\rbsep}{\rbybot}{\rbida}{0}
+             \__rb_band:nnnnnn {#2*\rbsep}{\rbytop}
+               {(#2-1)*\rbsep}{\rbybot}{\rbidb}{1}}
+            {\__rb_band:nnnnnn {#2*\rbsep}{\rbytop}
+               {(#2-1)*\rbsep}{\rbybot}{\rbidb}{0}
+             \__rb_band:nnnnnn {(#2-1)*\rbsep}{\rbytop}
+               {#2*\rbsep}{\rbybot}{\rbida}{1}}
+          \prop_put:Nne \l__rb_positions_prop {#2}{\rbidb}
+          \prop_put:Nee \l__rb_positions_prop {\int_eval:n {#2+1}}{\rbida}
+        }
+        {t}{\__rb_twist:nnnn {#2}{\rbytop}
+              {\prop_item:Nn \l__rb_positions_prop {#2}}{#3}}
+      }
+    \int_incr:N \l__rb_level_int
+  }
+\cs_new_protected:Npn \__rb_caps:
+  {
+    \int_step_inline:nn {\l__rb_n_int}
+      {
+        \__rb_band:nnnnnn {(##1-1)*\rbsep}{0}
+          {(##1-1)*\rbsep}{-\rbend}{##1}{0}
+      }
+    \int_zero:N \l__rb_level_int
+    \seq_map_inline:Nn \l__rb_events_seq {\__rb_event:nnn ##1}
+    \int_step_inline:nn {\l__rb_n_int}
+      {
+        \__rb_band:nnnnnn {(##1-1)*\rbsep}{\rbbottom+\rbend}
+          {(##1-1)*\rbsep}{\rbbottom}
+          {\prop_item:Nn \l__rb_positions_prop {##1}}{0}
+        \draw[rb/edge]~({(##1-1)*\rbsep-\rbwidth/2},0)
+          --~({(##1-1)*\rbsep+\rbwidth/2},0);
+        \draw[rb/edge]~({(##1-1)*\rbsep-\rbwidth/2},\rbbottom)
+          --~({(##1-1)*\rbsep+\rbwidth/2},\rbbottom);
+        \bool_if:NT \l__rb_labels_bool
+          {\node[font=\scriptsize,above=2pt]~at~({(##1-1)*\rbsep},0)~{##1};
+           \node[font=\scriptsize,below=2pt]~at~({(##1-1)*\rbsep},\rbbottom)
+             {\prop_item:Nn \l__rb_positions_prop {##1}};}
+        \tl_if_empty:NF \l__rb_name_tl
+          {\coordinate~(\l__rb_name_tl-top-##1)~at~({(##1-1)*\rbsep},0);
+           \coordinate~(\l__rb_name_tl-bottom-##1)~at~({(##1-1)*\rbsep},\rbbottom);}
+      }
+  }
+\cs_new_protected:Npn \__rb_export:
+  {
+    \seq_clear:N \l__rb_export_seq
+    \int_step_inline:nn {\l__rb_n_int}
+      {\seq_put_right:Nx \l__rb_export_seq {\prop_item:Nn \l__rb_positions_prop {##1}}}
+    \tl_gset:Nx \g__rb_last_permutation_tl {\seq_use:Nn \l__rb_export_seq {,}}
+    \seq_clear:N \l__rb_export_seq
+    \int_step_inline:nn {\l__rb_n_int}
+      {\seq_put_right:Nx \l__rb_export_seq {\prop_item:Nn \l__rb_twists_prop {##1}}}
+    \tl_gset:Nx \g__rb_last_twists_tl {\seq_use:Nn \l__rb_export_seq {,}}
+    \int_gset:Nn \g__rb_last_levels_int {\seq_count:N \l__rb_events_seq}
+  }
+\cs_new_protected:Npn \__rb_draw:nn #1#2
+  {
+    \group_begin:
+    \bool_set_true:N \l__rb_valid_bool
+    \__rb_defaults:
+    \exp_args:NnV \keys_set:nn {braidedribbons}\g__rb_setup_tl
+    \keys_set:nn {braidedribbons}{#1}
+    \__rb_validate:
+    \bool_if:NT \l__rb_valid_bool {\__rb_parse:n {#2}}
+    \bool_if:NT \l__rb_valid_bool
+      {
+        \begin{scope}
+        \exp_args:NV \tikzset \l__rb_tikz_tl
+        \__rb_init_state:
+        \bool_if:NT \l__rb_guides_bool
+          {\draw[gray!55,densely~dashed,line~width=.3pt]
+             ({-\rbsep/3},0)~--~({(\l__rb_n_int-1)*\rbsep+\rbsep/3},0);
+           \draw[gray!55,densely~dashed,line~width=.3pt]
+             ({-\rbsep/3},\rbbottom)
+             --~({(\l__rb_n_int-1)*\rbsep+\rbsep/3},\rbbottom);}
+        \__rb_caps:
+        \__rb_export:
+        \end{scope}
+      }
+    \group_end:
+  }
+\NewDocumentCommand \braidedribbonset {m}
+  {\tl_gput_right:Nn \g__rb_setup_tl {,#1}}
+\NewDocumentCommand \braidedribbon {O{} m}
+  {\__rb_draw:nn {#1}{#2}}
+\NewDocumentCommand \BraidedRibbon {O{} m}
+  {\begin{tikzpicture}[baseline=(current~bounding~box.center)]
+   \__rb_draw:nn {#1}{#2}\end{tikzpicture}}
+\NewExpandableDocumentCommand \BraidedRibbonLastPermutation {}
+  {\tl_use:N \g__rb_last_permutation_tl}
+\NewExpandableDocumentCommand \BraidedRibbonLastTwists {}
+  {\tl_use:N \g__rb_last_twists_tl}
+\NewExpandableDocumentCommand \BraidedRibbonLastLevels {}
+  {\int_use:N \g__rb_last_levels_int}
+\ExplSyntaxOff
+\endinput

@@ -1,0 +1,611 @@
+%%
+%% This is file `tagpax-tagpdf-bridge.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% tagpax.dtx  (with options: `tagpdf-bridge')
+%% 
+%% ========================================================================
+%%  tagpax - import of tagged PDF documents
+%% 
+%%  (C) 2022-2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+\NeedsTeXFormat{LaTeX2e}[2024-11-01]
+\ProvidesExplPackage{tagpax-tagpdf-bridge}
+{2026-12-21}
+{v0.9.0}
+{Non-stack tagpdf bridge for tagpax}
+\ExplSyntaxOn
+\msg_new:nnn {tagpax}{bridge-incompatible}
+  {The~installed~tagpdf~does~not~provide~the~internals~required~by~the~tagpax~bridge.}
+\msg_new:nnn {tagpax}{bridge-stream-unknown}
+  {External~stream~'#1'~has~not~been~allocated.}
+\msg_new:nnn {tagpax}{bridge-stream-committed}
+  {External~stream~'#1'~has~already~been~committed.}
+\cs_if_exist:NF \__tag_struct_prop_gput:nnn
+  { \msg_fatal:nn {tagpax}{bridge-incompatible} }
+\prop_new:N \g__tagpax_bridge_stream_key_prop
+\prop_new:N \g__tagpax_bridge_stream_committed_prop
+\cs_generate_variant:Nn \prop_gput:Nnn { cee, Nee }
+\seq_new:N  \g__tagpax_bridge_stream_seq
+\tl_new:N   \l__tagpax_bridge_role_ns_tl
+\tl_new:N   \l__tagpax_bridge_role_tag_tl
+\tl_new:N   \l__tagpax_bridge_role_ns_resolved_tl
+\int_new:N  \l__tagpax_bridge_max_mcid_int
+\tl_new:N   \l__tagpax_bridge_parenttree_tl
+\tl_new:N   \l__tagpax_bridge_stream_key_tl
+
+\cs_new_protected:Npn \tagpax_tag_struct_new:nnN #1#2#3
+  {
+    \int_gincr:N \c@g__tag_struct_abs_int
+    \tl_set:Ne #3 { \int_use:N \c@g__tag_struct_abs_int }
+    \__tag_prop_new:c { g__tag_struct_\tl_use:N #3 _prop }
+    \__tag_seq_new:c { g__tag_struct_kids_\tl_use:N #3 _seq }
+    \pdf_object_new_indexed:nn { __tag/struct } { \tl_use:N #3 }
+    \__tag_struct_prop_gput:nne { \tl_use:N #3 } { Type } { /StructElem }
+    % \ldeen*{Importierte Rollen werden zuerst in ihrem eigenen @1-Namensraum
+    % aufgelöst, damit @2 sie auf native Rollen abbildet. Nur unbekannte Rollen
+    % verwenden den @3-Fallback.}{Imported roles are first resolved in their own
+    % @1 namespace so @2 maps them to native roles. Only unknown roles use the
+    % @3 fallback.}{\LaTeX}{\pkg{tagpdf}}{\code{pdf/pdf2}}
+    \prop_get:NnNTF \g__tag_role_tags_NS_prop {#1} \l__tagpax_bridge_role_ns_tl
+      { }
+      {
+        \pdf_version_compare:NnTF < {2.0}
+          { \tl_set:Nn \l__tagpax_bridge_role_ns_tl {pdf} }
+          { \tl_set:Nn \l__tagpax_bridge_role_ns_tl {pdf2} }
+      }
+    \__tag_role_get:nnNN
+      {#1}
+      {\l__tagpax_bridge_role_ns_tl}
+      \l__tagpax_bridge_role_tag_tl
+      \l__tagpax_bridge_role_ns_resolved_tl
+    \tl_if_empty:NT \l__tagpax_bridge_role_tag_tl
+      { \tl_set:Nn \l__tagpax_bridge_role_tag_tl {#1} }
+    \tl_if_empty:NT \l__tagpax_bridge_role_ns_resolved_tl
+      { \tl_set_eq:NN \l__tagpax_bridge_role_ns_resolved_tl \l__tagpax_bridge_role_ns_tl }
+    \__tag_struct_set_tag_info:eoo
+      { \tl_use:N #3 }
+      { \l__tagpax_bridge_role_tag_tl }
+      { \l__tagpax_bridge_role_ns_resolved_tl }
+    \__tag_struct_prop_gput:nne
+      { \tl_use:N #3 }
+      { rolemap }
+      { {\l__tagpax_bridge_role_tag_tl}{\l__tagpax_bridge_role_ns_resolved_tl} }
+    \__tag_struct_prop_gput:nne
+      { \tl_use:N #3 }
+      { parentrole }
+      { {\l__tagpax_bridge_role_tag_tl}{\l__tagpax_bridge_role_ns_resolved_tl} }
+    \__tag_struct_prop_gput:nne
+      { \tl_use:N #3 }
+      { parentnum }
+      {#2}
+    \__tag_struct_kid_struct_gput_right:ee {#2} {\tl_use:N #3}
+  }
+
+\cs_new_protected:Npn \tagpax_tag_struct_append_mcr:nnn #1#2#3
+  {
+    \__tag_seq_gput_right:ce
+      { g__tag_struct_kids_#1_seq }
+      {
+        <<
+          /Type~/MCR
+          /Stm~#2
+          /MCID~\int_eval:n{#3}
+        >>
+      }
+  }
+
+\cs_new_protected:Npn \tagpax_tag_stream_new:nN #1#2
+  {
+    \prop_if_in:NnTF \g__tagpax_bridge_stream_key_prop {#1}
+      { \prop_get:NnN \g__tagpax_bridge_stream_key_prop {#1} #2 }
+      {
+        \int_gincr:N \c@g__tag_parenttree_obj_int
+        \tl_set:Ne #2 { \int_use:N \c@g__tag_parenttree_obj_int }
+        \prop_gput:NnV \g__tagpax_bridge_stream_key_prop {#1} #2
+        \prop_new:c { g__tagpax_bridge_stream_\tl_use:N #2 _prop }
+        \seq_gput_right:Nn \g__tagpax_bridge_stream_seq {#1}
+      }
+  }
+
+\cs_new:Npn \tagpax_tag_stream_structparents:n #1
+  { \prop_item:Nn \g__tagpax_bridge_stream_key_prop {#1} }
+
+\cs_new:Npn \tagpax_tag_stream_attr:n #1
+  { /StructParents~\tagpax_tag_stream_structparents:n {#1} }
+
+\cs_new_protected:Npn \tagpax_tag_stream_register:nnn #1#2#3
+  {
+    \prop_get:NnNTF \g__tagpax_bridge_stream_key_prop {#1} \l__tagpax_bridge_stream_key_tl
+      {
+        \prop_gput:cee
+          { g__tagpax_bridge_stream_\l__tagpax_bridge_stream_key_tl _prop }
+          { \int_eval:n {#2} }
+          {#3}
+      }
+      { \msg_error:nnn {tagpax}{bridge-stream-unknown}{#1} }
+  }
+
+\cs_new_protected:Npn \tagpax_tag_stream_commit:n #1
+  {
+    \prop_if_in:NnTF \g__tagpax_bridge_stream_committed_prop {#1}
+      { \msg_warning:nnn {tagpax}{bridge-stream-committed}{#1} }
+      {
+        \prop_get:NnNTF \g__tagpax_bridge_stream_key_prop {#1} \l_tmpa_tl
+          {
+            \int_set:Nn \l__tagpax_bridge_max_mcid_int {-1}
+            \prop_map_inline:cn { g__tagpax_bridge_stream_\l_tmpa_tl _prop }
+              {
+                \int_set:Nn \l__tagpax_bridge_max_mcid_int
+                  { \int_max:nn {\l__tagpax_bridge_max_mcid_int}{##1} }
+              }
+            \tl_clear:N \l__tagpax_bridge_parenttree_tl
+            \int_step_inline:nnnn {0}{1}{\l__tagpax_bridge_max_mcid_int}
+              {
+                \prop_get:cnNTF
+                  { g__tagpax_bridge_stream_\l_tmpa_tl _prop }
+                  {##1}
+                  \l_tmpb_tl
+                  {
+                    \tl_put_right:Ne \l__tagpax_bridge_parenttree_tl
+                      { \pdf_object_ref_indexed:nn {__tag/struct}{\l_tmpb_tl}~ }
+                  }
+                  { \tl_put_right:Nn \l__tagpax_bridge_parenttree_tl { null~ } }
+              }
+            \tl_gput_right:Ne \g__tag_parenttree_objr_tl
+              {
+                \l_tmpa_tl~[~\l__tagpax_bridge_parenttree_tl]^^J
+              }
+            \prop_gput:Nnn \g__tagpax_bridge_stream_committed_prop {#1} {true}
+          }
+          { \msg_error:nnn {tagpax}{bridge-stream-unknown}{#1} }
+      }
+  }
+
+\prop_new:N \g__tagpax_backend_node_prop
+\prop_new:N \g__tagpax_backend_form_prop
+\prop_new:N \g__tagpax_backend_page_stream_prop
+\prop_new:N \g__tagpax_backend_objr_prop
+\tl_new:N   \g__tagpax_backend_wrapper_tl
+\tl_new:N   \l__tagpax_backend_annotation_tl
+\tl_new:N   \l__tagpax_backend_annotation_parent_tl
+\tl_new:N   \l__tagpax_backend_annotation_action_tl
+\tl_new:N   \l__tagpax_backend_annotation_key_tl
+
+\cs_new_protected:Npn \TagPaxBackendForm #1#2#3
+  {
+    \prop_gput:Nnn \g__tagpax_backend_form_prop {#1} {#2}
+    \prop_gput:Nnn \g__tagpax_backend_page_stream_prop {#1} {#3}
+  }
+
+\cs_new_protected:Npn \TagPaxPageDestination #1#2
+  { \pdf_destination:nn {#1}{#2} }
+
+\cs_new_protected:Npn \TagPaxPointDestination #1#2#3#4#5
+  {
+    \kern-\dim_eval:n{#1sp}
+    \hbox_to_wd:nn {#1sp}
+      {
+        \kern#2sp
+        \raise#3sp\hbox{\pdf_destination:nn {#4}{#5}}
+        \hss
+      }
+  }
+
+\cs_new_protected:Npn \TagPaxRectangleDestination #1#2#3#4#5#6
+  {
+    \kern-\dim_eval:n{#1sp}
+    \hbox_to_wd:nn {#1sp}
+      {
+        \kern#2sp
+        \raise#3sp\hbox
+          {\pdf_destination:nnnn {#6}{#4sp}{#5sp}{0pt}}
+        \hss
+      }
+  }
+
+\cs_new_protected:Npn \TagPaxNavigationHeading #1#2#3
+  {
+    \int_compare:nNnT
+      {\__tagpax_heading_num:n{#1}}
+      <
+      {\l__tagpax_toc_depth_int+1}
+      {
+        \prop_get:NnNT \g__tagpax_heading_map_prop {#1}\l_tmpa_tl
+          {
+            \group_begin:
+              \cs_if_exist:NT \@currentHref {\tl_set:Nn\@currentHref{#3}}
+              \addcontentsline{toc}{\l_tmpa_tl}{#2}
+            \group_end:
+          }
+      }
+    \int_compare:nNnT
+      {\__tagpax_heading_num:n{#1}}
+      <
+      {\l__tagpax_bookmark_depth_int+1}
+      {
+        \cs_if_exist:NT \bookmark
+          {
+            \bookmark[
+              level=\int_eval:n{\__tagpax_heading_num:n{#1}-2},
+              dest={#3}
+            ]{#2}
+          }
+      }
+  }
+
+\NewTaggingSocketPlug{link/before}{tagpax-import}
+  {
+    \pdfannot_dict_put:nne
+      {link/\l__tagpax_backend_annotation_action_tl}
+      {StructParent}
+      {\l__tagpax_backend_annotation_key_tl}
+  }
+\NewTaggingSocketPlug{link/after}{tagpax-import}
+  {
+    \__tag_property_record:en
+      {@tagpax@objr@page@\l__tagpax_backend_annotation_key_tl}
+      {tagabspage}
+    \pdf_object_unnamed_write:ne {dict}
+      {
+        /Type/OBJR
+        /Obj~\pdfannot_link_ref_last:
+        /Pg~\pdf_pageobject_ref:n
+          {
+            \property_ref:enn
+              {@tagpax@objr@page@\l__tagpax_backend_annotation_key_tl}
+              {tagabspage}{1}
+          }
+      }
+    \prop_gput:Nee \g__tagpax_backend_objr_prop
+      {\l__tagpax_backend_annotation_tl}
+      {\pdf_object_ref_last:}
+    \__tag_parenttree_add_objr:nn
+      {\l__tagpax_backend_annotation_key_tl}
+      {
+        \pdf_object_ref_indexed:nn
+          {__tag/struct}{\l__tagpax_backend_annotation_parent_tl}
+      }
+    \int_gincr:N \c@g__tag_parenttree_obj_int
+  }
+
+\cs_new_protected:Npn \__tagpax_annotation_begin:nn #1#2
+  {
+    \tl_set:Nn \l__tagpax_backend_annotation_tl {#1}
+    \tl_set:Nn \l__tagpax_backend_annotation_action_tl {#2}
+    \prop_get:NnN \g__tagpax_backend_annotation_parent_prop
+      {#1}\l__tagpax_backend_annotation_parent_tl
+    \tl_set:Ne \l__tagpax_backend_annotation_key_tl
+      {\int_use:N \c@g__tag_parenttree_obj_int}
+    % \ldeen*{Importierte Links besitzen bereits einen expliziten Quell-Elternknoten
+    % und werden unten gebunden. Der Lua-Callback ignoriert sie, damit kein
+    % zweites @1 im Link-Bin entsteht.}{Imported links already have an explicit
+    % source parent and are bound below. The Lua callback ignores them so no
+    % second @1 is created in the link bin.}{\code{OBJR}}
+    \lua_now:n
+      {tex.setattribute(luatexbase.attributes.g__tag_structnum_attr,-1)}
+    \AssignTaggingSocketPlug{link/before}{tagpax-import}
+    \AssignTaggingSocketPlug{link/after}{tagpax-import}
+  }
+
+\cs_new_protected:Npn \TagPaxGotoOverlay #1#2#3#4#5#6#7
+  {
+    \group_begin:
+      \__tagpax_annotation_begin:nn {#6}{GoTo}
+      \kern-\dim_eval:n{#1sp}
+      \hbox_to_wd:nn {#1sp}
+        {
+          \kern#2sp
+          \raise#3sp\hbox
+            {
+              \pdfannot_link_goto_begin:nw {#7}
+                \hbox_to_wd:nn {#4sp}{\rule{0pt}{#5sp}\hfill}
+              \pdfannot_link_goto_end:
+            }
+          \hss
+        }
+    \group_end:
+  }
+
+\cs_new_protected:Npn \__tagpax_action_overlay:nnnnnnnn #1#2#3#4#5#6#7#8
+  {
+    \group_begin:
+      \__tagpax_annotation_begin:nn {#6}{#7}
+      \kern-\dim_eval:n{#1sp}
+      \hbox_to_wd:nn {#1sp}
+        {
+          \kern#2sp
+          \raise#3sp\hbox
+            {
+              \pdfannot_link_begin:nnw {#7}{#8}
+                \hbox_to_wd:nn {#4sp}{\rule{0pt}{#5sp}\hfill}
+              \pdfannot_link_end:n {#7}
+            }
+          \hss
+        }
+    \group_end:
+  }
+
+\cs_new_protected:Npn \TagPaxURIOverlay #1#2#3#4#5#6#7
+  {
+    \__tagpax_action_overlay:nnnnnnnn
+      {#1}{#2}{#3}{#4}{#5}{#6}{URI}
+      {/A~<</Type~/Action~/S~/URI~/URI~<#7>>>}
+  }
+
+\cs_new_protected:Npn \TagPaxGoToRNameOverlay #1#2#3#4#5#6#7#8
+  {
+    \__tagpax_action_overlay:nnnnnnnn
+      {#1}{#2}{#3}{#4}{#5}{#6}{GoToR}
+      {/A~<</Type~/Action~/S~/GoToR~/F~<#7>~/D~<#8>>>}
+  }
+
+\cs_new_protected:Npn \TagPaxGoToRPageOverlay #1#2#3#4#5#6#7#8#9
+  {
+    \__tagpax_action_overlay:nnnnnnnn
+      {#1}{#2}{#3}{#4}{#5}{#6}{GoToR}
+      {/A~<</Type~/Action~/S~/GoToR~/F~<#7>~/D~[#8~/#9]>>}
+  }
+
+\cs_new_protected:Npn \__tagpax_artifact_box:n #1
+  {
+    \tag_start:
+    \tag_mc_begin:n { artifact }
+    #1
+    \tag_mc_end:
+  }
+
+\cs_new_protected:Npn \TagPaxImportOnePage #1#2#3#4#5
+  {
+    \tagpax_tag_stream_new:nN {#3} \l__tagpax_import_stream_key_tl
+    \clearpage
+    \thispagestyle{empty}
+    \tl_use:N \l__tagpax_pagecommand_tl
+    \directlua{require('tagpax-native').emit_page_navigation(
+      [[\luaescapestring{#4}]],#2,[[\luaescapestring{#5}]])}
+    \group_begin:
+    % \ldeen{Das Seiten-Form trägt eigene Strukturinhalte; sein \code{Do} darf
+    %   nach PDF~2.0, 14.7.5.2, nicht in einer Marked-Content-Sequenz eines
+    %   Strukturelements liegen. Der Absatz bleibt daher ungetaggt und das
+    %   \code{Do} steht in einem Artefakt; Overlay-Annotationen behalten ihre
+    %   Struktur.}{The page Form carries its own structure content; per
+    %   PDF~2.0, 14.7.5.2, its \code{Do} must not sit inside a marked-content
+    %   sequence of a structure element. The paragraph therefore stays untagged
+    %   and the \code{Do} sits in an artifact; overlay annotations keep their
+    %   structure.}
+    \tag_stop:
+    \noindent\hbox to \linewidth
+      {\hss\__tagpax_artifact_box:n
+        {\directlua{require('tagpax-luatex').write_page(
+          [[\luaescapestring{#1}]],#2,\l__tagpax_import_stream_key_tl,[[\luaescapestring{#3}]],
+          [[\luaescapestring{#4}]],[[\luaescapestring{#5}]],
+          \number\textwidth,\number\textheight)}}\hss}
+    \par
+    \group_end:
+    \clearpage
+  }
+
+\int_new:N \l__tagpax_grid_rows_int
+\int_new:N \l__tagpax_grid_cols_int
+\int_new:N \g__tagpax_grid_col_int
+\dim_new:N \l__tagpax_grid_cellwidth_dim
+\dim_new:N \l__tagpax_grid_cellheight_dim
+\dim_new:N \l__tagpax_grid_imagewidth_dim
+\dim_new:N \l__tagpax_grid_notewidth_dim
+\box_new:N \g__tagpax_grid_page_box
+\box_new:N \g__tagpax_grid_row_box
+\box_new:N \l__tagpax_grid_cell_box
+
+\dim_new:N \l__tagpax_grid_gutter_dim
+\dim_set:Nn \l__tagpax_grid_gutter_dim {3mm}
+
+\cs_new_protected:Npn \TagPaxGridPageBegin #1#2
+  {
+    \clearpage
+    \thispagestyle{empty}
+    \tl_use:N \l__tagpax_pagecommand_tl
+    \int_set:Nn \l__tagpax_grid_rows_int {#1}
+    \int_set:Nn \l__tagpax_grid_cols_int {#2}
+    \dim_set:Nn \l__tagpax_grid_cellwidth_dim
+      {
+        ( \textwidth
+          - \l__tagpax_grid_gutter_dim * ( \l__tagpax_grid_cols_int - 1 ) )
+        / \l__tagpax_grid_cols_int
+      }
+    \dim_set:Nn \l__tagpax_grid_cellheight_dim
+      {
+        ( \textheight - \topskip
+          - \l__tagpax_grid_gutter_dim * ( \l__tagpax_grid_rows_int - 1 ) )
+        / \l__tagpax_grid_rows_int
+      }
+    \box_gclear:N \g__tagpax_grid_page_box
+    \box_gclear:N \g__tagpax_grid_row_box
+    \int_gzero:N \g__tagpax_grid_col_int
+  }
+
+\cs_new_protected:Npn \__tagpax_grid_flush_row:
+  {
+    \int_compare:nNnT {\g__tagpax_grid_col_int} > {0}
+      {
+        \box_if_empty:NTF \g__tagpax_grid_page_box
+          {
+            \vbox_gset:Nn \g__tagpax_grid_page_box
+              { \box_use:N \g__tagpax_grid_row_box }
+          }
+          {
+            \vbox_gset:Nn \g__tagpax_grid_page_box
+              {
+                \box_use:N \g__tagpax_grid_page_box
+                \kern \l__tagpax_grid_gutter_dim
+                \box_use:N \g__tagpax_grid_row_box
+              }
+          }
+        \box_gclear:N \g__tagpax_grid_row_box
+        \int_gzero:N \g__tagpax_grid_col_int
+      }
+  }
+
+\cs_new_protected:Npn \TagPaxGridPageEnd
+  {
+    \__tagpax_grid_flush_row:
+    \noindent \box_use:N \g__tagpax_grid_page_box
+    \clearpage
+  }
+
+\cs_new_protected:Npn \__tagpax_grid_append_cell:
+  {
+    \box_if_empty:NTF \g__tagpax_grid_row_box
+      {
+        \hbox_gset:Nn \g__tagpax_grid_row_box
+          { \box_use:N \l__tagpax_grid_cell_box }
+      }
+      {
+        \hbox_gset:Nn \g__tagpax_grid_row_box
+          {
+            \box_use:N \g__tagpax_grid_row_box
+            \kern \l__tagpax_grid_gutter_dim
+            \box_use:N \l__tagpax_grid_cell_box
+          }
+      }
+    \int_gincr:N \g__tagpax_grid_col_int
+    \int_compare:nNnT {\g__tagpax_grid_col_int} = {\l__tagpax_grid_cols_int}
+      { \__tagpax_grid_flush_row: }
+  }
+
+\cs_new_protected:Npn \__tagpax_grid_image:nnnnnn #1#2#3#4#5#6
+  {
+    \tagpax_tag_stream_new:nN {#3} \l__tagpax_import_stream_key_tl
+    \directlua{require('tagpax-native').emit_page_navigation(
+      [[\luaescapestring{#4}]],#2,[[\luaescapestring{#5}]])}
+    \vbox_to_ht:nn {\l__tagpax_grid_cellheight_dim}
+      {
+        \vfil
+        \hbox_to_wd:nn {#6}
+          {\hss\__tagpax_artifact_box:n
+            {\directlua{require('tagpax-luatex').write_page(
+              [[\luaescapestring{#1}]],#2,\l__tagpax_import_stream_key_tl,[[\luaescapestring{#3}]],
+              [[\luaescapestring{#4}]],[[\luaescapestring{#5}]],
+              \number#6,\number\l__tagpax_grid_cellheight_dim)}}\hss}
+        \vfil
+      }
+  }
+
+\cs_new_protected:Npn \TagPaxImportGridPage #1#2#3#4#5
+  {
+    \dim_set_eq:NN \l__tagpax_grid_imagewidth_dim \l__tagpax_grid_cellwidth_dim
+    \vbox_set:Nn \l__tagpax_grid_cell_box
+      { \__tagpax_grid_image:nnnnnn {#1}{#2}{#3}{#4}{#5}{\l__tagpax_grid_imagewidth_dim} }
+    \__tagpax_grid_append_cell:
+  }
+
+\dim_new:N \l__tagpax_grid_ruled_step_dim
+\dim_set:Nn \l__tagpax_grid_ruled_step_dim {8mm}
+\cs_new_protected:Npn \__tagpax_grid_ruled_lines:n #1
+  {
+    \hbox_to_wd:nn {#1}
+      {
+        \hfil
+        \vbox_to_ht:nn {\l__tagpax_grid_cellheight_dim}
+          {
+            \vfil
+            \prg_replicate:nn {5}
+              { \rule{0.8\l__tagpax_grid_notewidth_dim}{0.4pt} \vfil }
+          }
+        \hfil
+      }
+  }
+
+\cs_new_protected:Npn \TagPaxImportGridPageRuled #1#2#3#4#5
+  {
+    \dim_set:Nn \l__tagpax_grid_imagewidth_dim
+      { 0.72 \l__tagpax_grid_cellwidth_dim }
+    \dim_set:Nn \l__tagpax_grid_notewidth_dim
+      { \l__tagpax_grid_cellwidth_dim - \l__tagpax_grid_imagewidth_dim }
+    \hbox_set:Nn \l__tagpax_grid_cell_box
+      {
+        \__tagpax_grid_image:nnnnnn {#1}{#2}{#3}{#4}{#5}{\l__tagpax_grid_imagewidth_dim}
+        \__tagpax_grid_ruled_lines:n {\l__tagpax_grid_notewidth_dim}
+      }
+    \__tagpax_grid_append_cell:
+  }
+
+\cs_new_protected:Npn \TagPaxBackendDocumentBegin
+  {
+    \seq_gclear:N \g__tagpax_bridge_stream_seq
+    \prop_gclear:N \g__tagpax_backend_node_prop
+    \prop_gclear:N \g__tagpax_backend_objr_prop
+    \prop_gclear:N \g__tagpax_backend_annotation_parent_prop
+    \tl_set_eq:NN \l_tmpa_tl \g__tag_struct_stack_current_tl
+    \tagpax_tag_struct_new:nnN {Part}{\l_tmpa_tl}\g__tagpax_backend_wrapper_tl
+    \prop_gput:NnV \g__tagpax_backend_node_prop {@wrapper}\g__tagpax_backend_wrapper_tl
+  }
+\cs_new_protected:Npn \TagPaxBackendDocumentEnd
+  {
+    \seq_map_inline:Nn \g__tagpax_bridge_stream_seq
+      { \tagpax_tag_stream_commit:n {##1} }
+  }
+\cs_new_protected:Npn \TagPaxBackendNode #1#2#3
+  {
+    \prop_get:NnN \g__tagpax_backend_node_prop {#3}\l_tmpa_tl
+    \tagpax_tag_struct_new:nnN {#2}{\l_tmpa_tl}\l_tmpb_tl
+    \prop_gput:NnV \g__tagpax_backend_node_prop {#1}\l_tmpb_tl
+  }
+\cs_new_protected:Npn \TagPaxBackendRoleMap #1#2
+  {
+    \prop_get:NnNF \g__tag_role_tags_NS_prop {#1} \l_tmpa_tl
+      {
+        \prop_gput:Nnn \g__tag_role_tags_NS_prop {#1}{user}
+        \prop_gput:Nnn \g__tag_role_NS_user_prop {#1}{{#1}{user}}
+        \prop_gput:Nnn \g__tag_role_rolemap_prop {#1}{#2}
+        \prop_get:NnNT \g__tag_role_tags_NS_prop {#2} \l_tmpa_tl
+          {
+            \pdfdict_gput:nne {g__tag_role/RoleMapNS_user_dict} {#1}
+              {
+                [
+                  \pdf_name_from_unicode_e:n {#2} \c_space_tl
+                  \pdf_object_ref:n { tag/NS/\l_tmpa_tl }
+                ]
+              }
+          }
+      }
+  }
+\prop_new:N \g__tagpax_backend_annotation_parent_prop
+\cs_new:Npn \__tagpax_backend_form_ref:n #1
+  { \prop_item:Nn \g__tagpax_backend_form_prop {#1} }
+\cs_new:Npn \__tagpax_backend_objr_ref:n #1
+  { \prop_item:Nn \g__tagpax_backend_objr_prop {#1} }
+\cs_new_protected:Npn \TagPaxBackendReserveMCR #1#2#3#4#5
+  {
+    \prop_get:NnN \g__tagpax_backend_node_prop {#5}\l_tmpa_tl
+    \__tag_seq_gput_right:cn {g__tag_struct_kids_\l_tmpa_tl _seq}
+      {
+        <</Type~/MCR/MCID~\int_eval:n{#3}
+          /Stm~\__tagpax_backend_form_ref:n{#2}>>
+      }
+  }
+\cs_new_protected:Npn \TagPaxBackendBindMCR #1#2#3#4#5
+  {
+    \prop_get:NnN \g__tagpax_backend_node_prop {#5}\l_tmpa_tl
+    \exp_args:NnnV \tagpax_tag_stream_register:nnn {#4}{#3}\l_tmpa_tl
+  }
+\cs_new_protected:Npn \TagPaxBackendReserveOBJR #1#2
+  {
+    \prop_get:NnN \g__tagpax_backend_node_prop {#2}\l_tmpa_tl
+    \prop_gput:NnV \g__tagpax_backend_annotation_parent_prop {#1}\l_tmpa_tl
+    \__tag_seq_gput_right:cn {g__tag_struct_kids_\l_tmpa_tl _seq}
+      {\__tagpax_backend_objr_ref:n{#1}}
+  }
+\cs_new_protected:Npn \TagPaxBackendUnsupportedStream #1#2
+  { \msg_error:nnn {tagpax}{bridge-stream-unknown}{#1} }
+
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `tagpax-tagpdf-bridge.sty'.

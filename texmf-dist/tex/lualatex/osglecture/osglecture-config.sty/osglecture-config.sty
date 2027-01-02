@@ -1,0 +1,171 @@
+%%
+%% This is file `osglecture-config.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osglecture.dtx  (with options: `config')
+%% 
+%% ========================================================================
+%%  osglecture - profile-driven lecture documents
+%% 
+%%  (C) 2022-2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+
+\NeedsTeXFormat{LaTeX2e}[2022/06/01]
+\ProvidesExplPackage
+  {osglecture-config}
+  {2026-12-21}
+  {v0.7.0}
+  {Build-request reader for osglecture}
+
+\ExplSyntaxOn
+
+\prop_new:N \g__osglecture_build_prop
+\bool_new:N \g__osglecture_build_loaded_bool
+
+\cs_if_exist:NF \l_tmpc_tl { \tl_new:N \l_tmpc_tl }
+\cs_if_exist:NF \l_tmpd_tl { \tl_new:N \l_tmpd_tl }
+
+\cs_new:Npn \OsgLectureManifestAvailableFlag { 0 }
+\cs_new:Npn \OsgLectureManifestProjectRoot { }
+\cs_new:Npn \OsgLectureManifestSharedTexDirectory { }
+\cs_new:Npn \OsgLectureManifestProjectConfigFile { }
+\cs_new:Npn \OsgLectureManifestProjectConfigPath { }
+\cs_new:Npn \OsgLectureManifestAvailableLanguages { }
+\cs_new:Npn \OsgLectureManifestBundlePreset { }
+
+\msg_new:nnnn { osglecture-config } { unsupported-schema }
+  { Unsupported~osglecture~build-file~schema~'#1'. }
+  { This~version~supports~build-file~schema~'1'. }
+\msg_new:nnnn { osglecture-config } { missing-key }
+  { The~osglecture~build~file~does~not~define~'#1'. }
+  { Regenerate~the~build~file~with~osgdocmk. }
+\msg_new:nnnn { osglecture-config } { job-mismatch }
+  { Build~file~job-id~'#1'~does~not~match~TeX~jobname~'#2'. }
+  { Use~the~build~file~generated~for~this~jobname. }
+\msg_new:nnnn { osglecture-config } { file-not-found }
+  { OSG~lecture~build~file~'#1'~was~not~found. }
+  { Generate~it~with~osgdocmk~or~use~standalone~class~options. }
+\msg_new:nnnn { osglecture-config } { job-symbol-missing }
+  { No~osgdocmk~job~was~specified~for~this~series~build. }
+  { Start~the~build~with~osgdocmk~or~select~the~class~option~'standalone'. }
+\msg_new:nnnn { osglecture-config } { manifest-symbol-missing }
+  { No~project~manifest~was~specified~for~this~series~build. }
+  { Start~the~build~with~osgdocmk~or~select~the~class~option~'standalone'. }
+\msg_new:nnnn { osglecture-config } { manifest-not-found }
+  { The~project~manifest~'#1'~was~not~found. }
+  { Restore~the~series~manifest~or~select~the~class~option~'standalone'. }
+
+\cs_new_protected:Npn \__osglecture_build_put:nn #1#2
+  { \prop_gput:Nnn \g__osglecture_build_prop {#1} {#2} }
+
+\keys_define:nn { osglecture/build }
+  {
+    schema .code:n =
+      {
+        \int_compare:nNnTF {#1} = {1}
+          { \__osglecture_build_put:nn {schema} {#1} }
+          { \msg_error:nnn {osglecture-config}{unsupported-schema}{#1} }
+      },
+    job-id              .code:n = \__osglecture_build_put:nn {job-id} {#1},
+    context             .code:n = \__osglecture_build_put:nn {context} {#1},
+    series-id           .code:n = \__osglecture_build_put:nn {series-id} {#1},
+    unit-id             .code:n = \__osglecture_build_put:nn {unit-id} {#1},
+    generation-id       .code:n =
+      \__osglecture_build_put:nn {generation-id} {#1},
+    target              .code:n = \__osglecture_build_put:nn {target} {#1},
+    profile-class       .code:n = \__osglecture_build_put:nn {profile-class} {#1},
+    profile             .code:n = \__osglecture_build_put:nn {profile} {#1},
+    document-metadata-policy .choices:nn = { enabled, disabled }
+      { \__osglecture_build_put:nn {document-metadata-policy} {#1} },
+    doctype             .code:n = \__osglecture_build_put:nn {doctype} {#1},
+    selectable-languages .code:n =
+      \__osglecture_build_put:nn {selectable-languages} {#1},
+    applicable-unit-scopes .code:n =
+      \__osglecture_build_put:nn {applicable-unit-scopes} {#1},
+    language            .code:n = \__osglecture_build_put:nn {language} {#1},
+    shell-escape        .code:n =
+      \__osglecture_build_put:nn {shell-escape} {#1},
+    structure-signature .code:n =
+      \__osglecture_build_put:nn {structure-signature} {#1},
+    config-signature    .code:n =
+      \__osglecture_build_put:nn {config-signature} {#1},
+  }
+
+\cs_new_protected:Npn \__osglecture_build_validate:
+  {
+    \clist_map_inline:nn
+      {schema,job-id,context,series-id,target,profile-class,profile,
+       document-metadata-policy,
+       doctype,applicable-unit-scopes,language,
+       structure-signature,
+       config-signature}
+      {
+        \prop_if_in:NnF \g__osglecture_build_prop {##1}
+          { \msg_error:nnn {osglecture-config}{missing-key}{##1} }
+      }
+    \prop_get:NnN \g__osglecture_build_prop {job-id} \l_tmpa_tl
+    \str_if_eq:eeF {\l_tmpa_tl} {\c_sys_jobname_str}
+      {
+        \msg_error:nnee {osglecture-config}{job-mismatch}
+          {\l_tmpa_tl}{\c_sys_jobname_str}
+      }
+    \bool_gset_true:N \g__osglecture_build_loaded_bool
+  }
+
+\NewDocumentCommand \OsgLectureBuildSetup { m }
+  {
+    \prop_gclear:N \g__osglecture_build_prop
+    \bool_gset_false:N \g__osglecture_build_loaded_bool
+    \keys_set:nn {osglecture/build} {#1}
+    \__osglecture_build_validate:
+  }
+
+\NewExpandableDocumentCommand \OsgLectureBuildValue { m }
+  { \prop_item:Nn \g__osglecture_build_prop {#1} }
+
+\NewDocumentCommand \OsgLectureBuildLoadedTF { m m }
+  { \bool_if:NTF \g__osglecture_build_loaded_bool {#1} {#2} }
+
+\NewDocumentCommand \OsgLectureLoadBuildFile { m }
+  {
+    \file_if_exist:nTF {#1}
+      {
+        \group_begin:
+        \char_set_catcode:nn {126} {12}
+        \file_input:n {#1}
+        \group_end:
+      }
+      { \msg_error:nnn {osglecture-config}{file-not-found}{#1} }
+  }
+
+\NewDocumentCommand \OsgLectureLoadBuildFileForJob { }
+  {
+    \cs_if_exist:NTF \OSGLectureProjectManifestFile
+      {
+        \exp_args:Ne \file_if_exist:nTF
+          { \OSGLectureProjectManifestFile }
+          { }
+          {
+            \msg_fatal:nnx {osglecture-config}{manifest-not-found}
+              { \OSGLectureProjectManifestFile }
+          }
+      }
+      { \msg_fatal:nn {osglecture-config}{manifest-symbol-missing} }
+    \cs_if_exist:NTF \OSGLectureJobFile
+      { \exp_args:Ne \OsgLectureLoadBuildFile { \OSGLectureJobFile } }
+      { \msg_fatal:nn {osglecture-config}{job-symbol-missing} }
+  }
+
+\ExplSyntaxOff
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `osglecture-config.sty'.

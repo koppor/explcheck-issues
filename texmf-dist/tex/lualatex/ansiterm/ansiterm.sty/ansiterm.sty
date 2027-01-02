@@ -1,0 +1,226 @@
+%%
+%% This is file `ansiterm.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% ansiterm.dtx  (with options: `package')
+%% 
+%% ========================================================================
+%%  Package ansiterm - ANSI-aware terminal transcripts for LuaLaTeX.
+%% 
+%%  (C) 2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+\NeedsTeXFormat{LaTeX2e}[2022-06-01]
+\ProvidesExplPackage{ansiterm}{2026-12-21}{v0.3.0}
+  {ANSI-aware terminal windows and executable shell transcripts}
+\ExplSyntaxOff
+
+\RequirePackage{xcolor}
+\RequirePackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+\RequirePackage{fvextra}
+\definecolor{AnsiTermRed}{RGB}{255,95,86}
+\definecolor{AnsiTermYellow}{RGB}{255,189,46}
+\definecolor{AnsiTermGreen}{RGB}{39,201,63}
+\definecolor{AnsiTermFrame}{RGB}{216,214,217}
+\ExplSyntaxOn
+
+\tl_new:N \l__ansiterm_title_tl
+\tl_new:N \l__ansiterm_fontsize_tl
+\tl_new:N \l__ansiterm_shell_tl
+\tl_new:N \l__ansiterm_cwd_tl
+\tl_new:N \l__ansiterm_cache_tl
+\tl_new:N \l__ansiterm_lines_tl
+\tl_new:N \l__ansiterm_prompt_tl
+\tl_new:N \l__ansiterm_escape_char_tl
+\bool_new:N \l__ansiterm_sandbox_bool
+\bool_new:N \l__ansiterm_show_input_bool
+\bool_new:N \l__ansiterm_ellipsis_bool
+\bool_new:N \l__ansiterm_fail_bool
+\int_new:N \g__ansiterm_exec_int
+
+\keys_define:nn { ansiterm }
+  {
+    title .tl_set:N = \l__ansiterm_title_tl,
+    fontsize .tl_set:N = \l__ansiterm_fontsize_tl,
+    shell .tl_set:N = \l__ansiterm_shell_tl,
+    cwd .tl_set:N = \l__ansiterm_cwd_tl,
+    cache .choices:nn = { true, false, refresh }
+      { \tl_set:Nx \l__ansiterm_cache_tl { \l_keys_choice_tl } },
+    sandbox .bool_set:N = \l__ansiterm_sandbox_bool,
+    show-input .bool_set:N = \l__ansiterm_show_input_bool,
+    prompt .tl_set:N = \l__ansiterm_prompt_tl,
+    escape-char .tl_set:N = \l__ansiterm_escape_char_tl,
+    lines .tl_set:N = \l__ansiterm_lines_tl,
+    ellipsis .bool_set:N = \l__ansiterm_ellipsis_bool,
+    fail-on-error .bool_set:N = \l__ansiterm_fail_bool,
+  }
+\keys_set:nn { ansiterm }
+  {
+    title=Terminal, fontsize=\small, shell=/bin/sh, cwd=., cache=true,
+    sandbox=true, show-input=true, prompt={$~}, escape-char={§},
+    lines={1-}, ellipsis=true,
+    fail-on-error=true
+  }
+
+\cs_new_protected:Npn \__ansiterm_tag_struct_begin:n #1
+  { \cs_if_exist:NT \tagstructbegin { \tagstructbegin{ tag=#1 } } }
+\cs_new_protected:Npn \__ansiterm_tag_struct_end:
+  { \cs_if_exist:NT \tagstructend { \tagstructend } }
+
+\cs_if_exist:NT \NewStructureName
+  {
+    \NewStructureName{ ansiterm/input }
+    \AssignStructureRole{ ansiterm/input }{ Div }
+    \NewStructureName{ ansiterm/output }
+    \AssignStructureRole{ ansiterm/output }{ Div }
+  }
+
+\cs_new_protected:Npn \__ansiterm_tagged_run:nn #1#2
+  {
+    \__ansiterm_tag_struct_begin:n {#1}
+    #2
+    \__ansiterm_tag_struct_end:
+  }
+\cs_new_protected:Npn \ansitermtaginput #1
+  { \__ansiterm_tagged_run:nn { \UseStructureName{ ansiterm/input } } {#1} }
+\cs_new_protected:Npn \ansitermtagoutput #1
+  { \__ansiterm_tagged_run:nn { \UseStructureName{ ansiterm/output } } {#1} }
+
+\cs_new_protected:Npn \__ansiterm_box_begin:
+  {
+    \begin{tcolorbox}[
+      enhanced,breakable,title={\l__ansiterm_title_tl},coltitle=black!65,
+      fonttitle=\sffamily\scriptsize,halign~title=center,
+      colback=black!5!white,colframe=AnsiTermFrame,boxrule=.5mm,
+      top=1pt,bottom=1pt,left=1em,right=1em,boxsep=.5ex,
+      fontupper=\ttfamily\l__ansiterm_fontsize_tl,
+      overlay~first={\node[anchor=north~west,inner~sep=0pt,xshift=5pt,yshift=-4pt]
+        at(frame.north~west){\rlap{\textcolor{AnsiTermRed}{\Huge\textbullet}}\quad
+        \rlap{\textcolor{AnsiTermYellow}{\Huge\textbullet}}\quad
+        \textcolor{AnsiTermGreen}{\Huge\textbullet}};},
+      overlay~unbroken={\node[anchor=north~west,inner~sep=0pt,xshift=5pt,yshift=-4pt]
+        at(frame.north~west){\rlap{\textcolor{AnsiTermRed}{\Huge\textbullet}}\quad
+        \rlap{\textcolor{AnsiTermYellow}{\Huge\textbullet}}\quad
+        \textcolor{AnsiTermGreen}{\Huge\textbullet}};}
+    ]
+  }
+\cs_new_protected:Npn \__ansiterm_box_end: { \end{tcolorbox} }
+
+\msg_new:nnn { ansiterm } { luatex-rendering-required }
+  { ANSI~rendering~in~the~ansiterm~environment~requires~LuaLaTeX. }
+\cs_new_protected:Npn \__ansiterm_render:n #1
+  {
+    \sys_if_engine_luatex:TF
+      {
+        \directlua{
+          ansiterm.render {
+            source = "\luaescapestring{#1}",
+            output = "\luaescapestring{#1.tex}",
+            escape_char = "\luaescapestring{\l__ansiterm_escape_char_tl}"
+          }
+        }
+      }
+      { \msg_fatal:nn { ansiterm } { luatex-rendering-required } }
+  }
+
+\NewDocumentEnvironment { ansiterm } { O{} }
+  {
+    \VerbatimEnvironment
+    \group_begin:
+    \keys_set:nn { ansiterm } {#1}
+    \int_gincr:N \g__ansiterm_exec_int
+    \tl_set:Nx \l_tmpa_tl
+      { \c_sys_jobname_str.ansiterm-\int_use:N\g__ansiterm_exec_int.txt }
+    \begin{VerbatimOut}{\l_tmpa_tl}
+  }
+  {
+    \end{VerbatimOut}
+    \__ansiterm_render:n { \l_tmpa_tl }
+    \__ansiterm_box_begin:
+    \__ansiterm_tag_struct_begin:n { Code }
+    \input{\l_tmpa_tl.tex}
+    \__ansiterm_tag_struct_end:
+    \__ansiterm_box_end:
+    \group_end:
+  }
+
+\sys_if_engine_luatex:TF
+  { \directlua{ansiterm = require("ansiterm")} }
+  {
+    \msg_new:nnn { ansiterm } { luatex-required }
+      { The~ansitermexec~environment~requires~LuaLaTeX. }
+  }
+\msg_new:nnn { ansiterm } { shell-escape-required }
+  { ansitermexec~requires~compilation~with~--shell-escape. }
+\msg_new:nnn { ansiterm } { execution-failed }
+  { Shell~execution~failed~with~exit~status~#1. }
+
+\cs_new_protected:Npn \__ansiterm_exec:n #1
+  {
+    \sys_if_engine_luatex:TF
+      {
+        \sys_if_shell_unrestricted:TF { }
+          { \msg_fatal:nn { ansiterm } { shell-escape-required } }
+        \directlua{
+          ansiterm.run {
+            source = "\luaescapestring{#1}",
+            output = "\luaescapestring{#1.tex}",
+            shell = "\luaescapestring{\l__ansiterm_shell_tl}",
+            cwd = "\luaescapestring{\l__ansiterm_cwd_tl}",
+            cache = "\luaescapestring{\l__ansiterm_cache_tl}",
+            cache_dir = "\luaescapestring{\jobname.ansiterm-cache}",
+            sandbox = \bool_if:NTF \l__ansiterm_sandbox_bool {true}{false},
+            show_input = \bool_if:NTF \l__ansiterm_show_input_bool {true}{false},
+            prompt = "\luaescapestring{\l__ansiterm_prompt_tl}",
+            lines = "\luaescapestring{\l__ansiterm_lines_tl}",
+            ellipsis = \bool_if:NTF \l__ansiterm_ellipsis_bool {true}{false}
+          }
+        }
+      }
+      { \msg_fatal:nn { ansiterm } { luatex-required } }
+  }
+
+\NewDocumentEnvironment { ansitermexec } { O{} }
+  {
+    \VerbatimEnvironment
+    \group_begin:
+    \keys_set:nn { ansiterm } {#1}
+    \int_gincr:N \g__ansiterm_exec_int
+    \tl_set:Nx \l_tmpa_tl
+      { \c_sys_jobname_str.ansiterm-\int_use:N\g__ansiterm_exec_int.sh }
+    \begin{VerbatimOut}{\l_tmpa_tl}
+  }
+  {
+    \end{VerbatimOut}
+    \__ansiterm_exec:n { \l_tmpa_tl }
+    \__ansiterm_box_begin:
+    % \ldeen{@1 versieht die selbst geschriebenen Ein- und Ausgabezeilen mit Tags.
+    % @2 erzeugt nur die umgebende @3-Struktur.}{@1 tags the
+    % input/output lines it writes itself.
+    % @2 supplies the surrounding @3 structure they nest in.}
+    % {\File{ansiterm.lua}}{\cs{ansitermtaginput}/\cs{ansitermtagoutput}}{\code{Code}}
+    \__ansiterm_tag_struct_begin:n { Code }
+    \input{\l_tmpa_tl.tex}
+    \__ansiterm_tag_struct_end:
+    \__ansiterm_box_end:
+    \bool_if:NT \l__ansiterm_fail_bool
+      {
+        \int_compare:nNnF { \csname ansitermstatus\endcsname } = { 0 }
+          { \msg_error:nnx { ansiterm } { execution-failed }
+              { \csname ansitermstatus\endcsname } }
+      }
+    \group_end:
+  }
+\ExplSyntaxOff
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `ansiterm.sty'.

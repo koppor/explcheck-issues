@@ -1,0 +1,288 @@
+%%
+%% This is file `osglecture-bibliography.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osglecture.dtx  (with options: `bibliography')
+%% 
+%% ========================================================================
+%%  osglecture - profile-driven lecture documents
+%% 
+%%  (C) 2022-2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+
+\NeedsTeXFormat{LaTeX2e}[2022/06/01]
+\ProvidesExplPackage
+  {osglecture-bibliography}
+  {2026-12-21}
+  {v0.7.0}
+  {Bibliography and reading lists for osglecture}
+
+\RequirePackage{osglecture-project}
+
+\ExplSyntaxOn
+
+\tl_set:Ne \l_tmpa_tl
+  {
+    backend = biber ,
+    style = \g__osglecture_bibliography_style_tl
+    \tl_if_empty:NF \g__osglecture_bibliography_options_tl
+      { , \exp_not:V \g__osglecture_bibliography_options_tl }
+  }
+\cs_new_protected:Npn \__osglecture_bibliography_load:n #1
+  {
+    \ExplSyntaxOff
+    \RequirePackage [ #1 ] { biblatex }
+    \ExplSyntaxOn
+  }
+\exp_args:NV \__osglecture_bibliography_load:n \l_tmpa_tl
+\clist_map_inline:Nn \g__osglecture_bibliography_resources_clist
+  { \addbibresource {#1} }
+
+\bool_new:N \l__osglecture_litlist_active_bool
+\bool_new:N \l__osglecture_litlist_open_bool
+\dim_new:N \l__osglecture_litlist_label_dim
+
+\msg_new:nnn { osglecture } { litlist-outside }
+  { \iow_char:N \\#1~can~only~be~used~inside~a~literaturelist~environment. }
+
+\cs_new_protected:Npn \__osglecture_litlist_check:n #1
+  {
+    \bool_if:NF \l__osglecture_litlist_active_bool
+      { \msg_error:nnn { osglecture } { litlist-outside } {#1} }
+  }
+\cs_new_protected:Npn \__osglecture_litlist_open:
+  {
+    \bool_if:NF \l__osglecture_litlist_open_bool
+      {
+        \bool_set_true:N \l__osglecture_litlist_open_bool
+        \begin{list}{}
+          {
+            \dim_set_eq:NN \labelwidth \l__osglecture_litlist_label_dim
+            \dim_set:Nn \leftmargin { \labelwidth + \labelsep }
+            \cs_set:Npn \makelabel ##1 { ##1 \hfil }
+          }
+      }
+  }
+\cs_new_protected:Npn \__osglecture_litlist_close:
+  {
+    \bool_if:NT \l__osglecture_litlist_open_bool
+      {
+        \end{list}
+        \bool_set_false:N \l__osglecture_litlist_open_bool
+      }
+  }
+
+\prop_new:N \g__osglecture_bibliography_printed_prop
+\cs_generate_variant:Nn \prop_if_in:NnTF { Ne }
+\cs_new_protected:cpn { osglecture@bibprinted } #1
+  { \prop_gput:Nnn \g__osglecture_bibliography_printed_prop {#1} { } }
+\prop_new:N \g__osglecture_bibliography_exported_prop
+\AtEveryBibitem
+  {
+    \iow_now:Ne \@auxout
+      {
+        \token_to_str:c { osglecture@bibprinted }
+          { \int_use:c { c@refsection } @ \abx@field@entrykey }
+      }
+    \__osglecture_bibliography_export_entry:V \abx@field@entrykey
+  }
+\cs_new_protected:Npn \__osglecture_bibliography_export_entry:n #1
+  {
+    \prop_if_in:NnF \g__osglecture_bibliography_exported_prop {#1}
+      {
+        \prop_gput:Nnn \g__osglecture_bibliography_exported_prop {#1} { }
+        \exp_args:Ne \OsgLectureWriteReferenceExport
+          {
+            \token_to_str:N \newlabel { osglecture@bib@#1 }
+              { { } { } { } { cite. \int_use:c { c@refsection } @#1 } { } }
+          }
+      }
+  }
+\cs_generate_variant:Nn \__osglecture_bibliography_export_entry:n { V }
+\cs_new_eq:NN \__osglecture_bibliography_link:w \blx@imc@bibhyperref
+\cs_new_protected:Npn \__osglecture_bibliography_hyperref:nn #1#2
+  {
+    \prop_if_in:NeTF \g__osglecture_bibliography_printed_prop
+      { \int_use:c { c@refsection } @ #1 }
+      { \__osglecture_bibliography_link:w [#1] {#2} }
+      { \__osglecture_bibliography_series_link:nn {#1} {#2} }
+  }
+\tl_new:N \l__osglecture_bibliography_label_tl
+\bool_new:N \l__osglecture_bibliography_skip_bool
+\prg_new_protected_conditional:Npnn \__osglecture_bibliography_if_target: { T }
+  {
+    \OsgLectureBuildLoadedTF
+      {
+        \str_if_eq:eeTF
+          { \OsgLectureBuildValue{unit-id} }
+          { \g__osglecture_bibliography_series_target_tl }
+          { \prg_return_true: } { \prg_return_false: }
+      }
+      { \prg_return_false: }
+  }
+\cs_new_protected:Npn \__osglecture_bibliography_series_link:nn #1#2
+  {
+    \bool_set_false:N \l__osglecture_bibliography_skip_bool
+    \tl_if_empty:NT \g__osglecture_bibliography_series_target_tl
+      { \bool_set_true:N \l__osglecture_bibliography_skip_bool }
+    \__osglecture_bibliography_if_target:T
+      { \bool_set_true:N \l__osglecture_bibliography_skip_bool }
+    \bool_if:NTF \l__osglecture_bibliography_skip_bool
+      {#2}
+      {
+        \exp_args:NV \osglecture_references_use:nnnN
+          \g__osglecture_bibliography_series_target_tl
+          { osglecture@bib@#1 } { citation }
+          \l__osglecture_bibliography_label_tl
+        \tl_if_empty:NTF \l__osglecture_bibliography_label_tl
+          {#2}
+          {
+            \exp_args:NV \osglecture_references_link:nnn
+              \g__osglecture_bibliography_series_target_tl
+              { osglecture@bib@#1 } {#2}
+          }
+      }
+  }
+\cs_new_protected:Npn \__osglecture_bibliography_hyperref_opt:w [ #1 ]
+  { \__osglecture_bibliography_hyperref:nn {#1} }
+\cs_set_protected:Npn \blx@imc@bibhyperref
+  {
+    \peek_charcode:NTF [
+      { \__osglecture_bibliography_hyperref_opt:w }
+      { \exp_args:NV \__osglecture_bibliography_hyperref:nn \abx@field@entrykey }
+  }
+
+\DeclareCiteCommand { \__osglecture_litlist_fullcite:n }
+  { \defcounter { maxnames } { \blx@maxbibnames } }
+  {
+    \usedriver { \DeclareNameAlias { sortname } { default } }
+      { \thefield { entrytype } }
+    \finentry
+  }
+  { \multicitedelim }
+  { }
+
+\seq_new:N \g__osglecture_bibliography_cited_seq
+\clist_new:N \g__osglecture_bibliography_previous_clist
+\seq_new:N \l__osglecture_bibliography_series_seq
+\cs_new_protected:cpn { osglecture@bibcited } #1
+  { \clist_gset:Nn \g__osglecture_bibliography_previous_clist {#1} }
+\AtEveryCitekey
+  {
+    \seq_gput_right:Ne \g__osglecture_bibliography_cited_seq
+      { \tl_to_str:V \abx@field@entrykey }
+  }
+
+\cs_new_protected:Npn \__osglecture_bibliography_export_cited:
+  {
+    \seq_gremove_duplicates:N \g__osglecture_bibliography_cited_seq
+    \seq_gsort:Nn \g__osglecture_bibliography_cited_seq
+      {
+        \str_compare:nNnTF {##1} > {##2}
+          { \sort_return_swapped: } { \sort_return_same: }
+      }
+    \tl_set:Ne \l_tmpa_tl
+      { \seq_use:Nn \g__osglecture_bibliography_cited_seq { , } }
+    \exp_args:Ne \OsgLectureWriteReferenceExport
+      {
+        \token_to_str:N \newlabel { osglecture@bibliography }
+          { { \l_tmpa_tl } { } { } { } { } }
+      }
+    \iow_now:Ne \@auxout
+      { \token_to_str:c { osglecture@bibcited } { \l_tmpa_tl } }
+  }
+\AddToHook { enddocument/afterlastpage } [ osglecture-bibliography ]
+  { \__osglecture_bibliography_export_cited: }
+\DeclareHookRule { enddocument/afterlastpage }
+  { osglecture-bibliography } { before } { osglecture-references/export }
+
+\cs_new_protected:Npn \__osglecture_bibliography_collect_unit:n #1
+  {
+    \osglecture_references_use:nnnN {#1} { osglecture@bibliography }
+      { bibliography } \l__osglecture_bibliography_label_tl
+    \tl_if_empty:NF \l__osglecture_bibliography_label_tl
+      {
+        \tl_set_eq:Nc \l_tmpa_tl
+          { r@ \l__osglecture_bibliography_label_tl }
+        \tl_set:Ne \l_tmpb_tl
+          { \exp_after:wN \use_i:nnnnn \l_tmpa_tl }
+        \clist_map_inline:Nn \l_tmpb_tl
+          {
+            \seq_put_right:Ne \l__osglecture_bibliography_series_seq
+              { \tl_to_str:n {##1} }
+          }
+      }
+  }
+\NewDocumentCommand \printseriesbibliography { O{} }
+  {
+    \seq_clear:N \l__osglecture_bibliography_series_seq
+    \osglecture_references_map_units:n
+      { \__osglecture_bibliography_collect_unit:n {##1} }
+    \clist_map_inline:Nn \g__osglecture_bibliography_previous_clist
+      {
+        \seq_put_right:Ne \l__osglecture_bibliography_series_seq
+          { \tl_to_str:n {##1} }
+      }
+    \seq_concat:NNN \l__osglecture_bibliography_series_seq
+      \l__osglecture_bibliography_series_seq
+      \g__osglecture_bibliography_cited_seq
+    \seq_remove_duplicates:N \l__osglecture_bibliography_series_seq
+    \begin{refsection}
+      \seq_if_empty:NF \l__osglecture_bibliography_series_seq
+        {
+          \exp_args:Ne \nocite
+            { \seq_use:Nn \l__osglecture_bibliography_series_seq { , } }
+        }
+      \printbibliography [#1]
+    \end{refsection}
+  }
+
+\NewDocumentEnvironment { literaturelist } { O{ 5.5em } }
+  {
+    \par
+    \bool_set_true:N \l__osglecture_litlist_active_bool
+    \bool_set_false:N \l__osglecture_litlist_open_bool
+    \dim_set:Nn \l__osglecture_litlist_label_dim {#1}
+  }
+  { \__osglecture_litlist_close: }
+
+\NewDocumentCommand \litentry { m }
+  {
+    \__osglecture_litlist_check:n { litentry }
+    \__osglecture_litlist_open:
+    \item [ \cite {#1} ] \__osglecture_litlist_fullcite:n {#1}
+  }
+\NewDocumentCommand \litcomment { O{} +m }
+  {
+    \__osglecture_litlist_check:n { litcomment }
+    \__osglecture_litlist_open:
+    \item [#1] #2
+  }
+\NewDocumentCommand \litgroup { m }
+  {
+    \__osglecture_litlist_check:n { litgroup }
+    \__osglecture_litlist_close:
+    \par
+    \addvspace { \medskipamount }
+    \noindent \textbf {#1} \par
+    \nobreak
+    % \ldeen{Wie nach einer Abschnittsüberschrift: Der folgende Listenbeginn
+    %   darf die Überschrift nicht allein am Seitenende lassen.}{As after a
+    %   section heading: the following list start must not leave the heading
+    %   alone at the bottom of a page.}
+    \legacy_if_gset_true:n { @nobreak }
+  }
+
+\ExplSyntaxOff
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `osglecture-bibliography.sty'.

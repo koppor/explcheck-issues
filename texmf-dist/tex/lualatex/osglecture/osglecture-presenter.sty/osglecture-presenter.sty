@@ -1,0 +1,345 @@
+%%
+%% This is file `osglecture-presenter.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osglecture.dtx  (with options: `presenter')
+%% 
+%% ========================================================================
+%%  osglecture - profile-driven lecture documents
+%% 
+%%  (C) 2022-2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+
+\NeedsTeXFormat{LaTeX2e}[2022/06/01]
+\ProvidesExplPackage
+  {osglecture-presenter}
+  {2026-12-21}
+  {v0.7.0}
+  {Presenter page for the osglecture screen document type}
+\sys_if_engine_luatex:F
+  {
+    \msg_new:nnn { osglecture-presenter } { engine }
+      { The~presenter~page~requires~LuaLaTeX. }
+    \msg_critical:nn { osglecture-presenter } { engine }
+  }
+
+\msg_new:nnnn { osglecture-presenter } { clock-unavailable }
+  { The~presenter~clock~needs~the~PDF~management;~it~is~switched~off. }
+  { Load~the~document~with~\token_to_str:N \DocumentMetadata. }
+
+\lua_now:n
+  { osglecture_presenter = require ( "osglecture-presenter" ) }
+
+\bool_new:N \l__osglecture_presenter_current_bool
+\bool_new:N \l__osglecture_presenter_next_bool
+\bool_new:N \l__osglecture_presenter_notes_bool
+\bool_new:N \l__osglecture_presenter_clock_bool
+\tl_new:N \l__osglecture_presenter_current_label_tl
+\tl_new:N \l__osglecture_presenter_next_label_tl
+\tl_new:N \l__osglecture_presenter_font_tl
+\seq_new:N \g__osglecture_presenter_notes_seq
+\seq_new:N \g__osglecture_presenter_clock_seq
+\box_new:N \g__osglecture_presenter_slide_box
+\box_new:N \l__osglecture_presenter_current_box
+\box_new:N \l__osglecture_presenter_next_box
+\box_new:N \l__osglecture_presenter_panel_box
+\dim_new:N \l__osglecture_presenter_thumb_dim
+\int_new:N \g__osglecture_presenter_slide_int
+\int_new:N \g__osglecture_presenter_next_int
+
+\keys_define:nn { osglecture/presenter }
+  {
+    current .bool_set:N = \l__osglecture_presenter_current_bool,
+    current .default:n = true,
+    current .initial:n = true,
+    next .bool_set:N = \l__osglecture_presenter_next_bool,
+    next .default:n = true,
+    next .initial:n = true,
+    notes .bool_set:N = \l__osglecture_presenter_notes_bool,
+    notes .default:n = true,
+    notes .initial:n = true,
+    clock .bool_set:N = \l__osglecture_presenter_clock_bool,
+    clock .default:n = true,
+    clock .initial:n = false,
+    current-label .tl_set:N = \l__osglecture_presenter_current_label_tl,
+    next-label .tl_set:N = \l__osglecture_presenter_next_label_tl,
+    font .tl_set:N = \l__osglecture_presenter_font_tl,
+    font .initial:n = \normalsize,
+  }
+
+\NewDocumentCommand \OsgLecturePresenterSetup { m }
+  { \keys_set:nn { osglecture/presenter } {#1} }
+
+\ProvideDocumentCommand \Note { +m } { }
+\RenewDocumentCommand \Note { +m }
+  {
+    \seq_if_in:NnF \g__osglecture_presenter_notes_seq {#1}
+      { \seq_gput_right:Nn \g__osglecture_presenter_notes_seq {#1} }
+  }
+\hook_gput_code:nnn { env/frame/before } { osglecture-presenter }
+  { \seq_gclear:N \g__osglecture_presenter_notes_seq }
+
+\hook_gput_code:nnn { begindocument/end } { osglecture-presenter }
+  { \dim_gset:Nn \tex_pagewidth:D { 2\paperwidth } }
+
+\cs_new_protected:Npn \__osglecture_presenter_capture:
+  {
+    \vbox_gset_to_ht:Nnn \g__osglecture_presenter_slide_box { \paperheight }
+      {
+        \skip_vertical:n { 1in + \voffset }
+        \box_move_right:nn { 1in + \hoffset } { \box_use:N \ShipoutBox }
+        \tex_vss:D
+      }
+    \box_gset_wd:Nn \g__osglecture_presenter_slide_box { \paperwidth }
+    \box_gset_dp:Nn \g__osglecture_presenter_slide_box { 0pt }
+    \lua_now:e
+      {
+        osglecture_presenter.strip
+          ( \int_use:N \g__osglecture_presenter_slide_box )
+      }
+    \tex_immediate:D \saveboxresource \g__osglecture_presenter_slide_box
+    \int_gset_eq:NN \g__osglecture_presenter_slide_int
+      \lastsavedboxresourceindex
+    \lua_now:e
+      {
+        osglecture_presenter.resolve
+          (
+            \int_use:N \g__osglecture_presenter_slide_int ,
+            \dim_to_decimal_in_sp:n { \paperwidth } ,
+            \dim_to_decimal_in_sp:n { \paperheight }
+          )
+      }
+    % The last page has no successor. Its number is only known from the
+    % previous run; a wrong guess yields an empty preview, never a broken file.
+    \int_gzero:N \g__osglecture_presenter_next_int
+    \bool_lazy_and:nnT
+      { \l__osglecture_presenter_next_bool }
+      { \int_compare_p:nNn { \g_shipout_readonly_int + 1 } < { \PreviousTotalPages } }
+      {
+        \hbox_set_to_wd:Nnn \l__osglecture_presenter_next_box { \paperwidth }
+          {
+            \tex_pdfextension:D literal { q~/Fm~Do~Q }
+            \tex_hss:D
+          }
+        \box_set_ht:Nn \l__osglecture_presenter_next_box { \paperheight }
+        \tex_immediate:D \saveboxresource
+          resources { /XObject~<<~/Fm~\lua_now:n { osglecture_presenter.reserve ( ) }~0~R~>> }
+          \l__osglecture_presenter_next_box
+        \int_gset_eq:NN \g__osglecture_presenter_next_int
+          \lastsavedboxresourceindex
+      }
+  }
+\hook_gput_code:nnn { shipout/before } { osglecture-presenter }
+  { \__osglecture_presenter_capture: }
+\hook_gset_rule:nnnn { shipout/before }
+  { osglecture-presenter } { before } { tagpdf/lua }
+\hook_gput_code:nnn { enddocument/afterlastpage } { osglecture-presenter }
+  {
+    \lua_now:e
+      {
+        osglecture_presenter.finish
+          (
+            \dim_to_decimal_in_sp:n { \paperwidth } ,
+            \dim_to_decimal_in_sp:n { \paperheight }
+          )
+      }
+    \__osglecture_presenter_clock_finish:
+  }
+
+\cs_new_protected:Npn \__osglecture_presenter_thumb:Nn #1#2
+  {
+    \hbox_set:Nn #1 { \useboxresource #2 }
+    \box_resize_to_wd:Nn #1 { \l__osglecture_presenter_thumb_dim }
+    \fbox { \box_use_drop:N #1 }
+  }
+\cs_new_protected:Npn \__osglecture_presenter_caption:n #1
+  {
+    \hbox_to_wd:nn { \l__osglecture_presenter_thumb_dim + 2\fboxrule }
+      { \footnotesize #1 \tex_hfil:D }
+  }
+\cs_new_protected:Npn \__osglecture_presenter_slot:nn #1#2
+  {
+    \bool_if:nTF {#1} {#2}
+      {
+        \skip_horizontal:n { \l__osglecture_presenter_thumb_dim + 2\fboxrule }
+      }
+  }
+\cs_new_protected:Npn \__osglecture_presenter_thumbs:
+  {
+    \noindent
+    \hbox:n
+      {
+        \bool_if:NT \l__osglecture_presenter_current_bool
+          {
+            \__osglecture_presenter_caption:n
+              { \l__osglecture_presenter_current_label_tl }
+            \skip_horizontal:n { 1em }
+          }
+        \bool_if:NT \l__osglecture_presenter_next_bool
+          {
+            \__osglecture_presenter_caption:n
+              { \l__osglecture_presenter_next_label_tl }
+          }
+      }
+    \par \nointerlineskip \skip_vertical:n { 2pt }
+    \noindent
+    \hbox:n
+      {
+        \bool_if:NT \l__osglecture_presenter_current_bool
+          {
+            \__osglecture_presenter_thumb:Nn
+              \l__osglecture_presenter_current_box
+              \g__osglecture_presenter_slide_int
+            \skip_horizontal:n { 1em }
+          }
+        \int_compare:nNnT { \g__osglecture_presenter_next_int } > { 0 }
+          {
+            \__osglecture_presenter_thumb:Nn
+              \l__osglecture_presenter_next_box
+              \g__osglecture_presenter_next_int
+          }
+      }
+    \par
+  }
+\cs_new_protected:Npn \__osglecture_presenter_notes:
+  {
+    \seq_if_empty:NF \g__osglecture_presenter_notes_seq
+      {
+        \begin{list}{\textbullet}
+          {
+            \leftmargin = 1.5em \scan_stop:
+            \labelwidth = 1em \scan_stop:
+            \labelsep = .5em \scan_stop:
+            \itemsep = .5ex \scan_stop:
+            \topsep = .5ex \scan_stop:
+          }
+          \item \seq_use:Nn \g__osglecture_presenter_notes_seq { \item }
+        \end{list}
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_presenter_clock_setup:
+  {
+    \pdf_object_new:n { osglecture/presenter/clock }
+    \pdf_object_new:n { osglecture/presenter/font }
+    \pdf_object_write:nnn { osglecture/presenter/font } { dict }
+      { /Type/Font /Subtype/Type1 /BaseFont/Helvetica /Encoding/WinAnsiEncoding }
+    \pdf_object_new:n { osglecture/presenter/script }
+    \pdf_object_write:nnn { osglecture/presenter/script } { dict }
+      {
+        /S/JavaScript
+        /JS~(
+          var~osgLectureDoc~=~this;
+          function~osgLectureClock()~{
+            var~f~=~osgLectureDoc.getField("osglecture.clock");
+            if~(f)~f.value~=~util.printd("HH:MM:ss",~new~Date());
+          }
+          osgLectureClock();
+          app.setInterval("osgLectureClock()",~1000);
+        )
+      }
+    \pdfmanagement_add:nne { Catalog/Names/JavaScript } { osglecture.clock }
+      { \pdf_object_ref:n { osglecture/presenter/script } }
+    \pdfmanagement_add:nne { Catalog/AcroForm } { Fields }
+      { \pdf_object_ref:n { osglecture/presenter/clock } }
+    \pdfmanagement_add:nne { Catalog/AcroForm/DR/Font } { Helv }
+      { \pdf_object_ref:n { osglecture/presenter/font } }
+    \pdfmanagement_add:nnn { Catalog/AcroForm } { NeedAppearances } { true }
+  }
+\cs_new_protected:Npn \__osglecture_presenter_clock_widget:
+  {
+    \pdfannot_box:nnne { 7em } { 1.4em } { .4em }
+      {
+        /Subtype/Widget /F~4
+        /Parent~\pdf_object_ref:n { osglecture/presenter/clock }
+        /MK~<<~>>
+      }
+    \seq_gput_right:Ne \g__osglecture_presenter_clock_seq
+      { \pdfannot_box_ref_last: }
+  }
+\cs_new_protected:Npn \__osglecture_presenter_clock_finish:
+  {
+    \bool_if:NT \l__osglecture_presenter_clock_bool
+      {
+        \pdf_object_write:nne { osglecture/presenter/clock } { dict }
+          {
+            /FT/Tx /T~(osglecture.clock) /Ff~1 /Q~2 /V~()
+            /DA~(/Helv~14~Tf~0~g)
+            /Kids~[ \seq_use:Nn \g__osglecture_presenter_clock_seq { ~ } ]
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_presenter_panel:
+  {
+    \SuspendTagging { osglecture-presenter }
+    \vbox_set_top:Nn \l__osglecture_presenter_panel_box
+      {
+        \tex_hsize:D = \dim_eval:n { \paperwidth - 2em } \scan_stop:
+        \normalfont \l__osglecture_presenter_font_tl
+        \color { black } \raggedright
+        \fboxsep = 0pt \scan_stop:
+        \dim_set:Nn \l__osglecture_presenter_thumb_dim
+          { ( \tex_hsize:D - 1em ) / 2 - 2\fboxrule }
+        \skip_vertical:n { .5em }
+        \bool_lazy_or:nnT
+          { \l__osglecture_presenter_current_bool }
+          { \l__osglecture_presenter_next_bool }
+          { \__osglecture_presenter_thumbs: }
+        \bool_if:NT \l__osglecture_presenter_notes_bool
+          { \__osglecture_presenter_notes: }
+      }
+    \ResumeTagging { osglecture-presenter }
+    \put ( \dim_to_decimal:n { \paperwidth + 1em } , 0 )
+      { \box_use_drop:N \l__osglecture_presenter_panel_box }
+    \bool_if:NT \l__osglecture_presenter_clock_bool
+      {
+        \put
+          (
+            \dim_to_decimal:n { 2\paperwidth - 8em } ,
+            \dim_to_decimal:n { 1em - \paperheight }
+          )
+          { \__osglecture_presenter_clock_widget: }
+      }
+  }
+\hook_gput_code:nnn { shipout/foreground } { osglecture-presenter }
+  { \__osglecture_presenter_panel: }
+
+\hook_gput_code:nnn { begindocument } { osglecture-presenter }
+  {
+    \tl_if_empty:NT \l__osglecture_presenter_current_label_tl
+      {
+        \str_if_eq:eeTF { \tl_use:c { olsTargetLanguage } } { de }
+          { \tl_set:Nn \l__osglecture_presenter_current_label_tl { Aktuell } }
+          { \tl_set:Nn \l__osglecture_presenter_current_label_tl { Current } }
+      }
+    \tl_if_empty:NT \l__osglecture_presenter_next_label_tl
+      {
+        \str_if_eq:eeTF { \tl_use:c { olsTargetLanguage } } { de }
+          { \tl_set:Nn \l__osglecture_presenter_next_label_tl { Als~N\"achstes } }
+          { \tl_set:Nn \l__osglecture_presenter_next_label_tl { Next } }
+      }
+    \bool_if:NT \l__osglecture_presenter_clock_bool
+      {
+        \bool_lazy_and:nnTF
+          { \cs_if_exist_p:N \pdfmanagement_if_active_p: }
+          { \pdfmanagement_if_active_p: }
+          { \__osglecture_presenter_clock_setup: }
+          {
+            \msg_warning:nn { osglecture-presenter } { clock-unavailable }
+            \bool_set_false:N \l__osglecture_presenter_clock_bool
+          }
+      }
+  }
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `osglecture-presenter.sty'.

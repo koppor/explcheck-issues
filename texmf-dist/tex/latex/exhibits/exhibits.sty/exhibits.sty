@@ -1,0 +1,401 @@
+%%
+%% exhibits.sty
+%% Exhibits numbered in the order a text first names them.
+%%
+%% Copyright 2026 Frontier
+%%
+%% This work may be distributed and/or modified under the
+%% conditions of the LaTeX Project Public License, either version 1.3c
+%% of this license or (at your option) any later version.
+%% The latest version of this license is in
+%%   https://www.latex-project.org/lppl.txt
+%% and version 1.3c or later is part of all distributions of LaTeX
+%% version 2008 or later.
+%%
+%% This work has the LPPL maintenance status `maintained'.
+%% The Current Maintainer of this work is Frontier <hello@frontierresearch.co>.
+%%
+%% This work consists of the files README.md, exhibits.sty, exhibits.tex,
+%% exhibits-letter.tex and the derived files exhibits.pdf and exhibits-letter.pdf.
+%%
+\NeedsTeXFormat{LaTeX2e}[2021-06-01]
+\RequirePackage{expl3}
+\ProvidesExplPackage {exhibits} {2026-12-28} {1.1}
+  {Exhibits numbered in the order a text first names them}
+
+% ---------------------------------------------------------------- options
+\tl_new:N   \l__exhibits_name_tl
+\tl_new:N   \l__exhibits_plural_tl
+\tl_new:N   \l__exhibits_title_tl
+\tl_new:N   \l__exhibits_sep_tl
+\tl_new:N   \l__exhibits_last_sep_tl
+\tl_new:N   \l__exhibits_locator_sep_tl
+\cs_new:Npn \__exhibits_format:n #1 { \int_to_arabic:n {#1} }
+
+\keys_define:nn { exhibits }
+  {
+    name          .tl_set:N  = \l__exhibits_name_tl ,
+    name          .initial:n = Exhibit ,
+    plural        .tl_set:N  = \l__exhibits_plural_tl ,
+    plural        .initial:n = Exhibits ,
+    title         .tl_set:N  = \l__exhibits_title_tl ,
+    title         .initial:n = List~of~exhibits ,
+    separator      .tl_set:N  = \l__exhibits_sep_tl ,
+    separator      .initial:n = { ,~ } ,
+    last-separator .tl_set:N  = \l__exhibits_last_sep_tl ,
+    last-separator .initial:n = { ~and~ } ,
+    locator-separator .tl_set:N  = \l__exhibits_locator_sep_tl ,
+    locator-separator .initial:n = { ,~ } ,
+    numbering     .choice: ,
+    numbering / arabic .code:n = \cs_set:Npn \__exhibits_format:n ##1 { \int_to_arabic:n {##1} } ,
+    numbering / Alph   .code:n = \cs_set:Npn \__exhibits_format:n ##1 { \int_to_Alph:n {##1} } ,
+    numbering / alph   .code:n = \cs_set:Npn \__exhibits_format:n ##1 { \int_to_alph:n {##1} } ,
+    numbering / Roman  .code:n = \cs_set:Npn \__exhibits_format:n ##1 { \int_to_Roman:n {##1} } ,
+    numbering / roman  .code:n = \cs_set:Npn \__exhibits_format:n ##1 { \int_to_roman:n {##1} } ,
+    link          .bool_set:N = \l__exhibits_link_bool ,
+    link          .initial:n  = true ,
+    link          .default:n  = true ,
+  }
+\cs_if_exist:NTF \ProcessKeyOptions
+  { \ProcessKeyOptions [ exhibits ] }
+  {
+    \RequirePackage { l3keys2e }
+    \ProcessKeysOptions { exhibits }
+  }
+\NewDocumentCommand \exhibitsetup { m } { \keys_set:nn { exhibits } {#1} }
+
+% --------------------------------------------------------------- messages
+\msg_new:nnn { exhibits } { undeclared }
+  { Exhibit~'#1'~is~not~declared~\msg_line_context:.~Declare~it~with~\token_to_str:N \newexhibit. }
+\msg_new:nnn { exhibits } { declared-twice }
+  { Exhibit~'#1'~is~already~declared;~the~new~description~\msg_line_context: \c_space_tl is~used. }
+\msg_new:nnn { exhibits } { never-named }
+  { Exhibit~'#1'~is~never~named~in~the~text.~It~is~numbered~after~the~others. }
+\msg_new:nnn { exhibits } { rerun }
+  { Exhibit~numbers~may~have~changed.~Run~LaTeX~again. }
+
+% ------------------------------------------------------------------ state
+\seq_new:N  \g__exhibits_declared_seq  % every key, as declared
+\prop_new:N \g__exhibits_text_prop     % key -> description
+\seq_new:N  \g__exhibits_named_seq     % keys in the order this run names them
+\seq_new:N  \g__exhibits_before_seq    % the same, as the run before left it
+\prop_new:N \g__exhibits_number_prop   % key -> number
+\prop_new:N \g__exhibits_target_prop   % key -> what a link opens: divider or list
+\bool_new:N \g__exhibits_quiet_bool    % true in a table of contents: read, never counted
+\seq_new:N  \l__exhibits_all_seq
+\seq_new:N  \l__exhibits_out_seq
+\tl_new:N   \l__exhibits_tmp_tl
+\tl_new:N   \l__exhibits_kind_tl
+\int_new:N  \l__exhibits_tmp_int
+
+% A section title that names an exhibit is set twice, first in the table of contents. That one must not count.
+\AddToHook { cmd/@starttoc/before } { \bool_gset_true:N  \g__exhibits_quiet_bool }
+\AddToHook { cmd/@starttoc/after }  { \bool_gset_false:N \g__exhibits_quiet_bool }
+
+% --------------------------------------------------------- what is written
+\cs_new_protected:Npn \exhibits@order #1
+  {
+    \seq_gset_from_clist:Ne \g__exhibits_before_seq { \tl_to_str:n {#1} }
+    \int_zero:N \l__exhibits_tmp_int
+    \seq_map_inline:Nn \g__exhibits_before_seq
+      {
+        \int_incr:N \l__exhibits_tmp_int
+        \prop_gput:NnV \g__exhibits_number_prop {##1} \l__exhibits_tmp_int
+      }
+  }
+\cs_new_protected:Npn \exhibits@target #1#2
+  {
+    \str_if_eq:nnTF {#2} { divider }
+      { \prop_gput:Nen \g__exhibits_target_prop { \tl_to_str:n {#1} } {#2} }
+      { \prop_gput_if_new:Nen \g__exhibits_target_prop { \tl_to_str:n {#1} } {#2} }
+  }
+\cs_generate_variant:Nn \prop_gput:Nnn { Nen , Nne }
+\cs_generate_variant:Nn \prop_gput_if_new:Nnn { Nen }
+\cs_generate_variant:Nn \seq_gset_from_clist:Nn { Ne }
+\cs_new_protected:Npn \__exhibits_write_target:nn #1#2
+  {
+    \legacy_if:nT { @filesw }
+      { \iow_now:Nx \@auxout { \token_to_str:N \exhibits@target { \tl_to_str:n {#1} } {#2} } }
+  }
+\AtBeginDocument
+  {
+    \legacy_if:nT { @filesw }
+      {
+        \iow_now:Nx \@auxout { \token_to_str:N \providecommand \token_to_str:N \exhibits@order [1] { } }
+        \iow_now:Nx \@auxout { \token_to_str:N \providecommand \token_to_str:N \exhibits@target [2] { } }
+      }
+  }
+\AtEndDocument
+  {
+    \seq_map_inline:Nn \g__exhibits_declared_seq
+      { \seq_if_in:NnF \g__exhibits_named_seq {#1} { \msg_warning:nnn { exhibits } { never-named } {#1} } }
+    \__exhibits_all:N \g__exhibits_named_seq
+    \legacy_if:nT { @filesw }
+      { \iow_now:Nx \@auxout { \token_to_str:N \exhibits@order { \seq_use:Nn \l__exhibits_all_seq { , } } } }
+    \str_if_eq:eeF
+      { \seq_use:Nn \l__exhibits_all_seq { , } }
+      { \seq_use:Nn \g__exhibits_before_seq { , } }
+      { \msg_warning:nn { exhibits } { rerun } }
+  }
+
+% The keys of #1, then the declared ones it lacks.
+\cs_new_protected:Npn \__exhibits_all:N #1
+  {
+    \seq_set_eq:NN \l__exhibits_all_seq #1
+    \seq_map_inline:Nn \g__exhibits_declared_seq
+      { \seq_if_in:NnF \l__exhibits_all_seq {##1} { \seq_put_right:Nn \l__exhibits_all_seq {##1} } }
+  }
+
+% ---------------------------------------------------------------- declare
+\NewDocumentCommand \newexhibit { m +m }
+  { \exp_args:Ne \__exhibits_new:nn { \tl_trim_spaces:e { \tl_to_str:n {#1} } } {#2} }
+\cs_generate_variant:Nn \tl_trim_spaces:n { e }
+\cs_new_protected:Npn \__exhibits_new:nn #1#2
+  {
+    \seq_if_in:NnTF \g__exhibits_declared_seq {#1}
+      { \msg_warning:nnn { exhibits } { declared-twice } {#1} }
+      { \seq_gput_right:Nn \g__exhibits_declared_seq {#1} }
+    \prop_gput:Nnn \g__exhibits_text_prop {#1} {#2}
+  }
+
+% ------------------------------------------------------------------- name
+% Counts a key as named, and gives it the next number if this is the first time.
+\cs_new_protected:Npn \__exhibits_count:n #1
+  {
+    \seq_if_in:NnTF \g__exhibits_declared_seq {#1}
+      {
+        \bool_if:NF \g__exhibits_quiet_bool
+          {
+            \seq_if_in:NnF \g__exhibits_named_seq {#1}
+              {
+                \seq_gput_right:Nn \g__exhibits_named_seq {#1}
+                \prop_gput:Nne \g__exhibits_number_prop {#1} { \seq_count:N \g__exhibits_named_seq }
+              }
+          }
+      }
+      { \msg_warning:nnn { exhibits } { undeclared } {#1} }
+  }
+
+% Expandable: the number as it is printed, ?? before it is known.
+\cs_new:Npn \__exhibits_number:n #1
+  {
+    \prop_if_in:NnTF \g__exhibits_number_prop {#1}
+      { \exp_args:Ne \__exhibits_format:n { \prop_item:Nn \g__exhibits_number_prop {#1} } }
+      { ?? }
+  }
+\cs_new:Npn \__exhibits_number_of:n #1 { \exp_args:Ne \__exhibits_number:n { \tl_trim_spaces:e { \tl_to_str:n {#1} } } }
+\NewExpandableDocumentCommand \exhibitnumber { m } { \__exhibits_number_of:n {#1} }
+
+\cs_new_protected:Npn \__exhibits_link:nn #1#2
+  {
+    \bool_lazy_all:nTF
+      {
+        { \l__exhibits_link_bool }
+        { \cs_if_exist_p:N \hyperlink }
+        { \prop_if_in_p:Nn \g__exhibits_target_prop {#1} }
+      }
+      { \hyperlink { exhibits. \prop_item:Nn \g__exhibits_target_prop {#1} .#1 } {#2} }
+      {#2}
+  }
+
+% \exhibit{key}, \exhibit[p.~4]{key}, \exhibit*{key} for the number alone
+\NewDocumentCommand \exhibit { s O{} m }
+  { \exp_args:Ne \__exhibits_exhibit:nnn { \tl_trim_spaces:e { \tl_to_str:n {#3} } } {#1} {#2} }
+\cs_new_protected:Npn \__exhibits_exhibit:nnn #1#2#3
+  {
+    \mode_leave_vertical:
+    \__exhibits_count:n {#1}
+    \__exhibits_link:nn {#1}
+      { \IfBooleanF {#2} { \l__exhibits_name_tl \nobreakspace } \__exhibits_number:n {#1} }
+    \tl_if_blank:nF {#3} { \l__exhibits_locator_sep_tl #3 }
+  }
+
+% \exhibits{a,b,c}: counted in the order given, printed in the order of the numbers
+\NewDocumentCommand \exhibits { s m } { \__exhibits_several:nn {#1} {#2} }
+\cs_new_protected:Npn \__exhibits_several:nn #1#2
+  {
+    \mode_leave_vertical:
+    \seq_set_from_clist:Ne \l__exhibits_out_seq { \tl_to_str:n {#2} }
+    \seq_map_inline:Nn \l__exhibits_out_seq { \__exhibits_count:n {##1} }
+    \seq_sort:Nn \l__exhibits_out_seq
+      {
+        \int_compare:nNnTF { \__exhibits_rank:n {##1} } > { \__exhibits_rank:n {##2} }
+          { \sort_return_swapped: }
+          { \sort_return_same: }
+      }
+    \IfBooleanF {#1}
+      {
+        \int_compare:nNnTF { \seq_count:N \l__exhibits_out_seq } > { 1 }
+          { \l__exhibits_plural_tl } { \l__exhibits_name_tl }
+        \nobreakspace
+      }
+    \int_zero:N \l__exhibits_tmp_int
+    \seq_map_inline:Nn \l__exhibits_out_seq
+      {
+        \int_incr:N \l__exhibits_tmp_int
+        \int_compare:nNnT \l__exhibits_tmp_int > { 1 }
+          {
+            \int_compare:nNnTF \l__exhibits_tmp_int = { \seq_count:N \l__exhibits_out_seq }
+              { \l__exhibits_last_sep_tl } { \l__exhibits_sep_tl }
+          }
+        \__exhibits_link:nn {##1} { \__exhibits_number:n {##1} }
+      }
+  }
+\cs_generate_variant:Nn \seq_set_from_clist:Nn { Ne }
+\cs_new:Npn \__exhibits_rank:n #1
+  { \prop_if_in:NnTF \g__exhibits_number_prop {#1} { \prop_item:Nn \g__exhibits_number_prop {#1} } { \c_max_int } }
+
+% ------------------------------------------------------------------- list
+% The order to list in: the run before saw the whole text; on a first run, what was named so far.
+\cs_new_protected:Npn \__exhibits_listed:
+  {
+    \seq_if_empty:NTF \g__exhibits_before_seq
+      { \__exhibits_all:N \g__exhibits_named_seq }
+      { \__exhibits_all:N \g__exhibits_before_seq }
+    \seq_set_filter:NNn \l__exhibits_all_seq \l__exhibits_all_seq
+      { \prop_if_in_p:Nn \g__exhibits_text_prop {##1} }
+  }
+
+% \foreachexhibit{... #1 number, #2 description, #3 key ...}, also inside a table
+\NewDocumentCommand \foreachexhibit { +m }
+  {
+    \__exhibits_listed:
+    \cs_gset:Npn \__exhibits_user:nnn ##1##2##3 {#1}
+    \tl_gclear:N \g__exhibits_rows_tl
+    \int_zero:N \l__exhibits_tmp_int
+    \seq_map_inline:Nn \l__exhibits_all_seq
+      {
+        \int_incr:N \l__exhibits_tmp_int
+        \tl_gput_right:Ne \g__exhibits_rows_tl
+          {
+            \exp_not:N \__exhibits_user:nnn
+              { \exp_args:NV \__exhibits_format:n \l__exhibits_tmp_int }
+              { \exp_not:N \__exhibits_anchor:n {##1} \prop_item:Nn \g__exhibits_text_prop {##1} }
+              {##1}
+          }
+      }
+    \tl_use:N \g__exhibits_rows_tl
+  }
+\tl_new:N \g__exhibits_rows_tl
+\seq_new:N \g__exhibits_anchored_seq % keys whose place in the list a link can open
+\cs_new:Npn \__exhibits_user:nnn #1#2#3 { }
+\cs_generate_variant:Nn \tl_gput_right:Nn { Ne }
+
+\cs_new_protected:Npn \__exhibits_anchor:n #1
+  {
+    \seq_if_in:NnF \g__exhibits_anchored_seq {#1}
+      {
+        \seq_gput_right:Nn \g__exhibits_anchored_seq {#1}
+        \cs_if_exist:NT \hypertarget
+          { \mode_leave_vertical: \raisebox { \baselineskip } [ 0pt ] [ 0pt ] { \hypertarget { exhibits.list.#1 } { } } }
+        \__exhibits_write_target:nn {#1} { list }
+      }
+  }
+
+\NewDocumentCommand \listofexhibits { s }
+  {
+    \IfBooleanF {#1} { \section * { \l__exhibits_title_tl } }
+    \begin { list } { }
+      {
+        \settowidth \labelwidth { \bfseries \l__exhibits_name_tl \nobreakspace 00 }
+        \setlength \labelsep { 1em }
+        \setlength \leftmargin { \dimexpr \labelwidth + \labelsep \relax }
+        \cs_set_eq:NN \makelabel \__exhibits_label:n
+      }
+      \foreachexhibit { \item [ \l__exhibits_name_tl \nobreakspace ##1 ] ##2 }
+    \end { list }
+  }
+\cs_new_protected:Npn \__exhibits_label:n #1 { \bfseries #1 \hfil }
+
+% ---------------------------------------------------------------- divider
+\NewDocumentCommand \exhibitdivider { m }
+  { \exp_args:Ne \__exhibits_divider:n { \tl_trim_spaces:e { \tl_to_str:n {#1} } } }
+\cs_new_protected:Npn \__exhibits_divider:n #1
+  {
+    \clearpage
+    \thispagestyle { empty }
+    \seq_if_in:NnF \g__exhibits_declared_seq {#1} { \msg_warning:nnn { exhibits } { undeclared } {#1} }
+    \cs_if_exist:NT \hypertarget
+      {
+        \hypertarget { exhibits.divider.#1 } { }
+        \cs_if_exist:NT \pdfbookmark
+          { \pdfbookmark [1] { \l__exhibits_name_tl \c_space_tl \__exhibits_number:n {#1} } { exhibits.bookmark.#1 } }
+      }
+    \__exhibits_write_target:nn {#1} { divider }
+    \null \vfill
+    \begin { center }
+      { \Huge \bfseries \l__exhibits_name_tl \nobreakspace \__exhibits_number:n {#1} \par }
+      \vspace { 2em }
+      { \Large \prop_item:Nn \g__exhibits_text_prop {#1} \par }
+    \end { center }
+    \vfill \vfill
+    \clearpage
+  }
+
+% -------------------------------------------------------------- bookmarks
+% A PDF string may only expand tokens. Sort numeric ranks before formatting
+% them, without counting the heading or changing the package state.
+\NewExpandableDocumentCommand \exhibits@bookmarks { s m }
+  {
+    \IfBooleanF {#1}
+      {
+        \int_compare:nNnTF { \clist_count:n {#2} } > { 1 }
+          { \l__exhibits_plural_tl } { \l__exhibits_name_tl }
+        \c_space_tl
+      }
+    \exp_args:Ne \__exhibits_pdf_sort:n { \tl_to_str:n {#2} }
+  }
+\cs_new:Npn \__exhibits_pdf_sort:n #1
+  {
+    \exp_args:Ne \__exhibits_pdf_collect:nn
+      { \clist_map_function:nN {#1} \__exhibits_pdf_rank:n } { }
+  }
+\cs_new:Npn \__exhibits_pdf_rank:n #1
+  { \int_eval:n { \__exhibits_rank:n {#1} } , }
+% A trailing comma lets the delimited arguments keep multi-digit numbers.
+\cs_new:Npn \__exhibits_pdf_collect:nn #1#2
+  {
+    \tl_if_empty:nTF {#1}
+      { \tl_if_empty:nF {#2} { \__exhibits_pdf_print:w #2 \q_stop } }
+      { \__exhibits_pdf_next:w #1 \q_stop {#2} }
+  }
+\cs_new:Npn \__exhibits_pdf_next:w #1,#2 \q_stop #3
+  {
+    \exp_args:Nee \__exhibits_pdf_collect:nn {#2}
+      { \__exhibits_pdf_insert:w #1,#3 0, }
+  }
+\cs_new:Npn \__exhibits_pdf_insert:w #1,#2,
+  {
+    \int_compare:nNnTF {#2} = {0}
+      { #1, }
+      {
+        \int_compare:nNnTF {#1} > {#2}
+          { #2, \__exhibits_pdf_insert:w #1, }
+          { #1, \__exhibits_pdf_rest:w #2, }
+      }
+  }
+\cs_new:Npn \__exhibits_pdf_rest:w #1,0, { #1, }
+\cs_new:Npn \__exhibits_pdf_print:w #1,#2 \q_stop
+  {
+    \int_compare:nNnTF {#1} = { \c_max_int }
+      { ?? } { \__exhibits_format:n {#1} }
+    \tl_if_empty:nF {#2}
+      {
+        \int_compare:nNnTF { \clist_count:n {#2} } = { 1 }
+          { \l__exhibits_last_sep_tl } { \l__exhibits_sep_tl }
+        \__exhibits_pdf_print:w #2 \q_stop
+      }
+  }
+\NewExpandableDocumentCommand \exhibits@bookmark { s O{} m }
+  { \IfBooleanF {#1} { \l__exhibits_name_tl \c_space_tl } \__exhibits_number_of:n {#3} \tl_if_blank:nF {#2} { ,~#2 } }
+\AtBeginDocument
+  {
+    \cs_if_exist:NT \pdfstringdefDisableCommands
+      {
+        \pdfstringdefDisableCommands
+          {
+            \cs_set_eq:NN \exhibit \exhibits@bookmark
+            \cs_set_eq:NN \exhibits \exhibits@bookmarks
+          }
+      }
+  }

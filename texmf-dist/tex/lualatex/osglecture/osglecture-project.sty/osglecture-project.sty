@@ -1,0 +1,525 @@
+%%
+%% This is file `osglecture-project.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osglecture.dtx  (with options: `project')
+%% 
+%% ========================================================================
+%%  osglecture - profile-driven lecture documents
+%% 
+%%  (C) 2022-2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+
+\NeedsTeXFormat{LaTeX2e}[2022/06/01]
+\ProvidesExplPackage
+  {osglecture-project}
+  {2026-12-21}
+  {v0.7.0}
+  {Deferred project configuration for osglecture}
+
+\ExplSyntaxOn
+
+\clist_new:N \g__osglecture_metadata_fields_clist
+\seq_new:N \g__osglecture_metadata_pending_seq
+\int_new:N \g__osglecture_configuration_priority_int
+\bool_new:N \g__osglecture_configuration_enforced_bool
+\tl_new:N \g__osglecture_project_class_options_tl
+\tl_new:N \g__osglecture_project_mode_setup_file_tl
+\bool_new:N \g__osglecture_bibliography_bool
+\clist_new:N \g__osglecture_bibliography_resources_clist
+\tl_new:N \g__osglecture_bibliography_style_tl
+\tl_gset:Nn \g__osglecture_bibliography_style_tl { alphabetic }
+\tl_new:N \g__osglecture_bibliography_options_tl
+\tl_new:N \g__osglecture_bibliography_series_target_tl
+\prop_new:N \g__osglecture_project_policy_prop
+\prop_new:N \g__osglecture_project_policy_priority_prop
+\prop_new:N \g__osglecture_project_policy_enforced_prop
+\prop_new:N \g__osglecture_project_target_profile_prop
+\prop_new:N \g__osglecture_project_target_filecolor_prop
+\prop_new:N \g__osglecture_setup_class_prop
+\prop_new:N \g__osglecture_setup_class_mode_prop
+\prop_new:N \g__osglecture_setup_mode_prop
+\seq_new:N \g__osglecture_project_preamble_seq
+\tl_new:N \l__osglecture_project_target_tl
+\tl_new:N \l__osglecture_preamble_class_tl
+\tl_new:N \l__osglecture_preamble_current_class_tl
+\bool_new:N \l__osglecture_preamble_include_bool
+\msg_new:nnnn {osglecture-project}{enforced-conflict}
+  { Configuration~'#1'~is~enforced~as~'#2';~cannot~set~'#3'. }
+  { Change~the~project~enforcement~instead~of~overriding~it~locally. }
+\msg_new:nnnn {osglecture-project}{preamble-not-found}
+  { Preamble~fragment~'#1'~was~not~found. }
+  { Put~'#1.tex'~in~the~shared~TeX~directory~or~install~
+    'osglecture-preamble-#1.tex'~in~a~TeX~tree. }
+\msg_new:nnnn {osglecture-project}{invalid-setup-key}
+  { Unknown~osglecture~setup~key~'#1'. }
+  { Use~an~explicit~'class/<name>'~or~'mode/<name>'~key. }
+\msg_new:nnnn {osglecture-project}{preamble-star-condition}
+  {
+    \string\IncludeOsgLecturePreamble*~loads~'#1'~immediately~and~cannot~
+    evaluate~a~mode~or~class~condition~at~that~point.
+  }
+  {
+    Drop~the~condition,~or~drop~the~star~to~defer~the~fragment~until~after~
+    the~base~class,~mode~graph,~and~adapter~are~known.
+  }
+\msg_new:nnnn {osglecture-project}{unknown-setup-class}
+  { Unknown~base~class~'#1'~in~osglecture~setup. }
+  { Load~or~declare~a~document~profile~for~that~class~before~using~its~setup. }
+\cs_new_protected:Npn \__osglecture_metadata_receiver:nnnnn #1#2#3#4#5
+  {
+    \seq_gput_right:Nx \g__osglecture_metadata_pending_seq
+      {
+        \exp_not:N \__osglecture_metadata_record:nnnnn
+        {\exp_not:n{#1}}{\exp_not:n{#2}}{\exp_not:n{#3}}{\exp_not:n{#4}}
+        {#5}
+      }
+  }
+
+\cs_new_eq:NN \__osglecture_project_real_RequirePackage \RequirePackage
+\cs_new_protected:Npn \__osglecture_project_package_record:nn #1#2
+  { \__osglecture_project_real_RequirePackage [#1] {#2} }
+\NewDocumentCommand \__osglecture_project_proxy_RequirePackage { O{} m }
+  {
+    \seq_gput_right:Nx \g__osglecture_metadata_pending_seq
+      {
+        \exp_not:N \__osglecture_project_package_record:nn
+          {\exp_not:n{#1}} {\exp_not:n{#2}}
+      }
+  }
+\cs_new_protected:Npn \osglecture_project_intercept_package_commands:
+  {
+    \cs_set_eq:NN \RequirePackage \__osglecture_project_proxy_RequirePackage
+    \cs_set_eq:NN \usepackage \__osglecture_project_proxy_RequirePackage
+  }
+\cs_new_protected:Npn \osglecture_project_restore_package_commands:
+  {
+    \cs_set_eq:NN \RequirePackage \__osglecture_project_real_RequirePackage
+    \cs_set_eq:NN \usepackage \__osglecture_project_real_RequirePackage
+  }
+
+\int_gset:Nn \g__osglecture_configuration_priority_int {20}
+\bool_gset_false:N \g__osglecture_configuration_enforced_bool
+
+\cs_new_protected:Npn \__osglecture_policy_set:nn #1#2
+  {
+    \prop_get:NnNTF \g__osglecture_project_policy_priority_prop {#1} \l_tmpa_tl
+      {
+        \prop_get:NnN \g__osglecture_project_policy_prop {#1} \l_tmpb_tl
+        \prop_get:NnN \g__osglecture_project_policy_enforced_prop {#1} \l_tmpc_tl
+        \int_compare:nNnTF {\g__osglecture_configuration_priority_int} < {\l_tmpa_tl}
+          {
+            \str_if_eq:VnT \l_tmpc_tl {true}
+              { \str_if_eq:VnF \l_tmpb_tl {#2}
+                  { \msg_fatal:nnxxx {osglecture-project}{enforced-conflict}
+                      {#1}{\l_tmpb_tl}{#2} } }
+          }
+          { \__osglecture_policy_store:nn {#1}{#2} }
+      }
+      { \__osglecture_policy_store:nn {#1}{#2} }
+  }
+\cs_new_protected:Npn \__osglecture_policy_store:nn #1#2
+  {
+    \prop_gput:Nnn \g__osglecture_project_policy_prop {#1}{#2}
+    \prop_gput:Nnx \g__osglecture_project_policy_priority_prop {#1}
+      {\int_use:N \g__osglecture_configuration_priority_int}
+    \prop_gput:Nnx \g__osglecture_project_policy_enforced_prop {#1}
+      {\bool_if:NTF \g__osglecture_configuration_enforced_bool {true}{false}}
+  }
+
+\tl_new:N \g__osglecture_language_setup_tl
+\bool_new:N \g__osglecture_language_target_explicit_bool
+\bool_new:N \g__osglecture_language_configured_bool
+\cs_generate_variant:Nn \clist_count:n { V }
+\cs_new_protected:Npn \__osglecture_language_setup_append:nn #1#2
+  {
+    \tl_if_empty:NF \g__osglecture_language_setup_tl
+      { \tl_gput_right:Nn \g__osglecture_language_setup_tl {,} }
+    \tl_gput_right:Nn \g__osglecture_language_setup_tl {#1={#2}}
+  }
+\keys_define:nn { osglecture/project/languages }
+  {
+    selectable .code:n =
+      {
+        \OsgLectureBuildLoadedTF
+          { \msg_warning:nn {osglecture}{selectable-from-manifest} }
+          { \__osglecture_language_setup_append:nn {languages}{#1} }
+      },
+    targetlang .code:n =
+      {
+        \bool_gset_true:N \g__osglecture_language_target_explicit_bool
+        \__osglecture_language_setup_append:nn {targetlang}{#1}
+      },
+    prefix .code:n =
+      { \__osglecture_language_setup_append:nn {prefix}{#1} },
+    auto .code:n =
+      { \__osglecture_language_setup_append:nn {auto}{#1} },
+    trim .code:n =
+      { \__osglecture_language_setup_append:nn {trim}{#1} },
+    map .code:n =
+      { \__osglecture_language_setup_append:nn {map}{#1} },
+    load~babel .code:n =
+      { \__osglecture_language_setup_append:nn {load~babel}{#1} },
+    load~polyglossia .code:n =
+      { \__osglecture_language_setup_append:nn {load~polyglossia}{#1} },
+    unified~shorthands .code:n =
+      { \__osglecture_language_setup_append:nn {unified~shorthands}{#1} },
+  }
+
+\keys_define:nn { osglecture/project/bibliography }
+  {
+    resources .clist_gset:N = \g__osglecture_bibliography_resources_clist,
+    style .tl_gset:N = \g__osglecture_bibliography_style_tl,
+    options .tl_gset:N = \g__osglecture_bibliography_options_tl,
+    series-target .tl_gset:N = \g__osglecture_bibliography_series_target_tl,
+  }
+
+\keys_define:nn { osglecture/project }
+  {
+    class-options .tl_gset:N = \g__osglecture_project_class_options_tl,
+    mode-setup-file .tl_gset:N = \g__osglecture_project_mode_setup_file_tl,
+    bibliography .code:n =
+      {
+        \bool_gset_true:N \g__osglecture_bibliography_bool
+        \keys_set:nn { osglecture/project/bibliography } {#1}
+      },
+    presentation-profile .code:n =
+      { \__osglecture_policy_set:nn {presentation-profile}{#1} },
+    longform-profile .code:n =
+      { \__osglecture_policy_set:nn {longform-profile}{#1} },
+    identity-profile .code:n =
+      { \__osglecture_policy_set:nn {identity-profile}{#1} },
+    theme .code:n = { \__osglecture_policy_set:nn {theme}{#1} },
+    numbering .code:n = { \__osglecture_policy_set:nn {numbering}{#1} },
+    references .code:n = { \__osglecture_policy_set:nn {references}{#1} },
+    languages .code:n =
+      {
+        \tl_gclear:N \g__osglecture_language_setup_tl
+        \bool_gset_false:N \g__osglecture_language_target_explicit_bool
+        \tl_set:Nn \l_tmpb_tl {#1}
+        \OsgLectureBuildLoadedTF
+          {
+            \tl_set:Ne \l_tmpa_tl
+              {\OsgLectureBuildValue{selectable-languages}}
+            \tl_if_empty:NF \l_tmpa_tl
+              {
+                \__osglecture_language_setup_append:nn
+                  {languages}{\l_tmpa_tl}
+                \tl_put_left:Nx \l_tmpb_tl
+                  { selectable = { \l_tmpa_tl } , }
+              }
+          }
+          { }
+        \keys_set:nn { osglecture/project/languages } {#1}
+        \bool_if:NF \g__osglecture_language_target_explicit_bool
+          {
+            \__osglecture_language_setup_append:nn
+              {targetlang}{\l__osglecture_language_tl}
+          }
+        \exp_args:NnV \__osglecture_policy_set:nn {languages} \l_tmpb_tl
+        \bool_gset_true:N \g__osglecture_language_configured_bool
+        \tl_set:Nx \l_tmpa_tl
+          {
+            \exp_not:N \RequirePackage
+              [ \g__osglecture_language_setup_tl ] {langselect}
+          }
+        \l_tmpa_tl
+      },
+  }
+
+\cs_new_protected:Npn \__osglecture_language_autoconfigure:
+  {
+    \OsgLectureBuildLoadedTF
+      {
+        \bool_if:NF \g__osglecture_language_configured_bool
+          {
+            \tl_set:Ne \l_tmpa_tl
+              {\OsgLectureBuildValue{selectable-languages}}
+            \int_compare:nNnT { \clist_count:V \l_tmpa_tl } > { 1 }
+              { \keys_set:nn { osglecture/project } { languages = {} } }
+          }
+      }
+      { }
+  }
+
+\NewDocumentCommand \LectureProjectSetup { m }
+  { \keys_set:nn { osglecture/project } {#1} }
+
+\cs_new_protected:Npn \__osglecture_setup_append:Nnn #1#2#3
+  {
+    \prop_get:NnNTF #1 {#2} \l_tmpa_tl
+      { \prop_gput:Nnx #1 {#2} { \exp_not:V \l_tmpa_tl , \exp_not:n {#3} } }
+      { \prop_gput:Nnn #1 {#2} {#3} }
+  }
+
+\cs_new_protected:Npn \__osglecture_setup_store:nn #1#2
+  {
+    \regex_extract_once:nnNTF
+      { \A (class|mode) / ([^/]+) \Z } {#1} \l_tmpa_seq
+      {
+        \tl_set:Ne \l_tmpa_tl { \seq_item:Nn \l_tmpa_seq {2} }
+        \tl_set:Ne \l_tmpb_tl { \seq_item:Nn \l_tmpa_seq {3} }
+        \str_case:Vn \l_tmpa_tl
+          {
+            {class}
+              {
+                \bool_lazy_and:nnTF
+                  { \str_if_eq_p:ee { \tl_range:Nnn \l_tmpb_tl {1} {1} } { < } }
+                  { \str_if_eq_p:ee { \tl_range:Nnn \l_tmpb_tl {-1} {-1} } { > } }
+                  {
+                    \tl_set:Ne \l_tmpc_tl { \tl_range:Nnn \l_tmpb_tl {2} {-2} }
+                    \exp_args:NNV \__osglecture_setup_append:Nnn
+                      \g__osglecture_setup_class_mode_prop \l_tmpc_tl {#2}
+                  }
+                  {
+                    \exp_args:NV \OsgLectureProfileClassKnownTF \l_tmpb_tl
+                      { \exp_args:NNV \__osglecture_setup_append:Nnn
+                          \g__osglecture_setup_class_prop \l_tmpb_tl {#2} }
+                      { \msg_error:nnV {osglecture-project}{unknown-setup-class}
+                          \l_tmpb_tl }
+                  }
+              }
+            {mode}
+              { \exp_args:NNV \__osglecture_setup_append:Nnn
+                  \g__osglecture_setup_mode_prop \l_tmpb_tl {#2} }
+          }
+      }
+      { \msg_error:nnn {osglecture-project}{invalid-setup-key}{#1} }
+  }
+
+\cs_new_protected:Npn \__osglecture_setup_missing_value:n #1
+  { \msg_error:nnn {osglecture-project}{invalid-setup-key}{#1} }
+
+\NewDocumentCommand \OsgLectureSetup { m }
+  {
+    \keyval_parse:NNn
+      \__osglecture_setup_missing_value:n
+      \__osglecture_setup_store:nn
+      {#1}
+  }
+
+\NewExpandableDocumentCommand \OsgLectureSetupClassOptions { m }
+  { \prop_item:Nn \g__osglecture_setup_class_prop {#1} }
+
+\NewDocumentCommand \DeclareOsgLectureModeSetupArea { m m }
+  {
+    \keys_define:nn { osglecture/setup/mode }
+      { #1 .code:n = { #2 {##1} } }
+  }
+\cs_new_protected:Npn \osglecture_project_apply_mode_setup:
+  {
+    \exp_args:Ne \clist_map_inline:nn { \ActiveLectureModes }
+      {
+        \prop_get:NnNT \g__osglecture_setup_mode_prop {##1} \l_tmpa_tl
+          { \exp_args:NnV \keys_set:nn { osglecture/setup/mode } \l_tmpa_tl }
+      }
+  }
+
+\keys_define:nn { osglecture/preamble-include }
+  {
+    class .tl_set:N = \l__osglecture_preamble_class_tl,
+  }
+
+\NewDocumentCommand \IncludeOsgLecturePreamble { s d<> O{} m }
+  {
+    \IfBooleanTF{#1}
+      {
+        \IfNoValueF{#2}
+          { \msg_error:nnn {osglecture-project}{preamble-star-condition}{#4} }
+        \tl_if_empty:nF {#3}
+          { \msg_error:nnn {osglecture-project}{preamble-star-condition}{#4} }
+        \__osglecture_preamble_input:n {#4}
+      }
+      {
+        \seq_gput_right:Nx \g__osglecture_project_preamble_seq
+          {
+            \exp_not:N \__osglecture_preamble_consider:nnn
+              { \IfNoValueTF{#2}{}{\exp_not:n{#2}} }
+              { \exp_not:n{#3} }
+              { \exp_not:n{#4} }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_preamble_consider:nnn #1#2#3
+  {
+    \bool_set_true:N \l__osglecture_preamble_include_bool
+    \tl_clear:N \l__osglecture_preamble_class_tl
+    \keys_set:nn { osglecture/preamble-include } {#2}
+    \tl_if_blank:nF {#1}
+      {
+        \IfLectureModeTF {#1} { }
+          { \bool_set_false:N \l__osglecture_preamble_include_bool }
+      }
+    \tl_if_empty:NF \l__osglecture_preamble_class_tl
+      {
+        \exp_args:NNV \clist_if_in:NnF \l__osglecture_preamble_class_tl
+          \l__osglecture_preamble_current_class_tl
+          { \bool_set_false:N \l__osglecture_preamble_include_bool }
+      }
+    \bool_if:NT \l__osglecture_preamble_include_bool
+      { \__osglecture_preamble_input:n {#3} }
+  }
+
+\cs_new_protected:Npn \__osglecture_preamble_input:n #1
+  {
+    \tl_clear:N \l_tmpa_tl
+    \cs_if_exist:NT \OsgLectureManifestAvailableFlag
+      {
+        \str_if_eq:eeT { \OsgLectureManifestAvailableFlag } { 1 }
+          { \tl_set:Ne \l_tmpa_tl { \OsgLectureManifestSharedTexDirectory } }
+      }
+    \tl_if_empty:NF \l_tmpa_tl
+      {
+        \tl_put_right:Nn \l_tmpa_tl { /#1.tex }
+        \file_if_exist:VTF \l_tmpa_tl
+          {
+            \iow_term:x
+              { osglecture:~loading~preamble~fragment~'#1'~from~'\l_tmpa_tl' }
+            \exp_args:NV \file_input:n \l_tmpa_tl
+            \tl_set:Nn \l_tmpa_tl { found }
+          }
+          { \tl_clear:N \l_tmpa_tl }
+      }
+    \tl_if_empty:NT \l_tmpa_tl
+      {
+        \tl_set:Nn \l_tmpb_tl { osglecture-preamble-#1.tex }
+        \file_if_exist:VTF \l_tmpb_tl
+          {
+            \iow_term:x
+              { osglecture:~loading~installed~preamble~fragment~'#1' }
+            \exp_args:NV \file_input:n \l_tmpb_tl
+          }
+          { \msg_error:nnn {osglecture-project}{preamble-not-found}{#1} }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_project_include_preambles:n #1
+  {
+    \tl_set:Nn \l__osglecture_preamble_current_class_tl {#1}
+    \seq_map_inline:Nn \g__osglecture_project_preamble_seq
+      {##1}
+  }
+\keys_define:nn { osglecture/project-target }
+  {
+    profile .code:n =
+      { \prop_gput:NVn \g__osglecture_project_target_profile_prop
+          \l__osglecture_project_target_tl {#1} },
+    filecolor .code:n =
+      { \prop_gput:NVn \g__osglecture_project_target_filecolor_prop
+          \l__osglecture_project_target_tl {#1} },
+  }
+\NewDocumentCommand \LectureTargetSetup { m m }
+  {
+    \tl_set:Nn \l__osglecture_project_target_tl {#1}
+    \keys_set:nn {osglecture/project-target} {#2}
+  }
+\NewExpandableDocumentCommand \OsgLectureTargetProfile { m }
+  { \prop_item:Nn \g__osglecture_project_target_profile_prop {#1} }
+\NewExpandableDocumentCommand \OsgLectureTargetFileColor { m }
+  { \prop_item:Nn \g__osglecture_project_target_filecolor_prop {#1} }
+\NewDocumentCommand \LectureProjectEnforce { m }
+  {
+    \int_gset:Nn \g__osglecture_configuration_priority_int {40}
+    \bool_gset_true:N \g__osglecture_configuration_enforced_bool
+    \keys_set:nn { osglecture/project } {#1}
+    \int_gset:Nn \g__osglecture_configuration_priority_int {20}
+    \bool_gset_false:N \g__osglecture_configuration_enforced_bool
+  }
+\NewDocumentCommand \EnforceLectureProjectConfiguration { m }
+  {
+    \int_gset:Nn \g__osglecture_configuration_priority_int {40}
+    \bool_gset_true:N \g__osglecture_configuration_enforced_bool
+    #1
+    \int_gset:Nn \g__osglecture_configuration_priority_int {20}
+    \bool_gset_false:N \g__osglecture_configuration_enforced_bool
+  }
+\NewExpandableDocumentCommand \OsgLectureProjectValue { m }
+  { \prop_item:Nn \g__osglecture_project_policy_prop {#1} }
+\NewDocumentCommand \OsgLectureProjectEnforcedTF { m m m }
+  {
+    \prop_get:NnNTF \g__osglecture_project_policy_enforced_prop {#1} \l_tmpa_tl
+      { \str_if_eq:VnTF \l_tmpa_tl {true}{#2}{#3} }
+      {#3}
+  }
+
+\NewExpandableDocumentCommand \OsgLectureProjectClassOptions { }
+  { \tl_use:N \g__osglecture_project_class_options_tl }
+
+\cs_new_protected:Npn \__osglecture_metadata_dispatch:nnnn #1#2#3#4
+  {
+    \__osglecture_metadata_receiver:nnnnn {#1} {#2} {#3} {#4}
+      { \int_use:N \g__osglecture_configuration_priority_int }
+  }
+
+\NewDocumentCommand \DeclareOsgLectureMetadataField { m }
+  {
+    \clist_if_in:NnF \g__osglecture_metadata_fields_clist {#1}
+      {
+        \clist_gput_right:Nn \g__osglecture_metadata_fields_clist {#1}
+        \clist_if_in:nnT {title,author,date} {#1}
+          {
+            \cs_if_exist:cT {#1}
+              { \cs_new_eq:cc { __osglecture_project_preexisting_#1 } {#1} }
+          }
+      }
+    \cs_if_exist:cF { __osglecture_project_proxy_#1 }
+      {
+        \exp_args:Nc \NewDocumentCommand
+          { __osglecture_project_proxy_#1 } { d<> O{} m }
+          {
+            \IfNoValueTF{##1}
+              { \__osglecture_metadata_dispatch:nnnn {#1} {} {##2} {##3} }
+              { \__osglecture_metadata_dispatch:nnnn {#1} {##1} {##2} {##3} }
+          }
+      }
+    \cs_set_eq:cc {#1} { __osglecture_project_proxy_#1 }
+  }
+
+\cs_new_protected:Npn \osglecture_project_suspend_metadata_commands:
+  {
+    \clist_map_inline:Nn \g__osglecture_metadata_fields_clist
+      {
+        \cs_if_eq:ccT {##1} { __osglecture_project_proxy_##1 }
+          {
+            \cs_if_exist:cTF { __osglecture_project_preexisting_##1 }
+              { \cs_set_eq:cc {##1} { __osglecture_project_preexisting_##1 } }
+              { \cs_undefine:c {##1} }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \osglecture_configuration_priority_set:n #1
+  {
+    \int_gset:Nn \g__osglecture_configuration_priority_int {#1}
+    \bool_gset_false:N \g__osglecture_configuration_enforced_bool
+  }
+
+\int_gset:Nn \g__osglecture_configuration_priority_int {0}
+\keys_set:nn {osglecture/project}
+  {
+    presentation-profile=beamer,
+    longform-profile=book,
+    identity-profile=osg,
+    theme=osg,
+    numbering=chapter,
+    references=external-on-demand
+  }
+\int_gset:Nn \g__osglecture_configuration_priority_int {20}
+
+\clist_map_inline:nn { title, subtitle, author, institute, date, course, event }
+  { \DeclareOsgLectureMetadataField{#1} }
+
+\ExplSyntaxOff
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `osglecture-project.sty'.

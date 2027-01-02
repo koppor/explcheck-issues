@@ -1,0 +1,2879 @@
+%%
+%% This is file `osgstyler.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osgstyler.dtx  (with options: `pkg')
+%% 
+%% ========================================================================
+%%  osgstyler -
+%% 
+%%  (C) 2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+\NeedsTeXFormat{LaTeX2e}[2024-06-01]
+\ProvidesExplPackage{osgstyler}
+{2026-12-21}
+{v0.3.0}
+{Template-based, reusable document styles}
+\RequirePackage{xcolor}
+\RequirePackage{enumitem}
+
+\ExplSyntaxOn
+\bool_new:N \g__osgstyler_colors_only_bool
+\DeclareKeys
+  {
+    colors-only .bool_gset:N = \g__osgstyler_colors_only_bool,
+    colors-only .initial:n = false,
+    colors-only .usage:n = load,
+  }
+\ProcessKeyOptions\relax
+\bool_if:NF \g__osgstyler_colors_only_bool { \RequirePackage{fontspec} }
+
+\NewExpandableDocumentCommand \OsgStylerAPIVersion { } { 0.2.0 }
+
+\cs_generate_variant:Nn \clist_map_inline:nn { V }
+\cs_generate_variant:Nn \color_set:nnn { VVV }
+
+\clist_const:Nn \c__osgstyler_font_slots_clist
+  { main, companion, display, accent, mono, math, symbol }
+
+\prop_new:N \g__osgstyler_font_palette_prop
+\prop_new:N \g__osgstyler_font_family_prop
+\tl_new:N \g__osgstyler_font_palette_tl
+\tl_new:N \l__osgstyler_font_name_tl
+\tl_new:N \l__osgstyler_font_features_tl
+\tl_new:N \l__osgstyler_font_alias_tl
+\tl_new:N \l__osgstyler_font_description_tl
+\tl_new:N \l__osgstyler_font_resolution_kind_tl
+\tl_new:N \l__osgstyler_font_resolution_target_tl
+\tl_new:N \l__osgstyler_font_resolution_discard_tl
+\tl_new:N \l__osgstyler_font_load_name_tl
+\tl_new:N \l__osgstyler_font_load_features_tl
+\tl_new:N \l__osgstyler_font_load_family_tl
+\seq_new:N \l__osgstyler_font_resolution_seq
+
+\msg_new:nnnn { osgstyler } { unknown-font-slot }
+  { Unknown~font~palette~slot~'#1'. }
+  { The~portable~slots~are~main,~companion,~display,~accent,~mono,~math,~and~symbol. }
+\msg_new:nnnn { osgstyler } { incomplete-font-resource }
+  { Font~slot~'#2'~in~palette~'#1'~does~not~specify~a~font~or~an~alias. }
+  { Use~font={...}~for~a~resource~or~alias=...~for~an~alias. }
+\msg_new:nnnn { osgstyler } { conflicting-font-resource }
+  { Font~slot~'#2'~in~palette~'#1'~specifies~both~a~font~and~an~alias. }
+  { A~slot~must~either~own~a~fontspec~resource~or~alias~another~slot. }
+\msg_new:nnnn { osgstyler } { missing-main-font }
+  { Font~palette~'#1'~does~not~define~the~required~slot~'main'. }
+  { Add~main={font={...}}~to~the~palette. }
+\msg_new:nnnn { osgstyler } { unknown-font-palette }
+  { Unknown~font~palette~'#1'. }
+  { Declare~it~with~\token_to_str:N\DeclareOsgFontPalette~before~using~it. }
+\msg_new:nnnn { osgstyler } { unavailable-font-slot }
+  { Font~slot~'#2'~is~not~available~in~palette~'#1'. }
+  { Define~that~slot~or~one~of~its~standard~fallbacks. }
+\msg_new:nnnn { osgstyler } { font-alias-cycle }
+  { Font~palette~'#1'~contains~an~alias~cycle~at~slot~'#2'. }
+  { Change~the~aliases~so~that~they~eventually~resolve~to~a~font~resource. }
+\msg_new:nnnn { osgstyler } { math-font-selection }
+  { Font~slot~'math'~cannot~be~selected~as~a~text~font. }
+  { Query~it~for~a~unicode-math~adapter;~use~another~slot~for~text. }
+\msg_new:nnnn { osgstyler } { font-management-unavailable }
+  { Font~management~is~not~available~(osgstyler~was~loaded~with~the~
+    'colors-only'~option). }
+  { Check~\token_to_str:N\OsgFontPaletteAvailableTF~before~calling~font~
+    commands,~or~load~osgstyler~without~'colors-only'. }
+
+\keys_define:nn { osgstyler / font-resource }
+  {
+    font .tl_set:N = \l__osgstyler_font_name_tl,
+    features .tl_set:N = \l__osgstyler_font_features_tl,
+    alias .tl_set:N = \l__osgstyler_font_alias_tl,
+    description .tl_set:N = \l__osgstyler_font_description_tl,
+  }
+
+\cs_new_protected:Npn \__osgstyler_font_resource_store:nnn #1#2#3
+  {
+    \tl_clear:N \l__osgstyler_font_name_tl
+    \tl_clear:N \l__osgstyler_font_features_tl
+    \tl_clear:N \l__osgstyler_font_alias_tl
+    \tl_clear:N \l__osgstyler_font_description_tl
+    \keys_set:nn { osgstyler / font-resource } {#3}
+    \bool_lazy_and:nnTF
+      { ! \tl_if_empty_p:N \l__osgstyler_font_name_tl }
+      { ! \tl_if_empty_p:N \l__osgstyler_font_alias_tl }
+      { \msg_error:nnnn { osgstyler } { conflicting-font-resource } {#1} {#2} }
+      {
+        \tl_if_empty:NTF \l__osgstyler_font_name_tl
+          {
+            \tl_if_empty:NTF \l__osgstyler_font_alias_tl
+              { \msg_error:nnnn { osgstyler } { incomplete-font-resource } {#1} {#2} }
+              {
+                \clist_if_in:NVTF \c__osgstyler_font_slots_clist
+                  \l__osgstyler_font_alias_tl
+                  {
+                    \prop_gput:Nne \g__osgstyler_font_palette_prop
+                      { #1 / #2 / kind } { alias }
+                    \prop_gput:NnV \g__osgstyler_font_palette_prop
+                      { #1 / #2 / alias } \l__osgstyler_font_alias_tl
+                  }
+                  { \msg_error:nne { osgstyler } { unknown-font-slot }
+                      \l__osgstyler_font_alias_tl }
+              }
+          }
+          {
+            \prop_gput:Nnn \g__osgstyler_font_palette_prop
+              { #1 / #2 / kind } { resource }
+            \prop_gput:NnV \g__osgstyler_font_palette_prop
+              { #1 / #2 / font } \l__osgstyler_font_name_tl
+            \prop_gput:NnV \g__osgstyler_font_palette_prop
+              { #1 / #2 / features } \l__osgstyler_font_features_tl
+          }
+        \tl_if_empty:NF \l__osgstyler_font_description_tl
+          { \prop_gput:NnV \g__osgstyler_font_palette_prop
+              { #1 / #2 / description } \l__osgstyler_font_description_tl }
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_font_palette_declare:nn #1#2
+  {
+    \clist_map_inline:Nn \c__osgstyler_font_slots_clist
+      {
+        \clist_map_inline:nn { kind, font, features, alias, description }
+          { \prop_gremove:Nn \g__osgstyler_font_palette_prop
+              { #1 / ##1 / ####1 } }
+      }
+    \prop_gremove:Nn \g__osgstyler_font_palette_prop { #1 / declared }
+    \clist_map_inline:Nn \c__osgstyler_font_slots_clist
+      {
+        \keys_define:nn { osgstyler / font-palette / #1 }
+          { ##1 .code:n = \__osgstyler_font_resource_store:nnn {#1}{##1}{####1} }
+      }
+    \keys_set:nn { osgstyler / font-palette / #1 } {#2}
+    \prop_if_in:NnF \g__osgstyler_font_palette_prop { #1 / main / kind }
+      { \msg_error:nnn { osgstyler } { missing-main-font } {#1} }
+    \prop_gput:Nnn \g__osgstyler_font_palette_prop { #1 / declared } { true }
+  }
+
+\NewDocumentCommand \DeclareOsgFontPalette { m m }
+  { \__osgstyler_font_palette_declare:nn {#1}{#2} }
+
+\cs_new:Npn \__osgstyler_font_fallback:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        { companion } { main }
+        { display }   { companion }
+        { accent }    { companion }
+        { symbol }    { main }
+      }
+      { }
+  }
+
+\cs_new_protected:Npn \__osgstyler_font_resolve:nnN #1#2#3
+  {
+    \seq_if_in:NnTF \l__osgstyler_font_resolution_seq {#2}
+      {
+        \msg_error:nnnn { osgstyler } { font-alias-cycle } {#1}{#2}
+        \tl_clear:N #3
+      }
+      {
+        \seq_put_right:Nn \l__osgstyler_font_resolution_seq {#2}
+        \prop_get:NnNTF \g__osgstyler_font_palette_prop
+          { #1 / #2 / kind } \l__osgstyler_font_resolution_kind_tl
+          {
+            \str_if_eq:VnTF \l__osgstyler_font_resolution_kind_tl { resource }
+              { \tl_set:Nn #3 {#2} }
+              {
+                \prop_get:NnN \g__osgstyler_font_palette_prop
+                  { #1 / #2 / alias } \l__osgstyler_font_resolution_target_tl
+                \exp_args:NnV \__osgstyler_font_resolve:nnN {#1}
+                  \l__osgstyler_font_resolution_target_tl #3
+              }
+          }
+          {
+            \tl_set:Ne \l__osgstyler_font_resolution_target_tl
+              { \__osgstyler_font_fallback:n {#2} }
+            \tl_if_empty:NTF \l__osgstyler_font_resolution_target_tl
+              {
+                \msg_error:nnnn { osgstyler } { unavailable-font-slot } {#1}{#2}
+                \tl_clear:N #3
+              }
+              { \exp_args:NnV \__osgstyler_font_resolve:nnN {#1}
+                  \l__osgstyler_font_resolution_target_tl #3 }
+          }
+        \seq_pop_right:NN \l__osgstyler_font_resolution_seq
+          \l__osgstyler_font_resolution_discard_tl
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_font_slot_resolve:nnN #1#2#3
+  {
+    \clist_if_in:NnTF \c__osgstyler_font_slots_clist {#2}
+      {
+        \seq_clear:N \l__osgstyler_font_resolution_seq
+        \__osgstyler_font_resolve:nnN {#1}{#2} #3
+      }
+      {
+        \msg_error:nnn { osgstyler } { unknown-font-slot } {#2}
+        \tl_clear:N #3
+      }
+  }
+
+\NewDocumentCommand \OsgFontPaletteResolvedSlotTo { m m m }
+  { \__osgstyler_font_slot_resolve:nnN {#1}{#2} #3 }
+
+\NewExpandableDocumentCommand \OsgFontPaletteValue { m m m }
+  { \prop_item:Nn \g__osgstyler_font_palette_prop { #1 / #2 / #3 } }
+
+\NewDocumentCommand \OsgFontPaletteAvailableTF { m m }
+  { \bool_if:NTF \g__osgstyler_colors_only_bool {#2}{#1} }
+
+\cs_new_protected:Npn \__osgstyler_font_palette_use:n #1
+  {
+    \bool_if:NTF \g__osgstyler_colors_only_bool
+      { \msg_error:nn { osgstyler } { font-management-unavailable } }
+      {
+        \prop_if_in:NnTF \g__osgstyler_font_palette_prop { #1 / declared }
+          {
+            \tl_gset:Nn \g__osgstyler_font_palette_tl {#1}
+            \clist_map_inline:Nn \c__osgstyler_font_slots_clist
+              {
+                \str_if_eq:nnF {##1}{math}
+                  {
+                    \__osgstyler_font_slot_resolve:nnN {#1}{##1} \l_tmpa_tl
+                    \tl_if_empty:NF \l_tmpa_tl
+                      {
+                        \prop_if_in:NeF \g__osgstyler_font_family_prop
+                          { #1 / \l_tmpa_tl }
+                          {
+                            \prop_get:NeN \g__osgstyler_font_palette_prop
+                              { #1 / \l_tmpa_tl / font }
+                              \l__osgstyler_font_load_name_tl
+                            \prop_get:NeN \g__osgstyler_font_palette_prop
+                              { #1 / \l_tmpa_tl / features }
+                              \l__osgstyler_font_load_features_tl
+                            \exp_args:NNVV \fontspec_gset_family:Nnn
+                              \l__osgstyler_font_load_family_tl
+                              \l__osgstyler_font_load_features_tl
+                              \l__osgstyler_font_load_name_tl
+                            \prop_gput:NeV \g__osgstyler_font_family_prop
+                              { #1 / \l_tmpa_tl }
+                              \l__osgstyler_font_load_family_tl
+                          }
+                      }
+                  }
+              }
+          }
+          { \msg_error:nnn { osgstyler } { unknown-font-palette } {#1} }
+      }
+  }
+
+\NewDocumentCommand \UseOsgFontPalette { m }
+  { \__osgstyler_font_palette_use:n {#1} }
+
+\NewExpandableDocumentCommand \OsgActiveFontPalette { }
+  { \tl_use:N \g__osgstyler_font_palette_tl }
+
+\cs_new_protected:Npn \__osgstyler_font_select:n #1
+  {
+    \bool_if:NTF \g__osgstyler_colors_only_bool
+      { \msg_error:nn { osgstyler } { font-management-unavailable } }
+      {
+        \str_if_eq:nnTF {#1}{math}
+          { \msg_error:nn { osgstyler } { math-font-selection } }
+          {
+            \tl_if_empty:NTF \g__osgstyler_font_palette_tl
+              { \msg_error:nnn { osgstyler } { unknown-font-palette } { } }
+              {
+                \exp_args:NV \__osgstyler_font_slot_resolve:nnN
+                  \g__osgstyler_font_palette_tl {#1} \l_tmpa_tl
+                \prop_get:NeN \g__osgstyler_font_family_prop
+                  { \g__osgstyler_font_palette_tl / \l_tmpa_tl } \l_tmpb_tl
+                \fontfamily{\l_tmpb_tl}\selectfont
+              }
+          }
+      }
+  }
+
+\NewDocumentCommand \UseOsgFont { m }
+  { \__osgstyler_font_select:n {#1} }
+
+\DeclareOsgFontPalette { osgstyler-default }
+  {
+    main      = { font = { Latin Modern Roman } },
+    companion = { font = { Latin Modern Sans } },
+    display   = { alias = companion },
+    accent    = { alias = companion },
+    mono      = { font = { Latin Modern Mono } },
+    symbol    = { alias = main }
+  }
+\bool_if:NF \g__osgstyler_colors_only_bool
+  { \UseOsgFontPalette { osgstyler-default } }
+
+\DeclareOsgFontPalette { osl-standard }
+  {
+    main      = { font = { Latin Modern Roman } },
+    companion = { font = { Latin Modern Sans } },
+    display   = { alias = companion },
+    accent    = { alias = companion },
+    mono      = { font = { Latin Modern Mono } },
+    symbol    = { alias = main }
+  }
+\DeclareOsgFontPalette { osl-modern }
+  {
+    main      = { font = { Latin Modern Roman } },
+    companion = { font = { TeX Gyre Heros } },
+    display   = { alias = companion },
+    accent    = { alias = companion },
+    mono      = { font = { Latin Modern Mono } },
+    symbol    = { alias = main }
+  }
+
+\clist_const:Nn \c__osgstyler_color_slots_clist
+  { primary, secondary, accent, text, background, structure, alert, example }
+
+\prop_new:N \g__osgstyler_color_palette_prop
+\tl_new:N \g__osgstyler_color_palette_tl
+\seq_new:N \l__osgstyler_color_resolution_seq
+\tl_new:N \l__osgstyler_color_resolution_model_tl
+\tl_new:N \l__osgstyler_color_resolution_target_tl
+\tl_new:N \l__osgstyler_color_resolution_discard_tl
+\tl_new:N \l__osgstyler_color_name_tl
+
+\msg_new:nnnn { osgstyler } { unknown-color-slot }
+  { Unknown~color~palette~slot~'#1'. }
+  { The~portable~slots~are~primary,~secondary,~accent,~text,~background,~structure,~alert,~and~example. }
+\msg_new:nnnn { osgstyler } { missing-primary-color }
+  { Color~palette~'#1'~does~not~define~the~required~slot~'primary'. }
+  { Add~primary={model=...,~value=...}~to~the~palette. }
+\msg_new:nnnn { osgstyler } { unknown-color-palette }
+  { Unknown~color~palette~'#1'. }
+  { Declare~it~with~\token_to_str:N\DeclareOsgColorPalette~before~using~it. }
+\msg_new:nnnn { osgstyler } { color-alias-cycle }
+  { Color~palette~'#1'~contains~an~alias~cycle~at~slot~'#2'. }
+  { Change~the~aliases~so~that~they~eventually~resolve~to~a~color~resource. }
+\msg_new:nnnn { osgstyler } { invalid-color-alias }
+  { Color~slot~'#2'~in~palette~'#1'~aliases~unknown~slot~'#3'. }
+  { Use~one~of~the~portable~color~slots~as~the~alias~target. }
+\msg_new:nnnn { osgstyler } { incomplete-color-resource }
+  { Color~slot~'#2'~in~palette~'#1'~does~not~specify~both~model~and~value,~or~an~alias. }
+  { Use~model=...,~value=...~for~a~resource~or~alias=...~for~an~alias. }
+\msg_new:nnnn { osgstyler } { conflicting-color-resource }
+  { Color~slot~'#2'~in~palette~'#1'~specifies~both~a~resource~and~an~alias. }
+  { A~slot~must~either~own~a~color~resource~or~alias~another~slot. }
+
+\tl_new:N \l__osgstyler_color_model_tl
+\tl_new:N \l__osgstyler_color_value_tl
+\tl_new:N \l__osgstyler_color_alias_tl
+\keys_define:nn { osgstyler / color-resource }
+  {
+    model .tl_set:N = \l__osgstyler_color_model_tl,
+    value .tl_set:N = \l__osgstyler_color_value_tl,
+    alias .tl_set:N = \l__osgstyler_color_alias_tl,
+  }
+
+\cs_new_protected:Npn \__osgstyler_color_resource_store:nnn #1#2#3
+  {
+    \tl_clear:N \l__osgstyler_color_model_tl
+    \tl_clear:N \l__osgstyler_color_value_tl
+    \tl_clear:N \l__osgstyler_color_alias_tl
+    \keys_set:nn { osgstyler / color-resource } {#3}
+    \bool_lazy_and:nnTF
+      { ! \tl_if_empty_p:N \l__osgstyler_color_alias_tl }
+      {
+        \bool_lazy_or_p:nn
+          { ! \tl_if_empty_p:N \l__osgstyler_color_model_tl }
+          { ! \tl_if_empty_p:N \l__osgstyler_color_value_tl }
+      }
+      { \msg_error:nnnn { osgstyler } { conflicting-color-resource } {#1} {#2} }
+      {
+        \tl_if_empty:NTF \l__osgstyler_color_alias_tl
+          {
+            \bool_lazy_and:nnTF
+              { ! \tl_if_empty_p:N \l__osgstyler_color_model_tl }
+              { ! \tl_if_empty_p:N \l__osgstyler_color_value_tl }
+              {
+                \prop_gput:Nnn \g__osgstyler_color_palette_prop
+                  { #1 / #2 / kind } { resource }
+                \prop_gput:NnV \g__osgstyler_color_palette_prop
+                  { #1 / #2 / model } \l__osgstyler_color_model_tl
+                \prop_gput:NnV \g__osgstyler_color_palette_prop
+                  { #1 / #2 / value } \l__osgstyler_color_value_tl
+              }
+              { \msg_error:nnnn { osgstyler } { incomplete-color-resource } {#1} {#2} }
+          }
+          {
+            \clist_if_in:NVTF \c__osgstyler_color_slots_clist
+              \l__osgstyler_color_alias_tl
+              {
+                \prop_gput:Nnn \g__osgstyler_color_palette_prop
+                  { #1 / #2 / kind } { alias }
+                \prop_gput:NnV \g__osgstyler_color_palette_prop
+                  { #1 / #2 / alias } \l__osgstyler_color_alias_tl
+              }
+              { \msg_error:nneee { osgstyler } { invalid-color-alias }
+                  {#1}{#2} \l__osgstyler_color_alias_tl }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_color_palette_declare:nn #1#2
+  {
+    \clist_map_inline:Nn \c__osgstyler_color_slots_clist
+      {
+        \clist_map_inline:nn { kind, model, value, alias }
+          { \prop_gremove:Nn \g__osgstyler_color_palette_prop
+              { #1 / ##1 / ####1 } }
+        \keys_define:nn { osgstyler / color-palette / #1 }
+          { ##1 .code:n = \__osgstyler_color_resource_store:nnn {#1}{##1}{####1} }
+      }
+    \prop_gremove:Nn \g__osgstyler_color_palette_prop { #1 / declared }
+    \keys_set:nn { osgstyler / color-palette / #1 } {#2}
+    \prop_if_in:NnF \g__osgstyler_color_palette_prop { #1 / primary / kind }
+      { \msg_error:nnn { osgstyler } { missing-primary-color } {#1} }
+    \prop_gput:Nnn \g__osgstyler_color_palette_prop { #1 / declared } { true }
+  }
+
+\NewDocumentCommand \DeclareOsgColorPalette { m m }
+  { \__osgstyler_color_palette_declare:nn {#1}{#2} }
+
+\prop_new:N \g__osgstyler_color_series_prop
+\int_new:N \l__osgstyler_color_series_index_int
+
+\msg_new:nnnn { osgstyler } { invalid-color-series-resource }
+  { Color~series~'#1',~item~#2~is~not~a~complete~color~resource. }
+  { Each~item~must~specify~model=...~and~value=...;~aliases~are~not~supported. }
+
+\cs_new:Npn \__osgstyler_color_series_name:nn #1#2
+  { osgstyler-series-#1-#2 }
+
+\cs_new_protected:Npn \__osgstyler_color_series_item_store:nnn #1#2#3
+  {
+    \tl_clear:N \l__osgstyler_color_model_tl
+    \tl_clear:N \l__osgstyler_color_value_tl
+    \tl_clear:N \l__osgstyler_color_alias_tl
+    \keys_set:nn { osgstyler / color-resource } {#3}
+    \bool_lazy_all:nTF
+      {
+        { ! \tl_if_empty_p:N \l__osgstyler_color_model_tl }
+        { ! \tl_if_empty_p:N \l__osgstyler_color_value_tl }
+        { \tl_if_empty_p:N \l__osgstyler_color_alias_tl }
+      }
+      {
+        \prop_gput:NnV \g__osgstyler_color_series_prop
+          { #1 / #2 / model } \l__osgstyler_color_model_tl
+        \prop_gput:NnV \g__osgstyler_color_series_prop
+          { #1 / #2 / value } \l__osgstyler_color_value_tl
+        \tl_set:Ne \l__osgstyler_color_name_tl
+          { \__osgstyler_color_series_name:nn {#1}{#2} }
+        \exp_args:NVVV \color_set:nnn \l__osgstyler_color_name_tl
+          \l__osgstyler_color_model_tl \l__osgstyler_color_value_tl
+        \exp_args:Nooo \definecolor { \l__osgstyler_color_name_tl }
+          { \l__osgstyler_color_model_tl } { \l__osgstyler_color_value_tl }
+      }
+      { \msg_error:nnnn { osgstyler } { invalid-color-series-resource } {#1}{#2} }
+  }
+
+\cs_new_protected:Npn \__osgstyler_color_series_declare:nn #1#2
+  {
+    \int_zero:N \l__osgstyler_color_series_index_int
+    \clist_map_inline:nn {#2}
+      {
+        \int_incr:N \l__osgstyler_color_series_index_int
+        \exp_args:NnV \__osgstyler_color_series_item_store:nnn {#1}
+          \l__osgstyler_color_series_index_int {##1}
+      }
+    \prop_gput:Nnx \g__osgstyler_color_series_prop { #1 / count }
+      { \int_use:N \l__osgstyler_color_series_index_int }
+  }
+
+\NewDocumentCommand \DeclareOsgColorSeries { m m }
+  { \__osgstyler_color_series_declare:nn {#1}{#2} }
+
+\NewExpandableDocumentCommand \OsgColorSeriesCount { m }
+  { \prop_item:Nn \g__osgstyler_color_series_prop { #1 / count } }
+
+\NewExpandableDocumentCommand \OsgColorSeriesColorName { m m }
+  { \__osgstyler_color_series_name:nn {#1}{#2} }
+
+\int_new:N \l__osgstyler_color_series_generate_count_int
+\tl_new:N \l__osgstyler_color_series_generate_primary_tl
+\tl_new:N \l__osgstyler_color_series_generate_accent_tl
+\tl_new:N \l__osgstyler_color_series_generate_background_tl
+\tl_new:N \l__osgstyler_color_series_generated_tl
+\tl_new:N \l__osgstyler_color_series_colorspec_tl
+
+\keys_define:nn { osgstyler / generate-color-series }
+  {
+    count      .int_set:N = \l__osgstyler_color_series_generate_count_int,
+    primary    .tl_set:N  = \l__osgstyler_color_series_generate_primary_tl,
+    accent     .tl_set:N  = \l__osgstyler_color_series_generate_accent_tl,
+    background .tl_set:N  = \l__osgstyler_color_series_generate_background_tl,
+  }
+
+\msg_new:nnn { osgstyler } { luatex-required-for-series-generation }
+  { GenerateOsgColorSeries~requires~LuaLaTeX. }
+
+\cs_new_protected:Npn \__osgstyler_colorspec_to_html:nnN #1#2#3
+  { \convertcolorspec{#1}{#2}{HTML}#3 }
+\cs_new_protected:Npn \__osgstyler_color_to_html:nN #1#2
+  {
+    \extractcolorspec{#1}\l__osgstyler_color_series_colorspec_tl
+    \exp_after:wN \__osgstyler_colorspec_to_html:nnN
+      \l__osgstyler_color_series_colorspec_tl #2
+  }
+
+\sys_if_engine_luatex:T
+  { \directlua{ osgstyler = require("osgstyler") } }
+
+\cs_new_protected:Npn \__osgstyler_color_series_generate:nn #1#2
+  {
+    \keys_set:nn { osgstyler / generate-color-series }
+      {
+        count=8,
+        primary=\OsgColorName{primary},
+        accent=\OsgColorName{accent},
+        background=\OsgColorName{background},
+        #2
+      }
+    \int_set:Nn \l__osgstyler_color_series_generate_count_int
+      {
+        \int_max:nn { 2 }
+          { \int_min:nn { 32 } { \l__osgstyler_color_series_generate_count_int } }
+      }
+    \sys_if_engine_luatex:TF
+      {
+        \exp_args:NV \__osgstyler_color_to_html:nN
+          \l__osgstyler_color_series_generate_primary_tl
+          \l__osgstyler_color_series_generate_primary_tl
+        \exp_args:NV \__osgstyler_color_to_html:nN
+          \l__osgstyler_color_series_generate_accent_tl
+          \l__osgstyler_color_series_generate_accent_tl
+        \exp_args:NV \__osgstyler_color_to_html:nN
+          \l__osgstyler_color_series_generate_background_tl
+          \l__osgstyler_color_series_generate_background_tl
+        \tl_set:Nx \l__osgstyler_color_series_generated_tl
+          {
+            \directlua
+              {
+                tex.sprint(osgstyler.generate_color_series(
+                  "\luaescapestring{\l__osgstyler_color_series_generate_primary_tl}",
+                  "\luaescapestring{\l__osgstyler_color_series_generate_accent_tl}",
+                  "\luaescapestring{\l__osgstyler_color_series_generate_background_tl}",
+                  \int_use:N \l__osgstyler_color_series_generate_count_int))
+              }
+          }
+        \exp_args:NnV \DeclareOsgColorSeries {#1}
+          \l__osgstyler_color_series_generated_tl
+      }
+      { \msg_error:nn { osgstyler } { luatex-required-for-series-generation } }
+  }
+
+\NewDocumentCommand \GenerateOsgColorSeries { m O{} }
+  { \__osgstyler_color_series_generate:nn {#1}{#2} }
+
+\cs_new:Npn \__osgstyler_color_fallback:n #1
+  {
+    \str_case:nnF {#1}
+      {
+        { secondary } { primary }
+        { accent }    { secondary }
+        { structure } { primary }
+        { alert }     { primary }
+        { example }   { primary }
+      }
+      { }
+  }
+
+\prop_new:N \c__osgstyler_color_absolute_default_prop
+\prop_gput:Nnn \c__osgstyler_color_absolute_default_prop { text } { black }
+\prop_gput:Nnn \c__osgstyler_color_absolute_default_prop { background } { white }
+
+\cs_new_protected:Npn \__osgstyler_color_resolve:nnN #1#2#3
+  {
+    \seq_if_in:NnTF \l__osgstyler_color_resolution_seq {#2}
+      {
+        \msg_error:nnnn { osgstyler } { color-alias-cycle } {#1}{#2}
+        \tl_clear:N #3
+      }
+      {
+        \seq_put_right:Nn \l__osgstyler_color_resolution_seq {#2}
+        \prop_get:NnNTF \g__osgstyler_color_palette_prop
+          { #1 / #2 / kind } \l__osgstyler_color_resolution_model_tl
+          {
+            \str_if_eq:VnTF \l__osgstyler_color_resolution_model_tl { resource }
+              { \tl_set:Nn #3 {#2} }
+              {
+                \prop_get:NnN \g__osgstyler_color_palette_prop
+                  { #1 / #2 / alias } \l__osgstyler_color_resolution_target_tl
+                \exp_args:NnV \__osgstyler_color_resolve:nnN {#1}
+                  \l__osgstyler_color_resolution_target_tl #3
+              }
+          }
+          {
+            \tl_set:Ne \l__osgstyler_color_resolution_target_tl
+              { \__osgstyler_color_fallback:n {#2} }
+            \tl_if_empty:NTF \l__osgstyler_color_resolution_target_tl
+              { \tl_clear:N #3 }
+              { \exp_args:NnV \__osgstyler_color_resolve:nnN {#1}
+                  \l__osgstyler_color_resolution_target_tl #3 }
+          }
+        \seq_pop_right:NN \l__osgstyler_color_resolution_seq
+          \l__osgstyler_color_resolution_discard_tl
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_color_slot_resolve:nnN #1#2#3
+  {
+    \clist_if_in:NnTF \c__osgstyler_color_slots_clist {#2}
+      {
+        \seq_clear:N \l__osgstyler_color_resolution_seq
+        \__osgstyler_color_resolve:nnN {#1}{#2} #3
+      }
+      {
+        \msg_error:nnn { osgstyler } { unknown-color-slot } {#2}
+        \tl_clear:N #3
+      }
+  }
+
+\NewDocumentCommand \OsgColorPaletteResolvedSlotTo { m m m }
+  { \__osgstyler_color_slot_resolve:nnN {#1}{#2} #3 }
+
+\NewExpandableDocumentCommand \OsgColorPaletteValue { m m m }
+  { \prop_item:Nn \g__osgstyler_color_palette_prop { #1 / #2 / #3 } }
+
+\cs_new:Npn \__osgstyler_color_name:n #1 { osgstyler-#1 }
+
+\NewExpandableDocumentCommand \OsgColorName { m }
+  { \__osgstyler_color_name:n {#1} }
+
+\cs_new_protected:Npn \__osgstyler_color_define_from_resource:nnn #1#2#3
+  {
+    \prop_get:NnN \g__osgstyler_color_palette_prop
+      { #1 / #2 / model } \l__osgstyler_color_resolution_model_tl
+    \prop_get:NnN \g__osgstyler_color_palette_prop
+      { #1 / #2 / value } \l__osgstyler_color_resolution_target_tl
+    \tl_set:Nx \l__osgstyler_color_name_tl
+      { \__osgstyler_color_name:n {#3} }
+    \color_set:VVV
+      \l__osgstyler_color_name_tl
+      \l__osgstyler_color_resolution_model_tl
+      \l__osgstyler_color_resolution_target_tl
+    \use:e
+      {
+        \exp_not:N \definecolor
+          { \l__osgstyler_color_name_tl }
+          { \l__osgstyler_color_resolution_model_tl }
+          { \l__osgstyler_color_resolution_target_tl }
+      }
+  }
+\cs_generate_variant:Nn \__osgstyler_color_define_from_resource:nnn { nVn }
+
+\cs_new_protected:Npn \__osgstyler_color_palette_use:n #1
+  {
+    \prop_if_in:NnTF \g__osgstyler_color_palette_prop { #1 / declared }
+      {
+        \tl_gset:Nn \g__osgstyler_color_palette_tl {#1}
+        \clist_map_inline:Nn \c__osgstyler_color_slots_clist
+          {
+            \__osgstyler_color_slot_resolve:nnN {#1}{##1} \l_tmpa_tl
+            \tl_if_empty:NTF \l_tmpa_tl
+              {
+                \prop_if_in:NnT \c__osgstyler_color_absolute_default_prop {##1}
+                  {
+                    \prop_get:NnN \c__osgstyler_color_absolute_default_prop
+                      {##1} \l_tmpb_tl
+                    \tl_set:Nx \l_tmpc_tl { \__osgstyler_color_name:n {##1} }
+                    \str_case:VnF \l_tmpb_tl
+                      {
+                        { black }
+                          {
+                            \exp_args:NV \color_set:nnn \l_tmpc_tl { gray } { 0 }
+                            \exp_args:Nee \colorlet { \l_tmpc_tl } { black }
+                          }
+                        { white }
+                          {
+                            \exp_args:NV \color_set:nnn \l_tmpc_tl { gray } { 1 }
+                            \exp_args:Nee \colorlet { \l_tmpc_tl } { white }
+                          }
+                      }
+                      { }
+                  }
+              }
+              {
+                \__osgstyler_color_define_from_resource:nVn
+                  {#1} \l_tmpa_tl {##1}
+              }
+          }
+      }
+      { \msg_error:nnn { osgstyler } { unknown-color-palette } {#1} }
+  }
+
+\NewDocumentCommand \UseOsgColorPalette { m }
+  { \__osgstyler_color_palette_use:n {#1} }
+
+\NewExpandableDocumentCommand \OsgActiveColorPalette { }
+  { \tl_use:N \g__osgstyler_color_palette_tl }
+
+\DeclareOsgColorPalette { osgstyler-default }
+  {
+    primary    = { model = RGB, value = {43,58,103} },
+    secondary  = { model = RGB, value = {73,106,129} },
+    accent     = { model = RGB, value = {102,153,155} },
+    text       = { model = RGB, value = {51,51,51} },
+    background = { model = RGB, value = {255,255,255} },
+    structure  = { alias = primary },
+    alert      = { model = RGB, value = {176,0,32} },
+    example    = { model = RGB, value = {22,101,52} }
+  }
+\UseOsgColorPalette { osgstyler-default }
+
+\DeclareOsgColorPalette { osl-standard }
+  {
+    primary    = { model = HTML, value = 141E3C },
+    secondary  = { model = HTML, value = 505050 },
+    accent     = { model = HTML, value = C8C8C8 },
+    text       = { model = HTML, value = 000000 },
+    background = { model = HTML, value = FFFFFF },
+    structure  = { alias = primary },
+    alert      = { model = HTML, value = B40000 },
+    example    = { model = HTML, value = 006400 }
+  }
+\DeclareOsgColorPalette { osl-modern }
+  {
+    primary    = { model = HTML, value = 4338CA },
+    secondary  = { model = HTML, value = 475569 },
+    accent     = { model = HTML, value = F59E0B },
+    text       = { model = HTML, value = 0F172A },
+    background = { model = HTML, value = FFFFFF },
+    structure  = { alias = primary },
+    alert      = { model = HTML, value = E11D48 },
+    example    = { model = HTML, value = 059669 }
+  }
+
+\clist_const:Nn \c__osgstyler_metric_categories_clist
+  { spacing, padding, rule, radius }
+\prop_new:N \g__osgstyler_metric_palette_prop
+\tl_new:N \g__osgstyler_metric_palette_tl
+\tl_new:N \l__osgstyler_metric_palette_tl
+\tl_new:N \l__osgstyler_metric_category_tl
+
+\msg_new:nnnn { osgstyler } { unknown-metric-palette }
+  { Unknown~metric~palette~'#1'. }
+  { Declare~it~with~\token_to_str:N\DeclareOsgMetricPalette~before~using~it. }
+
+\cs_new_protected:Npn \__osgstyler_metric_put:nn #1#2
+  {
+    \prop_gput:Nee \g__osgstyler_metric_palette_prop
+      {
+        \l__osgstyler_metric_palette_tl /
+        \l__osgstyler_metric_category_tl / #1
+      }
+      { \exp_not:n {#2} }
+  }
+
+\keys_define:nn { osgstyler / metric-palette / spacing }
+  {
+    none .code:n = \__osgstyler_metric_put:nn { none }{#1},
+    xs   .code:n = \__osgstyler_metric_put:nn { xs }{#1},
+    sm   .code:n = \__osgstyler_metric_put:nn { sm }{#1},
+    md   .code:n = \__osgstyler_metric_put:nn { md }{#1},
+    lg   .code:n = \__osgstyler_metric_put:nn { lg }{#1},
+    xl   .code:n = \__osgstyler_metric_put:nn { xl }{#1}
+  }
+\keys_define:nn { osgstyler / metric-palette / padding }
+  {
+    none    .code:n = \__osgstyler_metric_put:nn { none }{#1},
+    compact .code:n = \__osgstyler_metric_put:nn { compact }{#1},
+    normal  .code:n = \__osgstyler_metric_put:nn { normal }{#1},
+    roomy   .code:n = \__osgstyler_metric_put:nn { roomy }{#1}
+  }
+\keys_define:nn { osgstyler / metric-palette / rule }
+  {
+    hairline .code:n = \__osgstyler_metric_put:nn { hairline }{#1},
+    thin     .code:n = \__osgstyler_metric_put:nn { thin }{#1},
+    normal   .code:n = \__osgstyler_metric_put:nn { normal }{#1},
+    thick    .code:n = \__osgstyler_metric_put:nn { thick }{#1}
+  }
+\keys_define:nn { osgstyler / metric-palette / radius }
+  {
+    square .code:n = \__osgstyler_metric_put:nn { square }{#1},
+    small  .code:n = \__osgstyler_metric_put:nn { small }{#1},
+    medium .code:n = \__osgstyler_metric_put:nn { medium }{#1},
+    round  .code:n = \__osgstyler_metric_put:nn { round }{#1}
+  }
+
+\cs_new_protected:Npn \__osgstyler_metric_category:nn #1#2
+  {
+    \tl_set:Nn \l__osgstyler_metric_category_tl {#1}
+    \keys_set:nn { osgstyler / metric-palette / #1 } {#2}
+  }
+\keys_define:nn { osgstyler / metric-palette }
+  {
+    spacing .code:n = \__osgstyler_metric_category:nn { spacing }{#1},
+    padding .code:n = \__osgstyler_metric_category:nn { padding }{#1},
+    rule    .code:n = \__osgstyler_metric_category:nn { rule }{#1},
+    radius  .code:n = \__osgstyler_metric_category:nn { radius }{#1}
+  }
+
+\cs_new_protected:Npn \__osgstyler_metric_defaults:
+  {
+    \__osgstyler_metric_category:nn { spacing }
+      { none=0pt, xs=.25\baselineskip, sm=.5\baselineskip,
+        md=1\baselineskip, lg=1.5\baselineskip, xl=2\baselineskip }
+    \__osgstyler_metric_category:nn { padding }
+      { none=0pt, compact=.35em, normal=.65em, roomy=1em }
+    \__osgstyler_metric_category:nn { rule }
+      { hairline=.2pt, thin=.4pt, normal=.7pt, thick=1.2pt }
+    \__osgstyler_metric_category:nn { radius }
+      { square=0pt, small=2pt, medium=4pt, round=6pt }
+  }
+
+\cs_new_protected:Npn \__osgstyler_metric_palette_declare:nn #1#2
+  {
+    \tl_set:Nn \l__osgstyler_metric_palette_tl {#1}
+    \__osgstyler_metric_defaults:
+    \keys_set:nn { osgstyler / metric-palette } {#2}
+    \prop_gput:Nnn \g__osgstyler_metric_palette_prop
+      { #1 / declared } { true }
+  }
+
+\NewDocumentCommand \DeclareOsgMetricPalette { m m }
+  { \__osgstyler_metric_palette_declare:nn {#1}{#2} }
+
+\NewDocumentCommand \UseOsgMetricPalette { m }
+  {
+    \prop_if_in:NnTF \g__osgstyler_metric_palette_prop { #1 / declared }
+      { \tl_gset:Nn \g__osgstyler_metric_palette_tl {#1} }
+      { \msg_error:nnn { osgstyler } { unknown-metric-palette } {#1} }
+  }
+
+\NewExpandableDocumentCommand \OsgMetricPaletteValue { m m m }
+  { \prop_item:Nn \g__osgstyler_metric_palette_prop { #1 / #2 / #3 } }
+
+\NewExpandableDocumentCommand \OsgMetric { m m }
+  {
+    \prop_item:Ne \g__osgstyler_metric_palette_prop
+      { \g__osgstyler_metric_palette_tl / #1 / #2 }
+  }
+
+\NewExpandableDocumentCommand \OsgActiveMetricPalette { }
+  { \tl_use:N \g__osgstyler_metric_palette_tl }
+
+\DeclareOsgMetricPalette { osgstyler-default } { }
+\UseOsgMetricPalette { osgstyler-default }
+
+
+\prop_new:N \g__osgstyler_list_palette_prop
+\tl_new:N \l__osgstyler_list_palette_tl
+\tl_new:N \l__osgstyler_list_type_tl
+\tl_new:N \l__osgstyler_list_value_tl
+
+\msg_new:nnnn { osgstyler } { unknown-list-palette }
+  { Unknown~list~palette~'#1'. }
+  { Declare~it~with~\token_to_str:N\DeclareOsgListPalette~before~using~it. }
+
+\cs_new_protected:Npn \__osgstyler_list_put:nn #1#2
+  {
+    \prop_gput:Nee \g__osgstyler_list_palette_prop
+      {
+        \l__osgstyler_list_palette_tl /
+        \l__osgstyler_list_type_tl / #1
+      }
+      { \exp_not:n {#2} }
+  }
+
+\keys_define:nn { osgstyler / list-palette / type }
+  {
+    1 .code:n = \__osgstyler_list_put:nn { 1 }{#1},
+    2 .code:n = \__osgstyler_list_put:nn { 2 }{#1},
+    3 .code:n = \__osgstyler_list_put:nn { 3 }{#1},
+    4 .code:n = \__osgstyler_list_put:nn { 4 }{#1}
+  }
+
+\cs_new_protected:Npn \__osgstyler_list_type:nn #1#2
+  {
+    \tl_set:Nn \l__osgstyler_list_type_tl {#1}
+    \keys_set:nn { osgstyler / list-palette / type } {#2}
+  }
+\keys_define:nn { osgstyler / list-palette }
+  {
+    itemize     .code:n = \__osgstyler_list_type:nn { itemize }{#1},
+    enumerate   .code:n = \__osgstyler_list_type:nn { enumerate }{#1},
+    description .code:n = \__osgstyler_list_type:nn { description }{#1}
+  }
+
+\cs_new_protected:Npn \__osgstyler_list_palette_declare:nn #1#2
+  {
+    \tl_set:Nn \l__osgstyler_list_palette_tl {#1}
+    \keys_set:nn { osgstyler / list-palette } {#2}
+    \prop_gput:Nnn \g__osgstyler_list_palette_prop { #1 / declared } { true }
+  }
+
+\NewDocumentCommand \DeclareOsgListPalette { m m }
+  { \__osgstyler_list_palette_declare:nn {#1}{#2} }
+
+\cs_new_protected:Npn \__osgstyler_list_apply_level:nnn #1#2#3
+  {
+    \prop_if_in:NnT \g__osgstyler_list_palette_prop { #1 / #2 / #3 }
+      {
+        % enumitem's own key=value scanner reads its options argument
+        % before full expansion, so handing it a macro call there (even
+        % one that expands to the right text) misparses -- \arabic*
+        % style placeholders in particular. Building the whole \setlist
+        % call as already-expanded literal text first, then executing
+        % that, avoids the issue entirely.
+        \tl_set:Ne \l__osgstyler_list_value_tl
+          {
+            \exp_not:N \setlist [ #2 , #3 ]
+              {
+                \prop_item:Nn \g__osgstyler_list_palette_prop
+                  { #1 / #2 / #3 }
+              }
+          }
+        \tl_use:N \l__osgstyler_list_value_tl
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_list_apply_type:nn #1#2
+  {
+    \clist_map_inline:nn { 1 , 2 , 3 , 4 }
+      { \__osgstyler_list_apply_level:nnn {#1}{#2}{##1} }
+  }
+
+\cs_new_protected:Npn \__osgstyler_list_palette_apply:n #1
+  {
+    \__osgstyler_list_apply_type:nn {#1} { itemize }
+    \__osgstyler_list_apply_type:nn {#1} { enumerate }
+    \__osgstyler_list_apply_type:nn {#1} { description }
+  }
+
+\NewDocumentCommand \UseOsgListPalette { m }
+  {
+    \prop_if_in:NnTF \g__osgstyler_list_palette_prop { #1 / declared }
+      { \__osgstyler_list_palette_apply:n {#1} }
+      { \msg_error:nnn { osgstyler } { unknown-list-palette } {#1} }
+  }
+
+\DeclareOsgListPalette { osgstyler-default } { }
+\UseOsgListPalette { osgstyler-default }
+
+\DeclareOsgListPalette { osl-modern }
+  {
+    itemize =
+      {
+        1 = { label = \textcolor{\OsgColorName{accent}}
+                { \rule[.15ex]{.9ex}{.9ex} } }
+      }
+  }
+
+\clist_const:Nn \c__osgstyler_decoration_families_clist
+  { line, background, enclosure, margin, affix }
+\clist_const:Nn \c__osgstyler_decoration_line_properties_clist
+  { position, pattern, color, thickness, offset }
+\clist_const:Nn \c__osgstyler_decoration_background_properties_clist
+  { color, opacity, shape }
+\clist_const:Nn \c__osgstyler_decoration_enclosure_properties_clist
+  { border-color, fill-color, pattern, thickness, radius, padding }
+\clist_const:Nn \c__osgstyler_decoration_margin_properties_clist
+  { side, color, pattern, thickness, offset }
+\clist_const:Nn \c__osgstyler_decoration_affix_properties_clist
+  { position, content, symbol, color, font, gap }
+
+\prop_new:N \g__osgstyler_decoration_prop
+\tl_new:N \l__osgstyler_decoration_name_tl
+\tl_new:N \l__osgstyler_decoration_family_tl
+\tl_new:N \l__osgstyler_decoration_instance_tl
+
+\msg_new:nnnn { osgstyler } { unknown-decoration }
+  { Unknown~decoration~'#1'. }
+  { Declare~it~with~\token_to_str:N\DeclareOsgDecoration~before~using~it. }
+\msg_new:nnnn { osgstyler } { unknown-decoration-family }
+  { Unknown~decoration~family~'#1'. }
+  { The~families~are~line,~background,~enclosure,~margin,~and~affix. }
+\msg_new:nnnn { osgstyler } { invalid-decoration-color }
+  { Decoration~'#1'~uses~unknown~color~slot~'#2'. }
+  { Use~a~portable~color-palette~slot. }
+\msg_new:nnnn { osgstyler } { invalid-decoration-font }
+  { Decoration~'#1'~uses~unknown~font~slot~'#2'. }
+  { Use~a~portable~font-palette~slot. }
+\msg_new:nnnn { osgstyler } { conflicting-affix-content }
+  { Affix~instance~'#2'~in~decoration~'#1'~has~both~content~and~symbol. }
+  { Use~content={...}~for~literal~material~or~symbol=...~for~a~symbol~resource. }
+
+\cs_new_protected:Npn \__osgstyler_decoration_instance_register:
+  {
+    \prop_get:NeNTF \g__osgstyler_decoration_prop
+      {
+        \l__osgstyler_decoration_name_tl /
+        \l__osgstyler_decoration_family_tl / instances
+      }
+      \l_tmpa_tl
+      { }
+      { \tl_clear:N \l_tmpa_tl }
+    \exp_args:NNV \clist_if_in:NnF
+      \l_tmpa_tl \l__osgstyler_decoration_instance_tl
+      {
+        \exp_args:NNV \clist_put_right:Nn
+          \l_tmpa_tl \l__osgstyler_decoration_instance_tl
+        \prop_gput:Nee \g__osgstyler_decoration_prop
+          {
+            \l__osgstyler_decoration_name_tl /
+            \l__osgstyler_decoration_family_tl / instances
+          }
+          { \l_tmpa_tl }
+      }
+    \prop_gput:Nee \g__osgstyler_decoration_prop
+      {
+        \l__osgstyler_decoration_name_tl /
+        \l__osgstyler_decoration_family_tl /
+        \l__osgstyler_decoration_instance_tl / present
+      }
+      { true }
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_put:nn #1#2
+  {
+    \__osgstyler_decoration_instance_register:
+    \prop_gput:Nee \g__osgstyler_decoration_prop
+      {
+        \l__osgstyler_decoration_name_tl /
+        \l__osgstyler_decoration_family_tl /
+        \l__osgstyler_decoration_instance_tl / #1
+      }
+      { \exp_not:n {#2} }
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_color_put:nn #1#2
+  {
+    \clist_if_in:NnTF \c__osgstyler_color_slots_clist {#2}
+      { \__osgstyler_decoration_put:nn {#1}{#2} }
+      { \msg_error:nnxx { osgstyler } { invalid-decoration-color }
+          { \l__osgstyler_decoration_name_tl } {#2} }
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_font_put:n #1
+  {
+    \clist_if_in:NnTF \c__osgstyler_font_slots_clist {#1}
+      { \__osgstyler_decoration_put:nn { font }{#1} }
+      { \msg_error:nnxx { osgstyler } { invalid-decoration-font }
+          { \l__osgstyler_decoration_name_tl } {#1} }
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_affix_payload_put:nn #1#2
+  {
+    \__osgstyler_decoration_instance_register:
+    \str_if_eq:nnTF {#1}{content}
+      { \tl_set:Nn \l_tmpa_tl { symbol } }
+      { \tl_set:Nn \l_tmpa_tl { content } }
+    \prop_if_in:NeT \g__osgstyler_decoration_prop
+      {
+        \l__osgstyler_decoration_name_tl /
+        \l__osgstyler_decoration_family_tl /
+        \l__osgstyler_decoration_instance_tl / \l_tmpa_tl
+      }
+      {
+        \msg_error:nnxx { osgstyler } { conflicting-affix-content }
+          { \l__osgstyler_decoration_name_tl }
+          { \l__osgstyler_decoration_instance_tl }
+      }
+    \__osgstyler_decoration_put:nn {#1}{#2}
+  }
+
+\keys_define:nn { osgstyler / decoration / line }
+  {
+    position  .code:n = \__osgstyler_decoration_put:nn { position }{#1},
+    pattern   .code:n = \__osgstyler_decoration_put:nn { pattern }{#1},
+    color     .code:n = \__osgstyler_decoration_color_put:nn { color }{#1},
+    thickness .code:n = \__osgstyler_decoration_put:nn { thickness }{#1},
+    offset    .code:n = \__osgstyler_decoration_put:nn { offset }{#1}
+  }
+\keys_define:nn { osgstyler / decoration / background }
+  {
+    color   .code:n = \__osgstyler_decoration_color_put:nn { color }{#1},
+    opacity .code:n = \__osgstyler_decoration_put:nn { opacity }{#1},
+    shape   .code:n = \__osgstyler_decoration_put:nn { shape }{#1}
+  }
+\keys_define:nn { osgstyler / decoration / enclosure }
+  {
+    border-color .code:n =
+      \__osgstyler_decoration_color_put:nn { border-color }{#1},
+    fill-color .code:n =
+      \__osgstyler_decoration_color_put:nn { fill-color }{#1},
+    pattern   .code:n = \__osgstyler_decoration_put:nn { pattern }{#1},
+    thickness .code:n = \__osgstyler_decoration_put:nn { thickness }{#1},
+    radius    .code:n = \__osgstyler_decoration_put:nn { radius }{#1},
+    padding   .code:n = \__osgstyler_decoration_put:nn { padding }{#1}
+  }
+\keys_define:nn { osgstyler / decoration / margin }
+  {
+    side      .code:n = \__osgstyler_decoration_put:nn { side }{#1},
+    color     .code:n = \__osgstyler_decoration_color_put:nn { color }{#1},
+    pattern   .code:n = \__osgstyler_decoration_put:nn { pattern }{#1},
+    thickness .code:n = \__osgstyler_decoration_put:nn { thickness }{#1},
+    offset    .code:n = \__osgstyler_decoration_put:nn { offset }{#1}
+  }
+\keys_define:nn { osgstyler / decoration / affix }
+  {
+    position .choices:nn = { before, after }
+      { \__osgstyler_decoration_put:nn { position }{#1} },
+    content .code:n =
+      \__osgstyler_decoration_affix_payload_put:nn { content }{#1},
+    symbol .code:n =
+      \__osgstyler_decoration_affix_payload_put:nn { symbol }{#1},
+    color .code:n = \__osgstyler_decoration_color_put:nn { color }{#1},
+    font  .code:n = \__osgstyler_decoration_font_put:n {#1},
+    gap   .code:n = \__osgstyler_decoration_put:nn { gap }{#1}
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_named_instance:n #1
+  {
+    \group_begin:
+      \tl_set:NV \l__osgstyler_decoration_instance_tl \l_keys_key_str
+      \exp_args:Ne \keys_set:nn
+        { osgstyler / decoration / \l__osgstyler_decoration_family_tl }
+        {#1}
+    \group_end:
+  }
+
+\clist_map_inline:Nn \c__osgstyler_decoration_families_clist
+  {
+    \keys_define:nn { osgstyler / decoration / #1 }
+      { unknown .code:n = \__osgstyler_decoration_named_instance:n {##1} }
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_component:nn #1#2
+  {
+    \tl_set:Nn \l__osgstyler_decoration_family_tl {#1}
+    \tl_set:Nn \l__osgstyler_decoration_instance_tl { default }
+    \prop_gput:Nee \g__osgstyler_decoration_prop
+      { \l__osgstyler_decoration_name_tl / #1 / present } { true }
+    \keys_set:nn { osgstyler / decoration / #1 } {#2}
+  }
+
+\keys_define:nn { osgstyler / decoration }
+  {
+    line       .code:n = \__osgstyler_decoration_component:nn { line }{#1},
+    background .code:n = \__osgstyler_decoration_component:nn { background }{#1},
+    enclosure  .code:n = \__osgstyler_decoration_component:nn { enclosure }{#1},
+    margin     .code:n = \__osgstyler_decoration_component:nn { margin }{#1},
+    affix      .code:n = \__osgstyler_decoration_component:nn { affix }{#1}
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_clear:n #1
+  {
+    \clist_map_inline:Nn \c__osgstyler_decoration_families_clist
+      {
+        \prop_gremove:Nn \g__osgstyler_decoration_prop { #1 / ##1 / present }
+        \prop_get:NnNT \g__osgstyler_decoration_prop
+          { #1 / ##1 / instances } \l_tmpa_tl
+          {
+            \clist_map_inline:Vn \l_tmpa_tl
+              {
+                \prop_gremove:Nn \g__osgstyler_decoration_prop
+                  { #1 / ##1 / ####1 / present }
+                \clist_map_inline:cn
+                  { c__osgstyler_decoration_##1_properties_clist }
+                  { \prop_gremove:Nn \g__osgstyler_decoration_prop
+                      { #1 / ##1 / ####1 / ########1 } }
+              }
+          }
+        \prop_gremove:Nn \g__osgstyler_decoration_prop
+          { #1 / ##1 / instances }
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_declare:nn #1#2
+  {
+    \__osgstyler_decoration_clear:n {#1}
+    \tl_set:Nn \l__osgstyler_decoration_name_tl {#1}
+    \keys_set:nn { osgstyler / decoration } {#2}
+    \prop_gput:Nnn \g__osgstyler_decoration_prop { #1 / declared } { true }
+  }
+
+\NewDocumentCommand \DeclareOsgDecoration { m m }
+  { \__osgstyler_decoration_declare:nn {#1}{#2} }
+
+\NewExpandableDocumentCommand \OsgDecorationValue { m m m }
+  { \prop_item:Nn \g__osgstyler_decoration_prop { #1 / #2 / default / #3 } }
+
+\NewExpandableDocumentCommand \OsgDecorationInstanceValue { m m m m }
+  { \prop_item:Nn \g__osgstyler_decoration_prop { #1 / #2 / #3 / #4 } }
+
+\NewExpandableDocumentCommand \OsgDecorationInstances { m m }
+  { \prop_item:Nn \g__osgstyler_decoration_prop { #1 / #2 / instances } }
+
+\prg_new_conditional:Npnn \__osgstyler_decoration_component_if:nn #1#2
+  { T, F, TF }
+  {
+    \clist_if_in:NnTF \c__osgstyler_decoration_families_clist {#2}
+      {
+        \prop_if_in:NnTF \g__osgstyler_decoration_prop
+          { #1 / #2 / present }
+          { \prg_return_true: } { \prg_return_false: }
+      }
+      {
+        \msg_error:nnn { osgstyler } { unknown-decoration-family } {#2}
+        \prg_return_false:
+      }
+  }
+
+\NewDocumentCommand \OsgDecorationIfHasComponentTF { m m m m }
+  { \__osgstyler_decoration_component_if:nnTF {#1}{#2}{#3}{#4} }
+
+\NewDocumentCommand \OsgDecorationIfHasInstanceTF { m m m m m }
+  {
+    \prop_if_in:NnTF \g__osgstyler_decoration_prop
+      { #1 / #2 / #3 / present } {#4}{#5}
+  }
+
+\NewExpandableDocumentCommand \OsgDecorationFamilies { }
+  { \clist_use:Nn \c__osgstyler_decoration_families_clist { , } }
+
+\tl_new:N \l__osgstyler_inline_font_tl
+\tl_new:N \l__osgstyler_inline_color_tl
+\tl_new:N \l__osgstyler_inline_decoration_tl
+\tl_new:N \l__osgstyler_inline_semantics_tl
+\tl_new:N \l__osgstyler_inline_weight_tl
+\tl_new:N \l__osgstyler_inline_shape_tl
+\tl_new:N \l__osgstyler_inline_command_socket_tl
+\prop_new:N \g__osgstyler_inline_command_socket_prop
+\prop_new:N \g__osgstyler_inline_command_plug_prop
+
+\msg_new:nnnn { osgstyler } { unknown-decoration-for-style }
+  { Inline~style~uses~unknown~decoration~'#1'. }
+  { Declare~the~decoration~before~using~the~inline~style. }
+\msg_new:nnnn { osgstyler } { unknown-inline-weight }
+  { Unknown~inline~font~weight~'#1'. }
+  { Use~inherit,~regular,~or~bold. }
+\msg_new:nnnn { osgstyler } { unknown-inline-shape }
+  { Unknown~inline~font~shape~'#1'. }
+  { Use~inherit,~upright,~italic,~slanted,~or~small-caps. }
+\msg_new:nnnn { osgstyler } { unbound-inline-command }
+  { Command~'#1'~is~not~managed~by~osgstyler. }
+  { Bind~it~with~\token_to_str:N\BindOsgInlineCommand~first. }
+
+\bool_new:N \g__osgstyler_decoration_backend_bool
+\NewDocumentCommand \OsgDecorationProcessorAvailableTF { m m }
+  { \bool_if:NTF \g__osgstyler_decoration_backend_bool {#1}{#2} }
+
+\msg_new:nnnn { osgstyler } { decoration-requires-lua }
+  { Feature~'#1'~requires~LuaLaTeX. }
+  { Compile~with~LuaLaTeX,~or~use~osgstyler~without~this~feature. }
+\msg_new:nnnn { osgstyler } { unresolved-symbol }
+  { Affix~symbol~'#1'~has~no~symbol~backend. }
+  { Use~literal~content~until~a~symbol~set~is~active. }
+\msg_new:nnnn { osgstyler } { unsupported-radius }
+  { Inline~enclosure~radius~'#1'~is~not~supported. }
+  { The~active~decoration~backend~uses~square~corners. }
+
+\tl_new:N \l__osgstyler_decoration_content_tl
+\tl_new:N \l__osgstyler_decoration_before_tl
+\tl_new:N \l__osgstyler_decoration_after_tl
+\tl_new:N \l__osgstyler_decoration_value_tl
+\tl_new:N \l__osgstyler_decoration_gap_tl
+\tl_new:N \l__osgstyler_decoration_color_tl
+\tl_new:N \l__osgstyler_decoration_instances_tl
+\seq_new:N \l__osgstyler_decoration_metric_seq
+
+\cs_new_protected:Npn \__osgstyler_decoration_value:nnnnN #1#2#3#4#5
+  { \tl_set:Nx #5 { \OsgDecorationInstanceValue {#1}{#2}{#3}{#4} } }
+
+\cs_new_protected:Npn \__osgstyler_decoration_default:Nn #1#2
+  { \tl_if_empty:NT #1 { \tl_set:Nn #1 {#2} } }
+
+\cs_new_protected:Npn \__osgstyler_decoration_metric_resolve:nN #1#2
+  {
+    \seq_set_split:Nnn \l__osgstyler_decoration_metric_seq {/}{#1}
+    \int_compare:nNnTF { \seq_count:N \l__osgstyler_decoration_metric_seq } = { 2 }
+      {
+        \tl_set:Nx #2
+          {
+            \OsgMetric
+              { \seq_item:Nn \l__osgstyler_decoration_metric_seq {1} }
+              { \seq_item:Nn \l__osgstyler_decoration_metric_seq {2} }
+          }
+      }
+      { \tl_set:Nn #2 {#1} }
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_affix_material:nnn #1#2#3
+  {
+    \__osgstyler_decoration_value:nnnnN {#1}{affix}{#2}{gap}
+      \l__osgstyler_decoration_gap_tl
+    \__osgstyler_decoration_default:Nn \l__osgstyler_decoration_gap_tl { 0pt }
+    \exp_args:NV \__osgstyler_decoration_metric_resolve:nN
+      \l__osgstyler_decoration_gap_tl \l__osgstyler_decoration_gap_tl
+    \str_if_eq:nnT {#3}{after} { \hspace{\l__osgstyler_decoration_gap_tl} }
+    \group_begin:
+      \__osgstyler_decoration_value:nnnnN {#1}{affix}{#2}{font}
+        \l__osgstyler_decoration_value_tl
+      \tl_if_empty:NF \l__osgstyler_decoration_value_tl
+        { \exp_args:NV \UseOsgFont \l__osgstyler_decoration_value_tl }
+      \__osgstyler_decoration_value:nnnnN {#1}{affix}{#2}{color}
+        \l__osgstyler_decoration_color_tl
+      \tl_if_empty:NF \l__osgstyler_decoration_color_tl
+        {
+          \tl_set:Nx \l__osgstyler_decoration_color_tl
+            { \OsgColorName { \l__osgstyler_decoration_color_tl } }
+          \color{\l__osgstyler_decoration_color_tl}
+        }
+      \__osgstyler_decoration_value:nnnnN {#1}{affix}{#2}{content}
+        \l__osgstyler_decoration_value_tl
+      \tl_if_empty:NTF \l__osgstyler_decoration_value_tl
+        {
+          \__osgstyler_decoration_value:nnnnN {#1}{affix}{#2}{symbol}
+            \l__osgstyler_decoration_value_tl
+          \tl_if_empty:NF \l__osgstyler_decoration_value_tl
+            { \msg_warning:nne { osgstyler } { unresolved-symbol }
+                \l__osgstyler_decoration_value_tl }
+        }
+        { \tl_use:N \l__osgstyler_decoration_value_tl }
+    \group_end:
+    \str_if_eq:nnT {#3}{before} { \hspace{\l__osgstyler_decoration_gap_tl} }
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_affixes_apply:nn #1#2
+  {
+    \tl_clear:N \l__osgstyler_decoration_before_tl
+    \tl_clear:N \l__osgstyler_decoration_after_tl
+    \tl_set:Nx \l__osgstyler_decoration_instances_tl
+      { \OsgDecorationInstances {#1}{affix} }
+    \clist_map_inline:Vn \l__osgstyler_decoration_instances_tl
+      {
+        \__osgstyler_decoration_value:nnnnN {#1}{affix}{##1}{position}
+          \l__osgstyler_decoration_value_tl
+        \str_if_eq:VnTF \l__osgstyler_decoration_value_tl { after }
+          {
+            \tl_put_right:Nn \l__osgstyler_decoration_after_tl
+              { \__osgstyler_decoration_affix_material:nnn {#1}{##1}{after} }
+          }
+          {
+            \tl_put_right:Nn \l__osgstyler_decoration_before_tl
+              { \__osgstyler_decoration_affix_material:nnn {#1}{##1}{before} }
+          }
+      }
+    \tl_set:Nx \l__osgstyler_decoration_content_tl
+      {
+        \exp_not:V \l__osgstyler_decoration_before_tl
+        \exp_not:n {#2}
+        \exp_not:V \l__osgstyler_decoration_after_tl
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_enclosure_apply:nnn #1#2#3
+  {
+    \group_begin:
+      \__osgstyler_decoration_value:nnnnN {#1}{enclosure}{#2}{border-color}
+        \l__osgstyler_decoration_color_tl
+      \__osgstyler_decoration_default:Nn \l__osgstyler_decoration_color_tl { primary }
+      \tl_set:Nx \l__osgstyler_decoration_color_tl
+        { \OsgColorName { \l__osgstyler_decoration_color_tl } }
+      \__osgstyler_decoration_value:nnnnN {#1}{enclosure}{#2}{fill-color}
+        \l__osgstyler_decoration_value_tl
+      \__osgstyler_decoration_default:Nn \l__osgstyler_decoration_value_tl { background }
+      \tl_set:Nx \l_tmpa_tl { \OsgColorName { \l__osgstyler_decoration_value_tl } }
+      \__osgstyler_decoration_value:nnnnN {#1}{enclosure}{#2}{thickness}
+        \l__osgstyler_decoration_value_tl
+      \__osgstyler_decoration_default:Nn \l__osgstyler_decoration_value_tl { rule/thin }
+      \exp_args:NV \__osgstyler_decoration_metric_resolve:nN
+        \l__osgstyler_decoration_value_tl \l__osgstyler_decoration_value_tl
+      \setlength\fboxrule{\l__osgstyler_decoration_value_tl}
+      \__osgstyler_decoration_value:nnnnN {#1}{enclosure}{#2}{padding}
+        \l__osgstyler_decoration_value_tl
+      \__osgstyler_decoration_default:Nn \l__osgstyler_decoration_value_tl { padding/normal }
+      \exp_args:NV \__osgstyler_decoration_metric_resolve:nN
+        \l__osgstyler_decoration_value_tl \l__osgstyler_decoration_value_tl
+      \setlength\fboxsep{\l__osgstyler_decoration_value_tl}
+      \__osgstyler_decoration_value:nnnnN {#1}{enclosure}{#2}{radius}
+        \l__osgstyler_decoration_value_tl
+      \tl_if_empty:NF \l__osgstyler_decoration_value_tl
+        {
+          \str_if_eq:VnF \l__osgstyler_decoration_value_tl { 0pt }
+            { \msg_warning:nne { osgstyler } { unsupported-radius }
+                \l__osgstyler_decoration_value_tl }
+        }
+      \fcolorbox{\l__osgstyler_decoration_color_tl}{\l_tmpa_tl}{#3}
+    \group_end:
+  }
+
+\cs_new_protected:Npn \__osgstyler_decoration_processor_default:nn #1#2
+  {
+    \group_begin:
+      \OsgDecorationIfHasComponentTF {#1}{background}
+        { \msg_error:nnn { osgstyler } { decoration-requires-lua } {#1} }
+        { }
+      \OsgDecorationIfHasComponentTF {#1}{line}
+        { \msg_error:nnn { osgstyler } { decoration-requires-lua } {#1} }
+        { }
+      \__osgstyler_decoration_affixes_apply:nn {#1}{#2}
+      \OsgDecorationIfHasComponentTF {#1}{enclosure}
+        {
+          \tl_set:Nx \l__osgstyler_decoration_instances_tl
+            { \OsgDecorationInstances {#1}{enclosure} }
+          \clist_map_inline:Vn \l__osgstyler_decoration_instances_tl
+            {
+              \tl_set:Nx \l__osgstyler_decoration_content_tl
+                {
+                  \__osgstyler_decoration_enclosure_apply:nnn {#1}{##1}
+                    { \exp_not:V \l__osgstyler_decoration_content_tl }
+                }
+            }
+        }
+        { }
+      \tl_use:N \l__osgstyler_decoration_content_tl
+    \group_end:
+  }
+\cs_new_protected:Npn \__osgstyler_semantic_processor_default:nn #1#2 {#2}
+
+\seq_new:N \g__osgstyler_decoration_processor_seq
+\seq_gput_right:Nn \g__osgstyler_decoration_processor_seq
+  { \__osgstyler_decoration_processor_default:nn }
+\seq_new:N \g__osgstyler_semantic_processor_seq
+\seq_gput_right:Nn \g__osgstyler_semantic_processor_seq
+  { \__osgstyler_semantic_processor_default:nn }
+
+\tl_new:N \l__osgstyler_processor_content_tl
+\cs_new_protected:Npn \__osgstyler_processor_chain_apply:Nnn #1#2#3
+  {
+    \group_begin:
+      \tl_set:Nn \l__osgstyler_processor_content_tl {#3}
+      \seq_map_inline:Nn #1
+        {
+          \tl_set:Nx \l__osgstyler_processor_content_tl
+            { ##1 {#2} { \exp_not:o {\l__osgstyler_processor_content_tl} } }
+        }
+      \tl_use:N \l__osgstyler_processor_content_tl
+    \group_end:
+  }
+\cs_new_protected:Npn \__osgstyler_decoration_processor:nn #1#2
+  {
+    \__osgstyler_processor_chain_apply:Nnn
+      \g__osgstyler_decoration_processor_seq {#1}{#2}
+  }
+\cs_new_protected:Npn \__osgstyler_semantic_processor:nn #1#2
+  {
+    \__osgstyler_processor_chain_apply:Nnn
+      \g__osgstyler_semantic_processor_seq {#1}{#2}
+  }
+
+\NewDocumentCommand \SetOsgDecorationProcessor { m }
+  {
+    \seq_gclear:N \g__osgstyler_decoration_processor_seq
+    \seq_gput_right:Nn \g__osgstyler_decoration_processor_seq {#1}
+  }
+\NewDocumentCommand \SetOsgSemanticProcessor { m }
+  {
+    \seq_gclear:N \g__osgstyler_semantic_processor_seq
+    \seq_gput_right:Nn \g__osgstyler_semantic_processor_seq {#1}
+  }
+
+\cs_new_protected:Npn \__osgstyler_inline_visual_apply:n #1
+  {
+    \group_begin:
+      \tl_if_eq:VnF \l__osgstyler_inline_font_tl { none }
+        { \exp_args:NV \UseOsgFont \l__osgstyler_inline_font_tl }
+      \str_case:VnF \l__osgstyler_inline_weight_tl
+        {
+          { inherit } { }
+          { regular } { \mdseries }
+          { bold }    { \bfseries }
+        }
+        { \msg_error:nne { osgstyler } { unknown-inline-weight }
+            { \l__osgstyler_inline_weight_tl } }
+      \str_case:VnF \l__osgstyler_inline_shape_tl
+        {
+          { inherit }    { }
+          { upright }    { \upshape }
+          { italic }     { \itshape }
+          { slanted }    { \slshape }
+          { small-caps } { \scshape }
+        }
+        { \msg_error:nne { osgstyler } { unknown-inline-shape }
+            { \l__osgstyler_inline_shape_tl } }
+      \tl_if_eq:VnF \l__osgstyler_inline_color_tl { none }
+        {
+          \exp_args:NNV \clist_if_in:NnTF
+            \c__osgstyler_color_slots_clist \l__osgstyler_inline_color_tl
+            {
+              \use:e
+                {
+                  \exp_not:N \color
+                    { \OsgColorName { \l__osgstyler_inline_color_tl } }
+                }
+            }
+            { \msg_error:nne { osgstyler } { unknown-color-slot }
+                \l__osgstyler_inline_color_tl }
+        }
+      \tl_if_eq:VnTF \l__osgstyler_inline_decoration_tl { none }
+        {#1}
+        {
+          \prop_if_in:NeTF \g__osgstyler_decoration_prop
+            { \l__osgstyler_inline_decoration_tl / declared }
+            {
+              \exp_args:NV \__osgstyler_decoration_processor:nn
+                \l__osgstyler_inline_decoration_tl {#1}
+            }
+            {
+              \msg_error:nne { osgstyler } { unknown-decoration-for-style }
+                \l__osgstyler_inline_decoration_tl
+              #1
+            }
+        }
+    \group_end:
+  }
+
+\cs_new_protected:Npn \__osgstyler_inline_apply:n #1
+  {
+    \tl_if_eq:VnTF \l__osgstyler_inline_semantics_tl { none }
+      { \__osgstyler_inline_visual_apply:n {#1} }
+      {
+        \exp_args:NV \__osgstyler_semantic_processor:nn
+          \l__osgstyler_inline_semantics_tl
+          { \__osgstyler_inline_visual_apply:n {#1} }
+      }
+  }
+
+\NewTemplateType { osgstyler-inline } { 1 }
+\DeclareTemplateInterface { osgstyler-inline } { standard } { 1 }
+  {
+    font       : tokenlist = main,
+    weight     : tokenlist = inherit,
+    shape      : tokenlist = inherit,
+    color      : tokenlist = text,
+    decoration : tokenlist = none,
+    semantics  : tokenlist = none
+  }
+\DeclareTemplateCode { osgstyler-inline } { standard } { 1 }
+  {
+    font       = \l__osgstyler_inline_font_tl,
+    weight     = \l__osgstyler_inline_weight_tl,
+    shape      = \l__osgstyler_inline_shape_tl,
+    color      = \l__osgstyler_inline_color_tl,
+    decoration = \l__osgstyler_inline_decoration_tl,
+    semantics  = \l__osgstyler_inline_semantics_tl
+  }
+  { \__osgstyler_inline_apply:n {#1} }
+
+\NewDocumentCommand \DeclareOsgInlineStyle { m m }
+  { \DeclareInstance { osgstyler-inline } {#1} { standard } {#2} }
+
+\NewDocumentCommand \UseOsgInlineStyle { m m }
+  { \UseInstance { osgstyler-inline } {#1} {#2} }
+
+\NewDocumentCommand \EditOsgInlineStyle { m m }
+  { \EditInstance { osgstyler-inline } {#1} {#2} }
+
+\prop_new:N \g__osgstyler_mode_aware_command_prop
+
+\cs_new_protected:Npn \__osgstyler_make_mode_aware:Nn #1#2
+  {
+    \cs_if_exist:NT \MakeOverlayAwareCommand
+      {
+        \prop_if_in:NeF \g__osgstyler_mode_aware_command_prop
+          { \cs_to_str:N #1 }
+          {
+            \MakeOverlayAwareCommand
+              [ arguments = {#2}, fallback = flatten ] #1
+            \prop_gput:Nee \g__osgstyler_mode_aware_command_prop
+              { \cs_to_str:N #1 } { true }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_inline_command_define_existing:Nn #1#2
+  { \RenewDocumentCommand #1 { +m } { \UseSocket {#2} {##1} } }
+
+\cs_new_protected:Npn \__osgstyler_inline_command_define_new:Nn #1#2
+  { \NewDocumentCommand #1 { +m } { \UseSocket {#2} {##1} } }
+
+\cs_new_protected:Npn \__osgstyler_inline_command_socket_new:N #1
+  {
+    \tl_set:Nx \l__osgstyler_inline_command_socket_tl
+      { osgstyler/inline-command/\cs_to_str:N #1 }
+    \NewSocket { \l__osgstyler_inline_command_socket_tl } { 1 }
+    \cs_if_exist:NTF #1
+      {
+        \exp_args:Nc \NewCommandCopy
+          { __osgstyler_inline_original_\cs_to_str:N #1:n } #1
+        \NewSocketPlug { \l__osgstyler_inline_command_socket_tl } { original }
+          {
+            \use:c
+              { __osgstyler_inline_original_\cs_to_str:N #1:n } {##1}
+          }
+        \NewSocketPlug { \l__osgstyler_inline_command_socket_tl } { default }
+          {
+            \use:c
+              { __osgstyler_inline_original_\cs_to_str:N #1:n } {##1}
+          }
+        \prop_gput:Nee \g__osgstyler_inline_command_plug_prop
+          { \l__osgstyler_inline_command_socket_tl / original } { true }
+        \exp_args:NNV \__osgstyler_inline_command_define_existing:Nn
+          #1 \l__osgstyler_inline_command_socket_tl
+      }
+      {
+        \NewSocketPlug { \l__osgstyler_inline_command_socket_tl } { default }
+          {##1}
+        \exp_args:NNV \__osgstyler_inline_command_define_new:Nn
+          #1 \l__osgstyler_inline_command_socket_tl
+      }
+    \prop_gput:Nee \g__osgstyler_inline_command_socket_prop
+      { \cs_to_str:N #1 } { \l__osgstyler_inline_command_socket_tl }
+  }
+
+\cs_new_protected:Npn \__osgstyler_inline_command_bind:Nn #1#2
+  {
+    \prop_get:NeNTF \g__osgstyler_inline_command_socket_prop
+      { \cs_to_str:N #1 } \l__osgstyler_inline_command_socket_tl
+      { }
+      { \__osgstyler_inline_command_socket_new:N #1 }
+    \prop_if_in:NeF \g__osgstyler_inline_command_plug_prop
+      { \l__osgstyler_inline_command_socket_tl / #2 }
+      {
+        \NewSocketPlug { \l__osgstyler_inline_command_socket_tl }
+          { style/#2 } { \UseOsgInlineStyle {#2} {##1} }
+        \prop_gput:Nee \g__osgstyler_inline_command_plug_prop
+          { \l__osgstyler_inline_command_socket_tl / #2 } { true }
+      }
+    \AssignSocketPlug { \l__osgstyler_inline_command_socket_tl } { style/#2 }
+    \__osgstyler_make_mode_aware:Nn #1 { +m }
+    % Bound inline commands have exactly one content argument and are therefore
+    % transparent to presitemize's initial-case transformation.  The package
+    % hook also covers the load order osgstyler -> presitemize.
+    \cs_if_exist:NTF \DeclarePresInitialTransparentCommand
+      { \DeclarePresInitialTransparentCommand #1 }
+      {
+        \AddToHook { package/osglecture-presitemize/after }
+          { \DeclarePresInitialTransparentCommand #1 }
+      }
+  }
+
+\NewDocumentCommand \BindOsgInlineCommand { m m }
+  { \__osgstyler_inline_command_bind:Nn #1 {#2} }
+
+\NewDocumentCommand \RestoreOsgInlineCommand { m }
+  {
+    \prop_get:NeNTF \g__osgstyler_inline_command_socket_prop
+      { \cs_to_str:N #1 } \l__osgstyler_inline_command_socket_tl
+      {
+        \AssignSocketPlug { \l__osgstyler_inline_command_socket_tl }
+          { default }
+      }
+      { \msg_error:nne { osgstyler } { unbound-inline-command }
+          { \token_to_str:N #1 } }
+  }
+
+\cs_new_protected:Npn \__osgstyler_inline_command_default:N #1
+  {
+    \prop_get:NeNTF \g__osgstyler_inline_command_socket_prop
+      { \cs_to_str:N #1 } \l__osgstyler_inline_command_socket_tl
+      { }
+      { \__osgstyler_inline_command_socket_new:N #1 }
+    \AssignSocketPlug { \l__osgstyler_inline_command_socket_tl } { default }
+  }
+
+\DeclareOsgDecoration { osgstyler-underline }
+  {
+    line =
+      {
+        default =
+          { position=below, pattern=solid, color=text,
+            thickness=rule/thin, offset=.1ex }
+      }
+  }
+\DeclareOsgDecoration { osgstyler-highlight }
+  { background = { color=accent, opacity=1, shape=text } }
+\DeclareOsgDecoration { osgstyler-frame }
+  {
+    enclosure =
+      { border-color=primary, fill-color=background, pattern=solid,
+        thickness=rule/thin, radius=0pt, padding=padding/normal }
+  }
+
+\DeclareOsgInlineStyle { emphasis }
+  { font=none, weight=inherit, shape=italic, color=none,
+    decoration=none, semantics=emphasis }
+\DeclareOsgInlineStyle { strong }
+  { font=none, weight=bold, shape=inherit, color=none,
+    decoration=none, semantics=strong }
+\DeclareOsgInlineStyle { underline }
+  { font=none, color=none, decoration=osgstyler-underline, semantics=none }
+\DeclareOsgInlineStyle { highlight }
+  { font=none, color=none, decoration=osgstyler-highlight, semantics=none }
+\DeclareOsgInlineStyle { frame }
+  { font=none, color=none, decoration=osgstyler-frame, semantics=none }
+
+\NewDocumentCommand \UseOsgStandardInlineCommands { }
+  {
+    \BindOsgInlineCommand \emph { emphasis }
+    \BindOsgInlineCommand \textbf { strong }
+    \BindOsgInlineCommand \uline { underline }
+    \BindOsgInlineCommand \highlight { highlight }
+    \BindOsgInlineCommand \fbox { frame }
+  }
+
+\NewDocumentCommand \UseOsgDefaultInlineCommands { }
+  {
+    \__osgstyler_inline_command_default:N \emph
+    \__osgstyler_inline_command_default:N \textbf
+    \__osgstyler_inline_command_default:N \uline
+    \__osgstyler_inline_command_default:N \highlight
+    \__osgstyler_inline_command_default:N \fbox
+  }
+
+\BindOsgInlineCommand \highlight { highlight }
+
+
+\tl_new:N \l__osgstyler_block_background_tl
+\tl_new:N \l__osgstyler_block_rule_color_tl
+\tl_new:N \l__osgstyler_block_before_tl
+\tl_new:N \l__osgstyler_block_after_tl
+\tl_new:N \l__osgstyler_block_layout_tl
+\tl_new:N \l__osgstyler_block_head_bg_tl
+\tl_new:N \l__osgstyler_block_head_fg_tl
+\tl_new:N \l__osgstyler_block_head_font_tl
+\tl_new:N \l__osgstyler_block_head_rule_color_tl
+\tl_new:N \l__osgstyler_block_foot_rule_color_tl
+\tl_new:N \l__osgstyler_block_body_bg_tl
+\dim_new:N \l__osgstyler_block_rule_dim
+\dim_new:N \l__osgstyler_block_padding_dim
+\dim_new:N \l__osgstyler_block_padding_top_dim
+\dim_new:N \l__osgstyler_block_padding_right_dim
+\dim_new:N \l__osgstyler_block_padding_bottom_dim
+\dim_new:N \l__osgstyler_block_padding_left_dim
+\tl_new:N \l__osgstyler_block_shadow_color_tl
+\dim_new:N \l__osgstyler_block_corner_radius_dim
+\dim_new:N \l__osgstyler_block_shadow_offset_dim
+\dim_new:N \l__osgstyler_block_head_padding_dim
+\dim_new:N \l__osgstyler_block_head_padding_top_dim
+\dim_new:N \l__osgstyler_block_head_padding_right_dim
+\dim_new:N \l__osgstyler_block_head_padding_bottom_dim
+\dim_new:N \l__osgstyler_block_head_padding_left_dim
+\dim_new:N \l__osgstyler_block_head_rule_dim
+\dim_new:N \l__osgstyler_block_foot_rule_dim
+\dim_new:N \l__osgstyler_block_body_padding_dim
+\dim_new:N \l__osgstyler_block_body_padding_top_dim
+\dim_new:N \l__osgstyler_block_body_padding_right_dim
+\dim_new:N \l__osgstyler_block_body_padding_bottom_dim
+\dim_new:N \l__osgstyler_block_body_padding_left_dim
+\bool_new:N \l__osgstyler_block_shadow_bool
+
+\tl_new:N \l__osgstyler_block_title_tl
+
+\NewTemplateType { osgstyler-block } { 1 }
+\DeclareTemplateInterface { osgstyler-block } { standard } { 1 }
+  {
+    background    : tokenlist = none,
+    rule-color    : tokenlist = structure,
+    rule-thickness: length = 0pt,
+    padding       : length = 0pt,
+    padding-top   : length = -1pt,
+    padding-right : length = -1pt,
+    padding-bottom: length = -1pt,
+    padding-left  : length = -1pt,
+    corner-radius : length = 0pt,
+    shadow        : boolean = false,
+    shadow-offset : length = 2pt,
+    shadow-color  : tokenlist = structure!30,
+    before        : tokenlist =,
+    after         : tokenlist =,
+    layout        : choice { plain, titled } = plain,
+    head-background     : tokenlist = structure,
+    head-color         : tokenlist = background,
+    head-font          : tokenlist = \normalfont \bfseries,
+    head-padding       : length = 0.35em,
+    head-padding-top   : length = -1pt,
+    head-padding-right : length = -1pt,
+    head-padding-bottom: length = -1pt,
+    head-padding-left  : length = -1pt,
+    head-rule-color    : tokenlist = structure,
+    head-rule-thickness: length = 0pt,
+    foot-rule-color    : tokenlist = structure,
+    foot-rule-thickness: length = 0pt,
+    body-background    : tokenlist = none,
+    body-padding       : length = 0.4em,
+    body-padding-top   : length = -1pt,
+    body-padding-right : length = -1pt,
+    body-padding-bottom: length = -1pt,
+    body-padding-left  : length = -1pt
+  }
+\DeclareTemplateCode { osgstyler-block } { standard } { 1 }
+  {
+    background = \l__osgstyler_block_background_tl,
+    rule-color = \l__osgstyler_block_rule_color_tl,
+    rule-thickness = \l__osgstyler_block_rule_dim,
+    padding = \l__osgstyler_block_padding_dim,
+    padding-top = \l__osgstyler_block_padding_top_dim,
+    padding-right = \l__osgstyler_block_padding_right_dim,
+    padding-bottom = \l__osgstyler_block_padding_bottom_dim,
+    padding-left = \l__osgstyler_block_padding_left_dim,
+    corner-radius = \l__osgstyler_block_corner_radius_dim,
+    shadow = \l__osgstyler_block_shadow_bool,
+    shadow-offset = \l__osgstyler_block_shadow_offset_dim,
+    shadow-color = \l__osgstyler_block_shadow_color_tl,
+    before = \l__osgstyler_block_before_tl,
+    after = \l__osgstyler_block_after_tl,
+    layout =
+      {
+        plain  = \tl_set:Nn \l__osgstyler_block_layout_tl { plain },
+        titled = \tl_set:Nn \l__osgstyler_block_layout_tl { titled }
+      },
+    head-background = \l__osgstyler_block_head_bg_tl,
+    head-color = \l__osgstyler_block_head_fg_tl,
+    head-font = \l__osgstyler_block_head_font_tl,
+    head-padding = \l__osgstyler_block_head_padding_dim,
+    head-padding-top = \l__osgstyler_block_head_padding_top_dim,
+    head-padding-right = \l__osgstyler_block_head_padding_right_dim,
+    head-padding-bottom = \l__osgstyler_block_head_padding_bottom_dim,
+    head-padding-left = \l__osgstyler_block_head_padding_left_dim,
+    head-rule-color = \l__osgstyler_block_head_rule_color_tl,
+    head-rule-thickness = \l__osgstyler_block_head_rule_dim,
+    foot-rule-color = \l__osgstyler_block_foot_rule_color_tl,
+    foot-rule-thickness = \l__osgstyler_block_foot_rule_dim,
+    body-background = \l__osgstyler_block_body_bg_tl,
+    body-padding = \l__osgstyler_block_body_padding_dim,
+    body-padding-top = \l__osgstyler_block_body_padding_top_dim,
+    body-padding-right = \l__osgstyler_block_body_padding_right_dim,
+    body-padding-bottom = \l__osgstyler_block_body_padding_bottom_dim,
+    body-padding-left = \l__osgstyler_block_body_padding_left_dim
+  }
+  { \__osgstyler_block_padding_resolve: \__osgstyler_block_typeset:n {#1} }
+
+\cs_new_protected:Npn \__osgstyler_block_padding_fallback:NN #1#2
+  { \dim_compare:nNnT {#1} < { 0pt } { \dim_set_eq:NN #1#2 } }
+\cs_new_protected:Npn \__osgstyler_block_padding_resolve:
+  {
+    \clist_map_inline:nn { top,right,bottom,left }
+      {
+        \exp_args:Nc \__osgstyler_block_padding_fallback:NN
+          { l__osgstyler_block_padding_##1_dim }
+          \l__osgstyler_block_padding_dim
+        \exp_args:Nc \__osgstyler_block_padding_fallback:NN
+          { l__osgstyler_block_head_padding_##1_dim }
+          \l__osgstyler_block_head_padding_dim
+        \exp_args:Nc \__osgstyler_block_padding_fallback:NN
+          { l__osgstyler_block_body_padding_##1_dim }
+          \l__osgstyler_block_body_padding_dim
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_block_use:nnn #1#2#3
+  {
+    \tl_set:Nn \l__osgstyler_block_title_tl {#2}
+    \UseInstance { osgstyler-block } {#1} {#3}
+  }
+
+\cs_new:Npn \__osgstyler_block_bg:n #1
+  { \str_if_eq:nnTF {#1} { none } { \OsgColorName{background} } { \OsgColorName{#1} } }
+\cs_generate_variant:Nn \__osgstyler_block_bg:n { V }
+
+\box_new:N \l__osgstyler_block_content_box
+\msg_new:nnn { osgstyler } { no-pgfcore }
+  { Rounded~corners~and~shadows~on~blocks~need~\token_to_str:N\usepackage
+    {pgfcore}.~Falling~back~to~a~square~frame. }
+\bool_new:N \g__osgstyler_block_pgf_warned_bool
+\cs_new_protected:Npn \__osgstyler_block_fbox:nnn #1#2#3
+  {
+    \bool_lazy_and:nnTF
+      { \cs_if_exist_p:N \pgfpicture }
+      {
+        \bool_lazy_or_p:nn
+          { \dim_compare_p:nNn \l__osgstyler_block_corner_radius_dim > \c_zero_dim }
+          { \bool_if_p:N \l__osgstyler_block_shadow_bool }
+      }
+      { \__osgstyler_block_fbox_pgf:nnn {#1} {#2} {#3} }
+      {
+        \bool_lazy_and:nnT
+          { ! \cs_if_exist_p:N \pgfpicture }
+          {
+            \bool_lazy_or_p:nn
+              { \dim_compare_p:nNn \l__osgstyler_block_corner_radius_dim > \c_zero_dim }
+              { \bool_if_p:N \l__osgstyler_block_shadow_bool }
+          }
+          {
+            \bool_if:NF \g__osgstyler_block_pgf_warned_bool
+              {
+                \bool_gset_true:N \g__osgstyler_block_pgf_warned_bool
+                \msg_warning:nn { osgstyler } { no-pgfcore }
+              }
+          }
+        \fcolorbox {#1} {#2} {#3}
+      }
+  }
+\cs_new_protected:Npn \__osgstyler_block_rrect:nnnn #1#2#3#4
+  {
+    \pgfsetcornersarced
+      { \pgfpoint
+          { \l__osgstyler_block_corner_radius_dim }
+          { \l__osgstyler_block_corner_radius_dim } }
+    \pgfpathrectanglecorners
+      { \pgfpoint { \dim_eval:n {#1} } { \dim_eval:n {#2} } }
+      { \pgfpoint { \dim_eval:n { (#1) + (#3) } } { \dim_eval:n { (#2) + (#4) } } }
+  }
+\cs_new_protected:Npn \__osgstyler_block_fbox_pgf:nnn #1#2#3
+  {
+    \hbox_set:Nn \l__osgstyler_block_content_box {#3}
+    \hbox:n
+      {
+        \tag_mc_begin:n { artifact }
+          \rlap
+            {
+              \begin { pgfpicture }
+                \pgfsetbaseline { 0pt }
+                \bool_if:NT \l__osgstyler_block_shadow_bool
+                  {
+                    \pgfsetfillcolor
+                      { \OsgColorName { \l__osgstyler_block_shadow_color_tl } }
+                    \__osgstyler_block_rrect:nnnn
+                      { \l__osgstyler_block_shadow_offset_dim }
+                      { -\box_dp:N \l__osgstyler_block_content_box
+                        - \l__osgstyler_block_shadow_offset_dim }
+                      { \box_wd:N \l__osgstyler_block_content_box }
+                      { \box_ht:N \l__osgstyler_block_content_box
+                        + \box_dp:N \l__osgstyler_block_content_box }
+                    \pgfusepath { fill }
+                  }
+                \pgfsetfillcolor { #2 }
+                \pgfsetstrokecolor { #1 }
+                \pgfsetlinewidth { \l__osgstyler_block_rule_dim }
+                \__osgstyler_block_rrect:nnnn
+                  { 0pt }
+                  { -\box_dp:N \l__osgstyler_block_content_box }
+                  { \box_wd:N \l__osgstyler_block_content_box }
+                  { \box_ht:N \l__osgstyler_block_content_box
+                    + \box_dp:N \l__osgstyler_block_content_box }
+                \dim_compare:nNnTF \l__osgstyler_block_rule_dim > \c_zero_dim
+                  { \pgfusepath { fill, stroke } }
+                  { \pgfusepath { fill } }
+              \end { pgfpicture }
+            }%
+        \tag_mc_end:
+        \box_use_drop:N \l__osgstyler_block_content_box
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_block_typeset:n #1
+  {
+    \group_begin:
+      \l__osgstyler_block_before_tl
+      \str_if_eq:VnTF \l__osgstyler_block_layout_tl { titled }
+        { \__osgstyler_block_typeset_titled:n {#1} }
+        { \__osgstyler_block_typeset_plain:n {#1} }
+      \l__osgstyler_block_after_tl
+    \group_end:
+  }
+
+\cs_new_protected:Npn \__osgstyler_block_box_para_off:
+  { \cs_if_exist_use:N \tagpdfparaOff }
+\cs_new_protected:Npn \__osgstyler_block_plain_title:
+  {
+    \tl_if_empty:NF \l__osgstyler_block_title_tl
+      {
+        { \color { \OsgColorName{ \l__osgstyler_block_head_fg_tl } }
+          \l__osgstyler_block_head_font_tl
+          \l__osgstyler_block_title_tl \par }
+        \nobreak
+        \skip_vertical:n { 0.3 \baselineskip }
+      }
+  }
+\cs_new_protected:Npn \__osgstyler_block_typeset_plain:n #1
+  {
+    \dim_compare:nNnTF { \l__osgstyler_block_rule_dim } > { 0pt }
+      {
+        \par
+        \group_begin:
+          \__osgstyler_block_box_para_off:
+          \addvspace { \medskipamount }
+          \setlength\fboxsep{0pt}
+          \setlength\fboxrule{\l__osgstyler_block_rule_dim}
+          \noindent\fcolorbox
+            { \OsgColorName{\l__osgstyler_block_rule_color_tl} }
+            { \__osgstyler_block_bg:V \l__osgstyler_block_background_tl }
+            {
+              \begin{minipage}{\dim_eval:n
+                {\linewidth-2\fboxrule}}
+                \tex_kern:D \l__osgstyler_block_padding_top_dim
+                \group_begin:
+                  \dim_set:Nn \leftskip { \l__osgstyler_block_padding_left_dim }
+                  \dim_set:Nn \rightskip { \l__osgstyler_block_padding_right_dim }
+                  \__osgstyler_block_plain_title:
+                  #1
+                  \par
+                \group_end:
+                \tex_kern:D \l__osgstyler_block_padding_bottom_dim
+              \end{minipage}
+            }
+          \par
+        \group_end:
+        \addvspace { \medskipamount }
+      }
+      {
+        \__osgstyler_block_plain_title:
+        #1
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_block_rule:nn #1#2
+  {
+    \tag_suspend:n { osgstyler-block-rule }
+    \nobreak
+    \noindent
+    { \color { \OsgColorName{#1} } \rule { \linewidth } {#2} }%
+    \par
+    \tag_resume:n { osgstyler-block-rule }
+  }
+\cs_new_protected:Npn \__osgstyler_block_typeset_titled:n #1
+  {
+    \str_if_eq:VnTF \l__osgstyler_block_body_bg_tl { none }
+      { \__osgstyler_block_typeset_titled_flow:n {#1} }
+      { \__osgstyler_block_typeset_titled_box:n {#1} }
+  }
+\cs_new_protected:Npn \__osgstyler_block_head_artifact:n #1
+  {
+    \cs_if_exist:NTF \tag_mc_end_push:
+      {
+        \tag_mc_end_push:
+        \tag_mc_begin:n { artifact }
+        #1
+        \tag_mc_end:
+        \tag_mc_begin_pop:n { }
+      }
+      { #1 }
+  }
+\cs_new_protected:Npn \__osgstyler_block_headstrip:nn #1#2
+  {
+    \str_if_eq:VnF \l__osgstyler_block_head_bg_tl { none }
+      {
+        \rlap { \smash {
+          \skip_horizontal:n { #1 }
+          \color { \OsgColorName{ \l__osgstyler_block_head_bg_tl } }
+          \rule
+            [ \dim_eval:n { -0.32 \baselineskip } ]
+            { \dim_eval:n { #2 } }
+            { \dim_eval:n { 1.2 \baselineskip } }
+        } }%
+      }
+  }
+\cs_new_protected:Npn \__osgstyler_block_headbar:n #1
+  {
+    \str_if_eq:VnF \l__osgstyler_block_head_bg_tl { none }
+      {
+        \bool_lazy_and:nnTF
+          { \cs_if_exist_p:N \pgfpicture }
+          {
+            \bool_lazy_or_p:nn
+              { \dim_compare_p:nNn \l__osgstyler_block_corner_radius_dim > \c_zero_dim }
+              { \cs_if_exist_p:N \tag_mc_end_push: }
+          }
+          { \__osgstyler_block_headbar_round:n {#1} }
+          {
+            \rlap { \smash {
+              \color { \OsgColorName{ \l__osgstyler_block_head_bg_tl } }
+              \rule
+                [ \dim_eval:n { -\dp\strutbox
+                                - \l__osgstyler_block_head_padding_bottom_dim } ]
+                { \dim_eval:n { #1 } }
+                { \dim_eval:n { \ht\strutbox + \dp\strutbox
+                                + \l__osgstyler_block_head_padding_top_dim
+                                + \l__osgstyler_block_head_padding_bottom_dim } }
+            } }%
+          }
+      }
+  }
+\cs_new_protected:Npn \__osgstyler_block_headbar_round:n #1
+  {
+    \rlap { \smash {
+      \begin { pgfpicture }
+        \pgfsetbaseline { 0pt }
+        \pgfsetfillcolor { \OsgColorName { \l__osgstyler_block_head_bg_tl } }
+        \dim_set:Nn \l_tmpa_dim
+          { \ht\strutbox + \l__osgstyler_block_head_padding_top_dim }
+        \dim_set:Nn \l_tmpb_dim
+          { -\dp\strutbox - \l__osgstyler_block_head_padding_bottom_dim }
+        \pgfpathmoveto { \pgfpoint { 0pt } { \l_tmpb_dim } }
+        \pgfpathlineto { \pgfpoint { 0pt }
+          { \dim_eval:n { \l_tmpa_dim - \l__osgstyler_block_corner_radius_dim } } }
+        \pgfpatharc { 180 } { 90 } { \l__osgstyler_block_corner_radius_dim }
+        \pgfpathlineto { \pgfpoint
+          { \dim_eval:n { (#1) - \l__osgstyler_block_corner_radius_dim } }
+          { \l_tmpa_dim } }
+        \pgfpatharc { 90 } { 0 } { \l__osgstyler_block_corner_radius_dim }
+        \pgfpathlineto { \pgfpoint { \dim_eval:n {#1} } { \l_tmpb_dim } }
+        \pgfpathclose
+        \pgfusepath { fill }
+      \end { pgfpicture }
+    } }%
+  }
+\cs_new_protected:Npn \__osgstyler_block_typeset_titled_box:n #1
+  {
+    \par
+    \group_begin:
+      \__osgstyler_block_box_para_off:
+      \addvspace { \medskipamount }
+      \setlength \fboxsep { 0pt }
+      \setlength \fboxrule { \l__osgstyler_block_rule_dim }
+      \noindent
+      \__osgstyler_block_fbox:nnn
+        { \OsgColorName { \l__osgstyler_block_rule_color_tl } }
+        { \__osgstyler_block_bg:V \l__osgstyler_block_body_bg_tl }
+        {
+          \begin { minipage } { \dim_eval:n { \linewidth - 2\fboxrule } }
+            \tl_if_empty:NF \l__osgstyler_block_title_tl
+              {
+                \noindent
+                % invisible strut sets the title line's metrics; the bar
+                % (smashed) is drawn to the same extent.
+                \__osgstyler_block_head_artifact:n
+                  {
+                    \rule
+                      [ \dim_eval:n { -\dp\strutbox
+                                      - \l__osgstyler_block_head_padding_bottom_dim } ]
+                      { 0pt }
+                      { \dim_eval:n { \ht\strutbox + \dp\strutbox
+                                      + \l__osgstyler_block_head_padding_top_dim
+                                      + \l__osgstyler_block_head_padding_bottom_dim } }%
+                    \__osgstyler_block_headbar:n { \linewidth }
+                  }
+                \skip_horizontal:n { \l__osgstyler_block_head_padding_left_dim }
+                \dim_set:Nn \rightskip { \l__osgstyler_block_head_padding_right_dim }
+                { \color { \OsgColorName{ \l__osgstyler_block_head_fg_tl } }
+                  \l__osgstyler_block_head_font_tl
+                  \l__osgstyler_block_title_tl \par }
+                \nobreak
+                \skip_vertical:n { \l__osgstyler_block_body_padding_top_dim }
+              }
+            \dim_set:Nn \leftskip  { \l__osgstyler_block_body_padding_left_dim }
+            \dim_set:Nn \rightskip { \l__osgstyler_block_body_padding_right_dim }
+            \tl_if_empty:NT \l__osgstyler_block_title_tl
+              { \tex_kern:D \l__osgstyler_block_body_padding_top_dim }
+            % Do not force horizontal mode here: if the body starts with a
+            % list, \noindent would create an empty paragraph before it.
+            \setlength \parindent { 0pt }
+            \ignorespaces #1
+            \par
+            % A kern, not \skip_vertical: \endminipage's \unskip would drop
+            % trailing glue and leave the body sitting on the bottom edge.
+            \tex_kern:D \l__osgstyler_block_body_padding_bottom_dim
+          \end { minipage }
+        }%
+      \par
+    \group_end:
+    \addvspace { \medskipamount }
+  }
+\cs_new_protected:Npn \__osgstyler_block_typeset_titled_flow:n #1
+  {
+    \par
+    \addvspace { \medskipamount }
+    \group_begin:
+      \tl_if_empty:NF \l__osgstyler_block_title_tl
+        {
+          % Optional rule above the head (booktabs-style bracket top).
+          \dim_compare:nNnT \l__osgstyler_block_head_rule_dim > \c_zero_dim
+            {
+              \__osgstyler_block_rule:nn
+                { \l__osgstyler_block_head_rule_color_tl }
+                { \l__osgstyler_block_head_rule_dim }
+              \nointerlineskip
+              \skip_vertical:n { 0.2 \baselineskip }
+            }
+          % The coloured strip (if any) sits behind the title's own line.
+          \skip_vertical:n { \l__osgstyler_block_head_padding_top_dim }
+          \noindent
+          \__osgstyler_block_head_artifact:n
+            {
+              \__osgstyler_block_headstrip:nn
+                { -\l__osgstyler_block_head_padding_left_dim }
+                { \linewidth + \l__osgstyler_block_head_padding_left_dim
+                             + \l__osgstyler_block_head_padding_right_dim }
+            }
+          {
+            \skip_horizontal:n { \l__osgstyler_block_head_padding_left_dim }
+            \dim_set:Nn \rightskip { \l__osgstyler_block_head_padding_right_dim }
+            \color { \OsgColorName{ \l__osgstyler_block_head_fg_tl } }
+            \l__osgstyler_block_head_font_tl
+            \l__osgstyler_block_title_tl
+          }%
+          \par
+          \skip_vertical:n { \l__osgstyler_block_head_padding_bottom_dim }
+          \skip_vertical:n { \l__osgstyler_block_body_padding_top_dim }
+          % Normal interline spacing to the body -- one line apart, like
+          % beamer's default block.  The head strip is \cs{smash}ed and
+          % reaches only ~0.3\baselineskip below the title baseline, so it
+          % does not touch the body at this distance.
+        }
+      \group_begin:
+        \dim_set:Nn \leftskip  { \l__osgstyler_block_body_padding_left_dim }
+        \dim_set:Nn \rightskip { \l__osgstyler_block_body_padding_right_dim }
+        % Keep list-like bodies in vertical mode while ordinary text still
+        % starts flush with the body edge.
+        \setlength \parindent { 0pt }
+        \ignorespaces #1 \par
+        \skip_vertical:n { \l__osgstyler_block_body_padding_bottom_dim }
+      \group_end:
+      % Optional rule below the body (bracket bottom).
+      \dim_compare:nNnT \l__osgstyler_block_foot_rule_dim > \c_zero_dim
+        {
+          \nointerlineskip
+          \skip_vertical:n { 0.35 \baselineskip }
+          \__osgstyler_block_rule:nn
+            { \l__osgstyler_block_foot_rule_color_tl }
+            { \l__osgstyler_block_foot_rule_dim }
+        }
+    \group_end:
+    \addvspace { \medskipamount }
+  }
+
+
+\prop_new:N \g__osgstyler_block_trait_prop
+\tl_new:N \l__osgstyler_block_instance_keys_tl
+\tl_new:N \l__osgstyler_block_trait_tl
+
+\msg_new:nnnn { osgstyler } { unknown-block-trait }
+  { Unknown~block~trait~'#1'. }
+  { Declare~it~with~\token_to_str:N\DeclareOsgBlockTrait~before~using~it. }
+
+\NewDocumentCommand \DeclareOsgBlockTrait { m m }
+  { \prop_gput:Nne \g__osgstyler_block_trait_prop {#1} { \exp_not:n {#2} } }
+
+\keys_define:nn { osgstyler / block-instance }
+  {
+    % \ldeen{Ein eigener Scratch, nicht \cs{l_tmpa_tl}: der Aufrufer kann
+    %   \cs{l_tmpa_tl} über den \cs{keys_set:nn}"=Aufruf hinweg brauchen.}{A
+    %   private scratch, not \cs{l_tmpa_tl}: the caller may rely on
+    %   \cs{l_tmpa_tl} across the \cs{keys_set:nn} call.}
+    traits .code:n =
+      \clist_map_inline:nn {#1}
+        {
+          % \ldeen{\cs{tl_put_right:NV} statt \cs{tl_put_right:Nx}: der
+          %   Trait-Wert darf \cs{normalfont} u.\,ä.\ enthalten, die eine
+          %   vollständige Expansion sprengen würden.}{\cs{tl_put_right:NV}
+          %   not \cs{tl_put_right:Nx}: a trait value may contain
+          %   \cs{normalfont} and the like, which would break full
+          %   expansion.}
+          \prop_get:NnNTF \g__osgstyler_block_trait_prop {##1}
+            \l__osgstyler_block_trait_tl
+            {
+              \tl_put_right:NV \l__osgstyler_block_instance_keys_tl
+                \l__osgstyler_block_trait_tl
+              \tl_put_right:Nn \l__osgstyler_block_instance_keys_tl { , }
+            }
+            { \msg_error:nnn { osgstyler } { unknown-block-trait } {##1} }
+        },
+    unknown .code:n =
+      \tl_put_right:Nx \l__osgstyler_block_instance_keys_tl
+        { \exp_not:V \l_keys_key_str = \exp_not:n {#1} , }
+  }
+
+\cs_new_protected:Npn \__osgstyler_block_instance_resolve:n #1
+  {
+    \tl_clear:N \l__osgstyler_block_instance_keys_tl
+    \keys_set:nn { osgstyler / block-instance } {#1}
+  }
+
+\prop_new:N \g__osgstyler_block_titled_prop
+
+\cs_new_protected:Npn \__osgstyler_block_record_layout:n #1
+  {
+    \tl_if_in:NnT \l__osgstyler_block_instance_keys_tl { titled }
+      { \prop_gput:Nnn \g__osgstyler_block_titled_prop {#1} { } }
+    \tl_if_in:NnT \l__osgstyler_block_instance_keys_tl { plain }
+      { \prop_gremove:Nn \g__osgstyler_block_titled_prop {#1} }
+  }
+
+\prg_new_conditional:Npnn \osgstyler_if_block_titled:n #1 { p, T, F, TF }
+  {
+    \prop_if_in:NnTF \g__osgstyler_block_titled_prop {#1}
+      { \prg_return_true: } { \prg_return_false: }
+  }
+\cs_new_eq:NN \OsgIfBlockTitledT \osgstyler_if_block_titled:nT
+\cs_new_eq:NN \OsgIfBlockTitledF \osgstyler_if_block_titled:nF
+\cs_new_eq:NN \OsgIfBlockTitledTF \osgstyler_if_block_titled:nTF
+
+\tl_new:N \l__osgstyler_block_instance_call_tl
+
+\NewDocumentCommand \DeclareOsgBlockInstance { m m }
+  {
+    \__osgstyler_block_instance_resolve:n {#2}
+    \__osgstyler_block_record_layout:n {#1}
+    \tl_set:Ne \l__osgstyler_block_instance_call_tl
+      {
+        \exp_not:N \DeclareInstance { osgstyler-block }
+          { \exp_not:n {#1} } { standard }
+          { \exp_not:V \l__osgstyler_block_instance_keys_tl }
+      }
+    \tl_use:N \l__osgstyler_block_instance_call_tl
+  }
+
+\NewDocumentCommand \StyleOsgBlockInstance { m m }
+  {
+    \__osgstyler_block_instance_resolve:n {#2}
+    \__osgstyler_block_record_layout:n {#1}
+    \tl_set:Ne \l__osgstyler_block_instance_call_tl
+      {
+        \exp_not:N \EditInstance { osgstyler-block }
+          { \exp_not:n {#1} }
+          { \exp_not:V \l__osgstyler_block_instance_keys_tl }
+      }
+    \tl_use:N \l__osgstyler_block_instance_call_tl
+  }
+
+
+\tl_new:N \l__osgstyler_numbering_counter_tl
+\tl_new:N \l__osgstyler_numbering_within_tl
+\tl_new:N \l__osgstyler_numbering_format_tl
+\prop_new:N \g__osgstyler_numbering_counter_prop
+\prop_new:N \g__osgstyler_numbering_format_prop
+
+\NewTemplateType { osgstyler-numbering } { 1 }
+\DeclareTemplateInterface { osgstyler-numbering } { standard } { 1 }
+  {
+    counter : tokenlist =,
+    within  : tokenlist = none,
+    format  : tokenlist =
+  }
+\DeclareTemplateCode { osgstyler-numbering } { standard } { 1 }
+  {
+    counter = \l__osgstyler_numbering_counter_tl,
+    within  = \l__osgstyler_numbering_within_tl,
+    format  = \l__osgstyler_numbering_format_tl
+  }
+  { \__osgstyler_numbering_register:n {#1} }
+
+\cs_new_protected:Npn \__osgstyler_numbering_register:n #1
+  {
+    \cs_if_exist:cF { c@ \l__osgstyler_numbering_counter_tl }
+      {
+        \str_if_eq:VnTF \l__osgstyler_numbering_within_tl { none }
+          { \newcounter { \l__osgstyler_numbering_counter_tl } }
+          {
+            \newcounter
+              { \l__osgstyler_numbering_counter_tl }
+              [ \l__osgstyler_numbering_within_tl ]
+          }
+      }
+    \prop_gput:NnV \g__osgstyler_numbering_counter_prop {#1}
+      \l__osgstyler_numbering_counter_tl
+    \prop_gput:NnV \g__osgstyler_numbering_format_prop {#1}
+      \l__osgstyler_numbering_format_tl
+  }
+
+\NewDocumentCommand \DeclareOsgNumbering { m m }
+  {
+    \DeclareInstance { osgstyler-numbering } {#1} { standard } {#2}
+    \UseInstance { osgstyler-numbering } {#1} {#1}
+  }
+
+\NewExpandableDocumentCommand \OsgNumberingCounter { m }
+  { \prop_item:Nn \g__osgstyler_numbering_counter_prop {#1} }
+
+\NewDocumentCommand \StepOsgNumbering { m }
+  { \refstepcounter { \OsgNumberingCounter {#1} } }
+
+\NewExpandableDocumentCommand \OsgNumberingValue { m }
+  { \prop_item:Nn \g__osgstyler_numbering_format_prop {#1} }
+
+
+\tl_new:N \l__osgstyler_styled_env_title_tl
+
+\cs_new_protected:Npn \__osgstyler_styled_env_begin:nnnnn #1#2#3#4#5
+  {
+    \group_begin:
+      \tl_clear:N \l__osgstyler_styled_env_title_tl
+      \tl_put_right:Nn \l__osgstyler_styled_env_title_tl {#3}
+      \str_if_eq:nnF {#2} { none }
+        {
+          \StepOsgNumbering {#2}
+          \tl_put_right:Nn \l__osgstyler_styled_env_title_tl
+            { ~\OsgNumberingValue {#2} }
+        }
+      \IfNoValueF {#4}
+        { \tl_put_right:Nn \l__osgstyler_styled_env_title_tl { ~(#4)} }
+      \__osgstyler_block_use:nnn {#1}
+        { \tl_use:N \l__osgstyler_styled_env_title_tl } { #5 }
+    \group_end:
+  }
+
+\cs_new_protected:Npn \__osgstyler_styled_env_mode_dispatch:nnnnnn #1#2#3#4#5#6
+  {
+    \IfNoValueTF {#4}
+      { \__osgstyler_styled_env_begin:nnnnn {#1}{#2}{#3}{#5}{#6} }
+      {
+        \IfLectureModeT {#4}
+          { \__osgstyler_styled_env_begin:nnnnn {#1}{#2}{#3}{#5}{#6} }
+      }
+  }
+
+\msg_new:nnnn { osgstyler } { unsupported-styled-env-nargs }
+  { Styled~environments~support~0--3~title~arguments,~not~'#1'. }
+  { Use~a~value~from~0~to~3~for~the~optional~argument~of
+    ~\token_to_str:N\NewOsgStyledEnvironment. }
+
+\cs_new_protected:Npn \__osgstyler_styled_env_freetitle_render:nnn #1#2#3
+  {
+    \group_begin:
+      \__osgstyler_block_use:nnn {#1} { #2 } { #3 }
+    \group_end:
+  }
+
+\NewDocumentCommand \NewOsgStyledEnvironment { m m m O{0} m }
+  {
+    \int_compare:nNnTF {#4} = { 0 }
+      {
+        \cs_if_exist:NTF \IfLectureModeTF
+          {
+            \NewDocumentEnvironment {#1} { d<> o +b }
+              {
+                \__osgstyler_styled_env_mode_dispatch:nnnnnn
+                  {#2}{#3}{#5}{##1}{##2}{##3}
+              }
+              { }
+          }
+          {
+            \NewDocumentEnvironment {#1} { o +b }
+              { \__osgstyler_styled_env_begin:nnnnn {#2}{#3}{#5}{##1}{##2} }
+              { }
+          }
+      }
+      {
+        \int_case:nnF {#4}
+          {
+            { 1 }
+              {
+                \cs_set:cpn { __osgstyler_styled_env_title_apply_#1:n } ##1
+                  { #5 }
+                \cs_if_exist:NTF \IfLectureModeTF
+                  {
+                    \NewDocumentEnvironment {#1} { d<> m +b }
+                      {
+                        \IfNoValueTF {##1}
+                          {
+                            \tl_set:Ne \l__osgstyler_styled_env_title_tl
+                              {
+                                \exp_not:c { __osgstyler_styled_env_title_apply_#1:n }
+                                  {##2}
+                              }
+                            \__osgstyler_styled_env_freetitle_render:nnn {#2}
+                              { \tl_use:N \l__osgstyler_styled_env_title_tl } {##3}
+                          }
+                          {
+                            \IfLectureModeT {##1}
+                              {
+                                \tl_set:Ne \l__osgstyler_styled_env_title_tl
+                                  {
+                                    \exp_not:c
+                                      { __osgstyler_styled_env_title_apply_#1:n }
+                                      {##2}
+                                  }
+                                \__osgstyler_styled_env_freetitle_render:nnn {#2}
+                                  { \tl_use:N \l__osgstyler_styled_env_title_tl } {##3}
+                              }
+                          }
+                      }
+                      { }
+                  }
+                  {
+                    \NewDocumentEnvironment {#1} { m +b }
+                      {
+                        \tl_set:Ne \l__osgstyler_styled_env_title_tl
+                          { \exp_not:c { __osgstyler_styled_env_title_apply_#1:n } {##1} }
+                        \__osgstyler_styled_env_freetitle_render:nnn {#2}
+                          { \tl_use:N \l__osgstyler_styled_env_title_tl } {##2}
+                      }
+                      { }
+                  }
+              }
+            { 2 }
+              {
+                \cs_set:cpn { __osgstyler_styled_env_title_apply_#1:nn } ##1##2
+                  { #5 }
+                \cs_if_exist:NTF \IfLectureModeTF
+                  {
+                    \NewDocumentEnvironment {#1} { d<> m m +b }
+                      {
+                        \IfNoValueTF {##1}
+                          {
+                            \tl_set:Ne \l__osgstyler_styled_env_title_tl
+                              {
+                                \exp_not:c { __osgstyler_styled_env_title_apply_#1:nn }
+                                  {##2}{##3}
+                              }
+                            \__osgstyler_styled_env_freetitle_render:nnn {#2}
+                              { \tl_use:N \l__osgstyler_styled_env_title_tl } {##4}
+                          }
+                          {
+                            \IfLectureModeT {##1}
+                              {
+                                \tl_set:Ne \l__osgstyler_styled_env_title_tl
+                                  {
+                                    \exp_not:c
+                                      { __osgstyler_styled_env_title_apply_#1:nn }
+                                      {##2}{##3}
+                                  }
+                                \__osgstyler_styled_env_freetitle_render:nnn {#2}
+                                  { \tl_use:N \l__osgstyler_styled_env_title_tl } {##4}
+                              }
+                          }
+                      }
+                      { }
+                  }
+                  {
+                    \NewDocumentEnvironment {#1} { m m +b }
+                      {
+                        \tl_set:Ne \l__osgstyler_styled_env_title_tl
+                          {
+                            \exp_not:c { __osgstyler_styled_env_title_apply_#1:nn }
+                              {##1}{##2}
+                          }
+                        \__osgstyler_styled_env_freetitle_render:nnn {#2}
+                          { \tl_use:N \l__osgstyler_styled_env_title_tl } {##3}
+                      }
+                      { }
+                  }
+              }
+            { 3 }
+              {
+                \cs_set:cpn { __osgstyler_styled_env_title_apply_#1:nnn } ##1##2##3
+                  { #5 }
+                \cs_if_exist:NTF \IfLectureModeTF
+                  {
+                    \NewDocumentEnvironment {#1} { d<> m m m +b }
+                      {
+                        \IfNoValueTF {##1}
+                          {
+                            \tl_set:Ne \l__osgstyler_styled_env_title_tl
+                              {
+                                \exp_not:c { __osgstyler_styled_env_title_apply_#1:nnn }
+                                  {##2}{##3}{##4}
+                              }
+                            \__osgstyler_styled_env_freetitle_render:nnn {#2}
+                              { \tl_use:N \l__osgstyler_styled_env_title_tl } {##5}
+                          }
+                          {
+                            \IfLectureModeT {##1}
+                              {
+                                \tl_set:Ne \l__osgstyler_styled_env_title_tl
+                                  {
+                                    \exp_not:c
+                                      { __osgstyler_styled_env_title_apply_#1:nnn }
+                                      {##2}{##3}{##4}
+                                  }
+                                \__osgstyler_styled_env_freetitle_render:nnn {#2}
+                                  { \tl_use:N \l__osgstyler_styled_env_title_tl } {##5}
+                              }
+                          }
+                      }
+                      { }
+                  }
+                  {
+                    \NewDocumentEnvironment {#1} { m m m +b }
+                      {
+                        \tl_set:Ne \l__osgstyler_styled_env_title_tl
+                          {
+                            \exp_not:c { __osgstyler_styled_env_title_apply_#1:nnn }
+                              {##1}{##2}{##3}
+                          }
+                        \__osgstyler_styled_env_freetitle_render:nnn {#2}
+                          { \tl_use:N \l__osgstyler_styled_env_title_tl } {##4}
+                      }
+                      { }
+                  }
+              }
+          }
+          { \msg_error:nnn { osgstyler } { unsupported-styled-env-nargs } {#4} }
+      }
+  }
+
+
+\NewDocumentCommand \BindOsgBlockEnvironment { m m }
+  { \__osgstyler_block_bind_environment:nn {#1}{#2} }
+
+\cs_new_protected:Npn \__osgstyler_block_render_bound:nnnn #1#2#3#4
+  {
+    \__osgstyler_block_use:nnn {#2} { }
+      {
+        \IfNoValueTF {#3}
+          { \begin{osgstyler-original-#1} #4 \end{osgstyler-original-#1} }
+          { \begin{osgstyler-original-#1}[#3] #4 \end{osgstyler-original-#1} }
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_block_bound_mode_dispatch:nnnnn #1#2#3#4#5
+  {
+    \IfNoValueTF {#3}
+      { \__osgstyler_block_render_bound:nnnn {#1}{#2}{#4}{#5} }
+      {
+        \IfLectureModeT {#3}
+          { \__osgstyler_block_render_bound:nnnn {#1}{#2}{#4}{#5} }
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_block_bind_environment:nn #1#2
+  {
+    \NewEnvironmentCopy { osgstyler-original-#1 } {#1}
+    \cs_if_exist:NTF \IfLectureModeTF
+      {
+        \RenewDocumentEnvironment {#1} { d<> o +b }
+          {
+            \__osgstyler_block_bound_mode_dispatch:nnnnn
+              {#1}{#2}{##1}{##2}{##3}
+          }
+          { }
+      }
+      {
+        \RenewDocumentEnvironment {#1} { o +b }
+          { \__osgstyler_block_render_bound:nnnn {#1}{#2}{##1}{##2} }
+          { }
+      }
+  }
+
+\DeclareInstance { osgstyler-block } { quote } { standard } { }
+\DeclareInstance { osgstyler-block } { quotation } { standard } { }
+
+\DeclareInstance { osgstyler-block } { block } { standard }
+  { rule-thickness = .4pt, padding = .5em }
+\DeclareInstance { osgstyler-block } { alertblock } { standard }
+  { rule-thickness = .4pt, padding = .5em, rule-color = alert }
+\DeclareInstance { osgstyler-block } { exampleblock } { standard }
+  { rule-thickness = .4pt, padding = .5em, rule-color = example }
+
+\NewDocumentCommand \UseOsgStandardBlockEnvironments { }
+  {
+    \BindOsgBlockEnvironment { quote } { quote }
+    \BindOsgBlockEnvironment { quotation } { quotation }
+    \cs_if_exist:cF { block }
+      { \NewOsgStyledEnvironment { block } { block } { none } [ 1 ] { ##1 } }
+    \cs_if_exist:cF { alertblock }
+      { \NewOsgStyledEnvironment { alertblock } { alertblock } { none } [ 1 ] { ##1 } }
+    \cs_if_exist:cF { exampleblock }
+      { \NewOsgStyledEnvironment { exampleblock } { exampleblock } { none } [ 1 ] { ##1 } }
+  }
+
+\cs_new_protected:Npn \__osgstyler_osl_modern_rule:n #1
+  {
+    \noindent{\color{\OsgColorName{#1}}\vrule width\linewidth
+      height.6pt depth0pt}
+  }
+\cs_new_protected:Npn \__osgstyler_osl_modern_rule_before:
+  { \par \__osgstyler_osl_modern_rule:n {accent} \vskip.3em }
+\cs_new_protected:Npn \__osgstyler_osl_modern_rule_after:
+  { \vskip.3em \__osgstyler_osl_modern_rule:n {accent} }
+
+\DeclareOsgBlockTrait { osl-modern-rules }
+  {
+    rule-thickness = 0pt,
+    before = \__osgstyler_osl_modern_rule_before:,
+    after  = \__osgstyler_osl_modern_rule_after:
+  }
+
+\DeclareOsgBlockTrait { plain }
+  { layout = plain, rule-thickness = 0pt, background = none }
+\DeclareOsgBlockTrait { framed }
+  { layout = plain, rule-thickness = 0.4pt, rule-color = structure,
+    padding = 0.5em }
+\DeclareOsgBlockTrait { filled }
+  { layout = plain, rule-thickness = 0.4pt, rule-color = structure,
+    background = structure!8, padding = 0.5em }
+\DeclareOsgBlockTrait { titlebar }
+  {
+    layout = titled,
+    head-background = structure, head-color = background,
+    body-background = structure!12,
+    rule-thickness = 0pt, rule-color = structure!40,
+    head-rule-thickness = 0pt, foot-rule-thickness = 0pt,
+    head-padding = 0.4em, body-padding = 0.6em
+  }
+\DeclareOsgBlockTrait { soft }
+  {
+    layout = titled,
+    head-background = none, head-color = structure,
+    head-rule-color = structure, head-rule-thickness = 1pt,
+    foot-rule-color = structure!45, foot-rule-thickness = 0.6pt,
+    head-padding = 0pt, body-padding = 0.9em
+  }
+\DeclareOsgBlockTrait { heading }
+  {
+    layout = titled,
+    head-background = none, head-color = structure,
+    head-rule-color = structure, head-rule-thickness = 0pt,
+    foot-rule-color = structure!45, foot-rule-thickness = 0pt,
+    head-padding = 0pt, body-padding = 0pt
+  }
+\DeclareOsgBlockTrait { card }
+  {
+    layout = plain,
+    rule-thickness = 0.8pt, rule-color = structure!70,
+    background = structure!10,
+    padding = 0.65em,
+    head-color = structure, head-font = \normalfont \bfseries
+  }
+
+\msg_new:nnnn { osgstyler } { unknown-preset }
+  { Unknown~preset~'#1'. }
+  { Available~presets~are~osl-standard~and~osl-modern,~or~build~your~own~
+    from~\token_to_str:N\UseOsgColorPalette,~\token_to_str:N\UseOsgFontPalette,~
+    \token_to_str:N\UseOsgListPalette,~and~\token_to_str:N\StyleOsgBlockInstance. }
+
+\clist_const:Nn \c__osgstyler_preset_block_instances_clist
+  { quote, quotation, block, alertblock, exampleblock }
+
+\cs_new_protected:Npn \__osgstyler_preset_use:n #1
+  {
+    \prop_if_in:NnTF \g__osgstyler_color_palette_prop { #1 / declared }
+      {
+        \UseOsgColorPalette {#1}
+        \OsgFontPaletteAvailableTF
+          {
+            \prop_if_in:NnT \g__osgstyler_font_palette_prop { #1 / declared }
+              { \UseOsgFontPalette {#1} }
+          }
+          { }
+        \prop_if_in:NnT \g__osgstyler_list_palette_prop { #1 / declared }
+          { \UseOsgListPalette {#1} }
+        \prop_if_in:NnT \g__osgstyler_block_trait_prop { #1-rules }
+          {
+            \clist_map_inline:Nn \c__osgstyler_preset_block_instances_clist
+              { \StyleOsgBlockInstance {##1} { traits = {#1-rules} } }
+          }
+      }
+      { \msg_error:nnn { osgstyler } { unknown-preset } {#1} }
+  }
+
+\NewDocumentCommand \UseOsgPreset { m }
+  { \__osgstyler_preset_use:n {#1} }
+
+
+\tl_new:N \l__osgstyler_attributed_env_tl
+
+\cs_new_protected:Npn \__osgstyler_attributed_env_begin:nnn #1#2#3
+  {
+    \group_begin:
+      \tl_set:Nn \l__osgstyler_attributed_env_tl {#3}
+      \IfNoValueF {#2}
+        {
+          \tl_put_right:Nn \l__osgstyler_attributed_env_tl
+            { \par \hfill ---~#2 }
+        }
+      \__osgstyler_block_use:nnn {#1} { }
+        { \tl_use:N \l__osgstyler_attributed_env_tl }
+    \group_end:
+  }
+
+\cs_new_protected:Npn \__osgstyler_attributed_env_mode_dispatch:nnnn #1#2#3#4
+  {
+    \IfNoValueTF {#2}
+      { \__osgstyler_attributed_env_begin:nnn {#1}{#3}{#4} }
+      {
+        \IfLectureModeT {#2}
+          { \__osgstyler_attributed_env_begin:nnn {#1}{#3}{#4} }
+      }
+  }
+
+\NewDocumentCommand \NewOsgAttributedEnvironment { m m }
+  {
+    \cs_if_exist:NTF \IfLectureModeTF
+      {
+        \NewDocumentEnvironment {#1} { d<> o +b }
+          { \__osgstyler_attributed_env_mode_dispatch:nnnn {#2}{##1}{##2}{##3} }
+          { }
+      }
+      {
+        \NewDocumentEnvironment {#1} { o +b }
+          { \__osgstyler_attributed_env_begin:nnn {#2}{##1}{##2} }
+          { }
+      }
+  }
+
+\bool_new:N \g__osgstyler_modes_integrated_bool
+
+\cs_new_protected:Npn \__osgstyler_modes_integrate:
+  {
+    \bool_if:NF \g__osgstyler_modes_integrated_bool
+      {
+        \bool_gset_true:N \g__osgstyler_modes_integrated_bool
+        \__osgstyler_make_mode_aware:Nn \UseOsgInlineStyle { m +m }
+        \prop_map_inline:Nn \g__osgstyler_inline_command_socket_prop
+          {
+            \exp_args:Nc \__osgstyler_make_mode_aware:Nn {##1} { +m }
+          }
+        \__osgstyler_make_mode_aware:Nn \UseOsgColorPalette { m }
+        \__osgstyler_make_mode_aware:Nn \UseOsgFontPalette { m }
+        \__osgstyler_make_mode_aware:Nn \UseOsgMetricPalette { m }
+        \__osgstyler_make_mode_aware:Nn \UseOsgListPalette { m }
+        \__osgstyler_make_mode_aware:Nn \UseOsgPreset { m }
+      }
+  }
+
+\AddToHook { package/osgmodes/after } [ osgstyler/modes ]
+  { \__osgstyler_modes_integrate: }
+\IfPackageLoadedTF { osgmodes }
+  { \__osgstyler_modes_integrate: } { }
+
+\bool_new:N \g__osgstyler_lttheme_integrated_bool
+
+\cs_new_protected:Npn \__osgstyler_lttheme_sync_colors:
+  {
+    \str_if_eq:VnF \g__osgstyler_color_palette_tl { lttalk }
+      {
+    \clist_map_inline:Nn \c__osgstyler_color_slots_clist
+      {
+        \str_if_eq:nnTF {##1} { background }
+          { \tl_set:Nn \l_tmpa_tl { bg } }
+          { \tl_set:Nn \l_tmpa_tl {##1} }
+        \exp_args:Ne \color_export:nnN
+          { lttalk-\l_tmpa_tl } { HTML } \l_tmpb_tl
+        \prop_gput:Nnn \g__osgstyler_color_palette_prop
+          { lttheme / ##1 / kind } { resource }
+        \prop_gput:Nnn \g__osgstyler_color_palette_prop
+          { lttheme / ##1 / model } { HTML }
+        \prop_gput:Nne \g__osgstyler_color_palette_prop
+          { lttheme / ##1 / value } { \l_tmpb_tl }
+        \use:e
+          {
+            \exp_not:N \definecolor
+              { osgstyler-##1 } { HTML } { \l_tmpb_tl }
+          }
+      }
+    \prop_gput:Nnn \g__osgstyler_color_palette_prop
+      { lttheme / declared } { true }
+    \tl_gset:Nn \g__osgstyler_color_palette_tl { lttheme }
+      }
+  }
+
+\cs_new_protected:Npn \__osgstyler_lttheme_integrate:
+  {
+    \bool_if:NF \g__osgstyler_lttheme_integrated_bool
+      {
+        \bool_gset_true:N \g__osgstyler_lttheme_integrated_bool
+        \AddToHook { cmd/uselttalktheme/after }
+          [ osgstyler/lttheme/theme ]
+          { \__osgstyler_lttheme_sync_colors: }
+        \AddToHook { cmd/addlttalktheme/after }
+          [ osgstyler/lttheme/add-theme ]
+          { \__osgstyler_lttheme_sync_colors: }
+        \AddToHook { cmd/setlttalkcolors/after }
+          [ osgstyler/lttheme/colors ]
+          { \__osgstyler_lttheme_sync_colors: }
+        \__osgstyler_lttheme_sync_colors:
+      }
+  }
+
+\cs_if_exist:NF \LtxtalkUsesOsgstylerNatively
+  {
+    \AddToHook { package/lttalk-themeengine/after } [ osgstyler/lttheme ]
+      { \__osgstyler_lttheme_integrate: }
+    \IfPackageLoadedTF { lttalk-themeengine }
+      { \__osgstyler_lttheme_integrate: } { }
+  }
+
+\ExplSyntaxOff
+
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `osgstyler.sty'.

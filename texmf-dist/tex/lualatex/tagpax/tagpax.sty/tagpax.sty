@@ -1,0 +1,218 @@
+%%
+%% This is file `tagpax.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% tagpax.dtx  (with options: `package')
+%% 
+%% ========================================================================
+%%  tagpax - import of tagged PDF documents
+%% 
+%%  (C) 2022-2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+\NeedsTeXFormat{LaTeX2e}[2024-11-01]
+\ProvidesExplPackage{tagpax}
+{2026-12-21}
+{v0.9.0}
+{import of tagged PDF documents}
+\RequirePackage{tagpax-tagpdf-bridge}
+\ExplSyntaxOn
+\bool_new:N \g__tagpax_pdfpages_compat_bool
+\keys_define:nn {tagpax/package}
+  {
+    pdfpages .bool_gset:N = \g__tagpax_pdfpages_compat_bool,
+    pdfpages .default:n = true,
+  }
+\ProcessKeyOptions[tagpax/package]
+\msg_new:nnn {tagpax}{luatex-required}{tagpax~currently~requires~LuaLaTeX.}
+\msg_new:nnn {tagpax}{metadata-required}{Activate~PDF~management/tagging~with~\string\DocumentMetadata{tagging=on}.}
+\msg_new:nnn {tagpax}{backend-missing}{External-MCR~backend~not~installed;~navigation~is~generated,~structure~attachment~is~not~yet~written.}
+\sys_if_engine_luatex:F {\msg_fatal:nn{tagpax}{luatex-required}}
+\pdfmanagement_if_active:F {\msg_warning:nn{tagpax}{metadata-required}}
+\seq_new:N \l__tagpax_headings_seq
+\tl_new:N \l__tagpax_toc_depth_tl
+\tl_new:N \l__tagpax_bookmark_depth_tl
+\int_new:N \l__tagpax_toc_depth_int
+\int_new:N \l__tagpax_bookmark_depth_int
+\tl_new:N \l__tagpax_ir_tl
+\tl_new:N \l__tagpax_file_tl
+\tl_new:N \l__tagpax_pagecommand_tl
+\tl_new:N \l__tagpax_layout_tl
+\tl_new:N \l__tagpax_import_id_tl
+\tl_new:N \l__tagpax_import_stream_key_tl
+\int_new:N \g__tagpax_import_int
+\tl_new:N \g__tagpax_last_prefix_tl
+\prop_new:N \g__tagpax_heading_map_prop
+\prop_gput_from_keyval:Nn \g__tagpax_heading_map_prop {H2=chapter,H3=section,H4=subsection,H5=subsubsection,H6=paragraph}
+\keys_define:nn {tagpax/setup}{
+  toc-depth .code:n={
+    \tl_set:Nn\l__tagpax_toc_depth_tl{#1}
+    \int_set:Nn\l__tagpax_toc_depth_int{\tl_tail:n{#1}}
+  },
+  bookmark-depth .code:n={
+    \tl_set:Nn\l__tagpax_bookmark_depth_tl{#1}
+    \int_set:Nn\l__tagpax_bookmark_depth_int{\tl_tail:n{#1}}
+  },
+  heading-map .code:n=\prop_gput_from_keyval:Nn \g__tagpax_heading_map_prop {#1},
+}
+\keys_set:nn {tagpax/setup}{toc-depth=H4,bookmark-depth=H5}
+\NewDocumentCommand\tagpaxsetup{m}{\keys_set:nn{tagpax/setup}{#1}}
+\cs_new_protected:Npn \tagpax_heading_record:nnnn #1#2#3#4 {\seq_put_right:Nn\l__tagpax_headings_seq{{#1}{#2}{#3}{#4}}}
+\cs_new:Npn \__tagpax_heading_num:n #1 {\tl_tail:n{#1}}
+\cs_new_protected:Npn \__tagpax_build_addtotoc:N #1 {
+  \tl_clear:N #1
+  \seq_map_inline:Nn \l__tagpax_headings_seq {
+    \__tagpax_build_addtotoc_aux:nnnnN ##1 #1
+  }
+}
+\cs_new_protected:Npn \__tagpax_build_addtotoc_aux:nnnnN #1#2#3#4#5 {
+  \int_compare:nNnT
+    {\__tagpax_heading_num:n{#1}}
+    <
+    {\l__tagpax_toc_depth_int+1} {
+    \prop_get:NnNT \g__tagpax_heading_map_prop {#1}\l_tmpa_tl {
+      \tl_if_empty:NF #5 {\tl_put_right:Nn #5 {,}}
+      \tl_put_right:Ne #5 {#2,\l_tmpa_tl,{\exp_not:n{#4}},tagpax.#3}
+    }
+  }
+}
+\keys_define:nn {tagpax/include}{
+  ir .tl_set:N=\l__tagpax_ir_tl,
+  toc-depth .code:n={
+    \tl_set:Nn\l__tagpax_toc_depth_tl{#1}
+    \int_set:Nn\l__tagpax_toc_depth_int{\tl_tail:n{#1}}
+  },
+  bookmark-depth .code:n={
+    \tl_set:Nn\l__tagpax_bookmark_depth_tl{#1}
+    \int_set:Nn\l__tagpax_bookmark_depth_int{\tl_tail:n{#1}}
+  },
+  pagecommand .tl_set:N=\l__tagpax_pagecommand_tl,
+  layout .tl_set:N=\l__tagpax_layout_tl,
+}
+\msg_new:nnn {tagpax}{deprecated-command}
+  {Command~\token_to_str:N #1~is~deprecated;~use~\token_to_str:N #2~instead.}
+\NewDocumentCommand\tagpaxextract{O{}m}{
+  \directlua{
+    require('tagpax').extract_command(
+      "\luaescapestring{#2}", "\luaescapestring{#1}")
+  }
+}
+\NewDocumentCommand\TagPaxExtract{O{}m}{
+  \msg_warning:nnnn {tagpax}{deprecated-command}
+    {\TagPaxExtract}{\tagpaxextract}
+  \tagpaxextract[#1]{#2}
+}
+\NewDocumentCommand\tagpaxinclude{O{}m}{
+  \group_begin:
+  \int_gincr:N \g__tagpax_import_int
+  \tl_set:Ne \l__tagpax_import_id_tl {\int_use:N\g__tagpax_import_int}
+  \tl_gset:Ne \g__tagpax_last_prefix_tl {\l__tagpax_import_id_tl}
+  \tl_set:Nn \l__tagpax_file_tl {#2}
+  \tl_set:Nn \l__tagpax_ir_tl {#2}
+  \regex_replace_once:nnN { \.pdf\Z } {.tagpax} \l__tagpax_ir_tl
+  \tl_clear:N \l__tagpax_pagecommand_tl
+  \tl_clear:N \l__tagpax_layout_tl
+  \keys_set:nn {tagpax/include}{#1}
+  \directlua{require('tagpax-backend').emit_reservations(
+    [[\luaescapestring{\l__tagpax_ir_tl}]],
+    [[\luaescapestring{\l__tagpax_import_id_tl}]])}
+  \directlua{require('tagpax-native').emit_page_imports(
+    [[\luaescapestring{#2}]],[[\luaescapestring{\l__tagpax_ir_tl}]],
+    [[\luaescapestring{\l__tagpax_import_id_tl}]],
+    [[\luaescapestring{\l__tagpax_layout_tl}]])}
+  \directlua{require('tagpax-backend').emit_bindings(
+    [[\luaescapestring{\l__tagpax_ir_tl}]],
+    [[\luaescapestring{\l__tagpax_import_id_tl}]])}
+  \group_end:
+}
+\cs_new:Npn \tagpaxlastprefix { \g__tagpax_last_prefix_tl }
+
+\NewDocumentCommand\tagpaxroundtripinclude{O{}m}
+  {\tagpaxinclude[#1]{#2}}
+
+\msg_new:nnn {tagpax}{pdfpages-pages}
+  {The~tagpax~pdfpages~compatibility~option~supports~only~pages=-.}
+\msg_new:nnn {tagpax}{pdfpages-option}
+  {The~pdfpages~option~'#1'~is~not~supported~by~the~native~tagpax~importer.}
+\msg_new:nnn {tagpax}{pdfpages-conflict}
+  {
+    The~tagpax~pdfpages~compatibility~option~cannot~be~used~with~the~real~
+    pdfpages~package.~The~compatibility~\string\includepdf~is~disabled;~
+    use~\string\tagpaxinclude~for~semantic~imports.
+  }
+\msg_new:nnn {tagpax}{includepdf-defined}
+  {
+    Command~\string\includepdf~already~exists.~The~tagpax~pdfpages~
+    compatibility~option~is~disabled;~use~\string\tagpaxinclude.
+  }
+\tl_new:N \l__tagpax_pdfpages_pages_tl
+\tl_new:N \l__tagpax_pdfpages_pagecommand_tl
+\keys_define:nn {tagpax/pdfpages}
+  {
+    pages .tl_set:N = \l__tagpax_pdfpages_pages_tl,
+    pagecommand .tl_set:N = \l__tagpax_pdfpages_pagecommand_tl,
+    nup .code:n = \msg_error:nnn {tagpax}{pdfpages-option}{nup},
+    booklet .code:n = \msg_error:nnn {tagpax}{pdfpages-option}{booklet},
+    signature .code:n = \msg_error:nnn {tagpax}{pdfpages-option}{signature},
+  }
+
+\cs_new_protected:Npn \__tagpax_includepdf:nn #1#2
+  {
+    \group_begin:
+      \tl_set:Nn \l__tagpax_pdfpages_pages_tl {-}
+      \tl_clear:N \l__tagpax_pdfpages_pagecommand_tl
+      \keys_set:nn {tagpax/pdfpages} {#1}
+      \str_if_eq:VnF \l__tagpax_pdfpages_pages_tl {-}
+        {\msg_error:nn {tagpax}{pdfpages-pages}}
+      \tagpaxinclude
+        [pagecommand=\l__tagpax_pdfpages_pagecommand_tl] {#2}
+    \group_end:
+  }
+
+\cs_new_protected:Npn \__tagpax_disable_includepdf:
+  {
+    \bool_if:NT \g__tagpax_pdfpages_compat_bool
+      {
+        \msg_warning:nn {tagpax}{pdfpages-conflict}
+        \cs_undefine:N \includepdf
+        \bool_gset_false:N \g__tagpax_pdfpages_compat_bool
+      }
+  }
+
+\bool_if:NT \g__tagpax_pdfpages_compat_bool
+  {
+    \IfPackageLoadedTF {pdfpages}
+      {
+        \msg_warning:nn {tagpax}{pdfpages-conflict}
+        \bool_gset_false:N \g__tagpax_pdfpages_compat_bool
+      }
+      {
+        \cs_if_exist:NTF \includepdf
+          {
+            \msg_warning:nn {tagpax}{includepdf-defined}
+            \bool_gset_false:N \g__tagpax_pdfpages_compat_bool
+          }
+          {
+            \NewDocumentCommand \includepdf { O{} m }
+              { \__tagpax_includepdf:nn {#1}{#2} }
+            % \ldeen*{Wird @1 später geladen, gibt @2 den öffentlichen Befehl
+            % zuvor frei; die eindeutige native @3-Schnittstelle bleibt.}{When
+            % @1 is loaded later, @2 releases the public command first; the
+            % unambiguous native @3 interface remains.}
+            % {\pkg{pdfpages}}{\pkg{tagpax}}{\cs{tagpaxinclude}}
+            \AddToHook {package/pdfpages/before}
+              { \__tagpax_disable_includepdf: }
+          }
+      }
+  }
+\ExplSyntaxOff
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `tagpax.sty'.

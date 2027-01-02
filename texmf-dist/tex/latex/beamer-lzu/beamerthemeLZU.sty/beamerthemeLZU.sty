@@ -1,0 +1,271 @@
+\NeedsTeXFormat{LaTeX2e}[2022-06-01]
+\ProvidesExplPackage{beamerthemeLZU}{2026-11-28}{0.2.1}
+  {Lanzhou University Beamer theme}
+\RequirePackage{tikz}
+\RequirePackage{multicol}
+
+\str_new:N \l__lzu_navigation_str
+\keys_define:nn { lzu }
+  {
+    navigation .choices:nn = { mini-slides, sidebar, none }
+      { \str_set:NV \l__lzu_navigation_str \l_keys_choice_tl },
+    navigation .initial:n = mini-slides
+  }
+\ProcessKeyOptions [ lzu ]
+
+\str_if_eq:VnT \l__lzu_navigation_str { sidebar }
+  {
+    \useoutertheme[right,width=.19\paperwidth,height=0pt]{sidebar}
+    \setbeamertemplate{sidebar~right}
+      { \vskip 1em \insertverticalnavigation{\beamersidebarwidth} }
+  }
+
+\definecolor{LZUBlue}{HTML}{25506B}
+\usefonttheme{serif}
+\setbeamercolor{structure}{fg=LZUBlue}
+\setbeamercolor{titlelike}{fg=LZUBlue}
+\setbeamercolor{alerted~text}{fg=LZUBlue}
+\setbeamercolor{footline}{fg=black!62}
+\setbeamerfont{title}{size*={16.5}{20},series=\bfseries}
+\setbeamerfont{subtitle}{size*={11.4}{14},series=\bfseries}
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamerfont{section~title}{size*={16.5}{20},series=\bfseries}
+\setbeamersize{text~margin~left=.039\paperwidth,text~margin~right=.039\paperwidth}
+\setbeamertemplate{navigation~symbols}{}
+\setbeamertemplate{frametitle}
+  {
+    \vskip .55ex
+    { \usebeamerfont{frametitle}\strut\insertframetitle\par }
+    \tl_if_empty:NF \insertframesubtitle { {\small\insertframesubtitle\par} }
+    \nointerlineskip\vskip .35ex {\color{LZUBlue}\hrule height .7pt} \vskip .5ex
+  }
+
+% The .toc supplies section titles and destinations. The .aux supplies frame
+% numbers and exactly one dot per content frame, including frames with overlays.
+\prop_new:N \g__lzu_frame_numbers_prop
+\cs_new:Npn \__lzu_part: { \int_use:N \c@part }
+\cs_if_exist:NF \beamer@framestartpage { \cs_new:Npn \beamer@framestartpage {} }
+\cs_new:Npn \__lzu_start_page: { 0\beamer@framestartpage }
+
+% Each sequence belongs to a part (outline, sections) or a part and section (children,
+% dots). Entries keep the original title tokens until they are typeset.
+\cs_new_protected:Npn \__lzu_append:nn #1#2
+  {
+    \seq_if_exist:cF { g__lzu_#1_seq } { \seq_new:c { g__lzu_#1_seq } }
+    \seq_gput_right:cn { g__lzu_#1_seq } {#2}
+  }
+\cs_new_protected:Npn \__lzu_map:nN #1#2
+  {
+    \seq_if_exist:cT { g__lzu_#1_seq }
+      { \seq_map_inline:cn { g__lzu_#1_seq } { #2 ##1 } }
+  }
+
+% Keep the public spelling of the record so existing .aux files remain usable.
+\NewDocumentCommand \LZUframeentry { m m m m m }
+  {
+    \prop_gput:Nnn \g__lzu_frame_numbers_prop {#1} {#2}
+    \int_compare:nNnT {#5} = {1} { \__lzu_append:nn { dots_#3_#4 } { {#1} } }
+  }
+\AddToHook{shipout/before}
+  {
+    \legacy_if:nT { @filesw }
+      {
+        \int_compare:nNnT { \c@page } = { \__lzu_start_page: }
+          {
+            \iow_now:Nx \@auxout
+              {
+                \token_to_str:N \LZUframeentry
+                  { \int_use:N \c@page } { \int_use:N \c@framenumber }
+                  { \__lzu_part: } { \int_use:N \c@section }
+                  { \bool_lazy_or:nnTF
+                      { \legacy_if_p:n { beamer@plainframe } }
+                      { \legacy_if_p:n { beamer@inappendix } } {0} {1} }
+              }
+          }
+      }
+  }
+\cs_new_protected:Npn \__lzu_read_outline:
+  {
+    \group_begin:
+      \makeatletter
+      \cs_set_protected:Npn \beamer@sectionintoc ##1##2##3##4##5
+        {
+          \__lzu_append:nn { sections_##4 } { {##1}{##2}{##3} }
+          \__lzu_append:nn { outline_##4 } { {0em}{##2}{##3} }
+        }
+      \cs_set_protected:Npn \beamer@subsectionintoc ##1##2##3##4##5##6
+        {
+          \__lzu_append:nn { children_##5_##1 } { {##3}{##4} }
+          \__lzu_append:nn { outline_##5 } { {1em}{##3}{##4} }
+        }
+      \cs_set_eq:NN \beamer@subsubsectionintoc \use_none:nnnnnnn
+      \file_if_exist_input:n { \c_sys_jobname_str.toc }
+    \group_end:
+  }
+\AtBeginDocument{ \__lzu_read_outline: }
+
+\cs_new_protected:Npn \__lzu_outline_entry:nnn #1#2#3
+  {
+    \noindent \hspace*{#1}
+    \hyperlink{Navigation#3}{#2\nobreak\dotfill \prop_item:Nn \g__lzu_frame_numbers_prop {#3}}
+    \par
+  }
+\cs_new_protected:Npn \__lzu_dot:n #1
+  {
+    \hyperlink{Navigation#1}
+      { \ensuremath{\int_compare:nNnTF {#1} = {\__lzu_start_page:} {\bullet}{\circ}} }
+    \kern .22ex
+  }
+\cs_new_protected:Npn \__lzu_child:nn #1#2
+  {
+    \par\vspace{.4ex}
+    \hyperlink{Navigation#2}
+      { \ensuremath{\int_compare:nNnTF {#2} < {\c@page} {\bullet}{\circ}} \enspace #1 }
+  }
+
+\int_new:N \l__lzu_columns_int
+\int_new:N \l__lzu_column_int
+\bool_new:N \l__lzu_overview_bool
+\cs_new_protected:Npn \__lzu_tile:nnn #1#2#3
+  {
+    \int_compare:nNnT {\l__lzu_column_int} = {\l__lzu_columns_int}
+      { \par\smallskip \int_zero:N \l__lzu_column_int }
+    \int_incr:N \l__lzu_column_int
+    \begin{minipage}[t]{\dim_eval:n { \linewidth / \l__lzu_columns_int }}
+      \raggedright
+      \int_compare:nNnTF {#1} = {\c@section} {\color{LZUBlue}} {\color{LZUBlue!40}}
+      \hyperlink{Navigation#3}{#2}\par
+      \bool_if:NTF \l__lzu_overview_bool
+        { \scriptsize \__lzu_map:nN { children_\__lzu_part: _#1 } \__lzu_child:nn }
+        { \__lzu_map:nN { dots_\__lzu_part: _#1 } \__lzu_dot:n }
+    \end{minipage}
+  }
+\cs_new_protected:Npn \__lzu_grid:
+  {
+    \seq_if_exist:cT { g__lzu_sections_\__lzu_part: _seq }
+      {
+        \int_set:Nn \l__lzu_columns_int
+          { \int_min:nn {4} { \seq_count:c { g__lzu_sections_\__lzu_part: _seq } } }
+        \int_zero:N \l__lzu_column_int
+        \noindent \__lzu_map:nN { sections_\__lzu_part: } \__lzu_tile:nnn
+      }
+    \par
+  }
+\str_if_eq:VnTF \l__lzu_navigation_str { mini-slides }
+  {
+    \setbeamertemplate{headline}
+      {
+        \begin{beamercolorbox}[wd=\paperwidth,sep=0pt]{normal~text}
+          \vskip .6ex \hspace*{.039\paperwidth}
+          \begin{minipage}{.922\paperwidth}
+            \fontsize{6.3}{7.2}\selectfont \__lzu_grid:
+          \end{minipage}
+          \par\vskip .7ex
+        \end{beamercolorbox}
+      }
+  }
+  { \setbeamertemplate{headline}{} }
+
+\cs_new_protected:Npn \__lzu_footer:
+  {
+    {\fontsize{5.3}{6}\selectfont\insertshortinstitute}\hfill
+    {\fontsize{6.2}{7}\selectfont\insertframenumber\,/\,\insertmainframenumber}
+  }
+\setbeamertemplate{footline}
+  {
+    \begin{beamercolorbox}[wd=\paperwidth,leftskip=.016\paperwidth,rightskip=.016\paperwidth]{footline}
+      \legacy_if:nTF { beamer@inappendix } {\strut} {\__lzu_footer:} \par\vskip .6ex
+    \end{beamercolorbox}
+  }
+
+% Place artwork relative to the physical page, including in sidebar mode.
+\tikzset{lzu~page/.style={remember~picture,overlay,every~node/.style={inner~sep=0pt}}}
+\cs_new_protected:Npn \__lzu_background:
+  {
+    \node[anchor=south] at ([yshift=-.088\paperheight]current~page.south)
+      {\includegraphics[width=\paperwidth]{assets/lzu-bg.png}};
+  }
+\cs_new_protected:Npn \__lzu_plain_footer:
+  {
+    \legacy_if:nF { beamer@inappendix }
+      {
+        \node[anchor=south,text~width=.968\paperwidth,text=black!62]
+          at ([yshift=.02\paperheight]current~page.south) {\__lzu_footer:};
+      }
+  }
+\setbeamertemplate{title~page}
+  {
+    \begin{tikzpicture}[lzu~page]
+      \__lzu_background:
+      \node[anchor=north~east] at ([xshift=-.008\paperwidth,yshift=-.01\paperheight]current~page.north~east)
+        {\includegraphics[width=.11\paperwidth]{assets/lzu-vi-logo.png}};
+      \node[text=LZUBlue,text~width=.9\paperwidth,align=center]
+        at ([yshift=.18\paperheight]current~page.center)
+        {
+          {\usebeamerfont{title}\inserttitle\par}
+          \tl_if_empty:NF \insertsubtitle { \vskip .65em {\usebeamerfont{subtitle}\insertsubtitle\par} }
+        };
+      \node[text~width=.85\paperwidth,align=center]
+        at ([yshift=-.19\paperheight]current~page.center)
+        {{\large\insertauthor\par}\vskip 1.1em \insertdate\par\smallskip{\small\insertinstitute\par}};
+    \end{tikzpicture}
+  }
+\RenewDocumentCommand \maketitle {}
+  { \legacy_if:nTF { beamer@inframe } {\titlepage} {\frame[plain,noframenumbering]{\titlepage}} }
+
+\NewDocumentCommand \lzuoutline { O{目录} }
+  {
+    \frame[plain,noframenumbering]{
+      \begin{tikzpicture}[lzu~page]
+        \node[anchor=north~west,text~width=.922\paperwidth]
+          at ([xshift=.039\paperwidth,yshift=-.08\paperheight]current~page.north~west)
+          {
+            {\usebeamerfont{section~title}\color{LZUBlue}#1\par}\vspace{1em}
+            { \small\raggedright\setlength{\columnsep}{1.5em}
+              \begin{multicols}{2}
+                \setlength{\parskip}{.42em}
+                \__lzu_map:nN { outline_\__lzu_part: } \__lzu_outline_entry:nnn
+              \end{multicols} }
+          };
+        \__lzu_plain_footer:
+      \end{tikzpicture}
+    }
+  }
+\setbeamertemplate{section~page}
+  {
+    \begin{tikzpicture}[lzu~page]
+      \node[anchor=north~west,text~width=.922\paperwidth]
+        at ([xshift=.039\paperwidth,yshift=-.35\paperheight]current~page.north~west)
+        {
+          {\usebeamerfont{section~title}\color{LZUBlue}\insertsectionhead\par}
+          \vskip .5ex {\color{LZUBlue}\hrule height .7pt}\vskip 1.5em
+          \small \bool_set_true:N \l__lzu_overview_bool \__lzu_grid:
+        };
+      \__lzu_plain_footer:
+    \end{tikzpicture}
+  }
+\AtBeginSection[]{\frame[plain]{\sectionpage}}
+
+\NewDocumentCommand \lzufocus { +m }
+  {
+    \frame[plain,noframenumbering]{
+      \begin{tikzpicture}[lzu~page]
+        \fill[LZUBlue] (current~page.south~west) rectangle (current~page.north~east);
+        \node[text=white,text~width=.84\paperwidth,align=center,font=\Large] at (current~page.center) {#1};
+      \end{tikzpicture}
+    }
+  }
+\NewDocumentCommand \lzuend { +m }
+  {
+    \frame[plain,noframenumbering]{
+      \begin{tikzpicture}[lzu~page]
+        \__lzu_background:
+        \node at ([xshift=-.21\paperwidth]current~page.center)
+          {\includegraphics[width=.285\paperwidth]{assets/lzu-vi-logo-ud.pdf}};
+        \node[text=LZUBlue,text~width=.50\paperwidth,align=center,font=\fontsize{14}{17}\selectfont\bfseries]
+          at ([xshift=.14\paperwidth]current~page.center) {#1};
+      \end{tikzpicture}
+    }
+  }
+\ExplSyntaxOff
+\endinput

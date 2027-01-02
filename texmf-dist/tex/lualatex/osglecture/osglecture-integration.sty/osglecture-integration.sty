@@ -1,0 +1,215 @@
+%%
+%% This is file `osglecture-integration.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osglecture.dtx  (with options: `integration')
+%% 
+%% ========================================================================
+%%  osglecture - profile-driven lecture documents
+%% 
+%%  (C) 2022-2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+
+\NeedsTeXFormat{LaTeX2e}[2024/06/01]
+\ProvidesExplPackage
+  {osglecture-integration}
+  {2026-12-21}
+  {v0.7.0}
+  {Logical-unit PDF integration through tagpax}
+
+\RequirePackage{osglecture-config}
+\RequirePackage{osglecture-references}
+\RequirePackage{tagpax}
+\RequirePackage{pdfpages}
+\RequirePackage{newpax}
+
+\ExplSyntaxOn
+
+\tl_new:N \l__osglecture_integration_pdf_tl
+\tl_new:N \l__osglecture_integration_ir_tl
+\tl_new:N \l__osglecture_integration_generation_tl
+\tl_new:N \l__osglecture_integration_prefix_tl
+\tl_new:N \l__osglecture_integration_mode_tl
+\tl_new:N \l__osglecture_integration_tagged_word_tl
+\tl_new:N \l__osglecture_integration_mixed_units_tl
+\tl_new:N \l__osglecture_integration_mixed_doctypes_tl
+\prop_new:N \g__osglecture_integration_mode_prop
+\seq_new:N \g__osglecture_integration_mixed_seq
+
+\directlua{require("osglecture-integration").load_registry("\luaescapestring{\jobname}")}
+
+\msg_new:nnn {osglecture-integration}{missing-projection}
+  {
+    Logical~unit~'#1'~has~no~promoted~projection~for~the~current~document~type~
+    and~language.~Build~that~unit~before~integrating~it.
+  }
+\msg_new:nnn {osglecture-integration}{mixed-tagging}
+  {
+    Doctype~'#1'~mixed~tagged~and~untagged~source~PDFs~in~the~previous~run~
+    (previously~included~units:~#2).~Falling~back~to~the~untagged~inclusion~
+    path~for~every~unit~of~this~doctype~in~this~run:~cross-unit~navigation~
+    is~best-effort~and~the~accessibility~structure~is~degraded~for~the~whole~
+    doctype.~Rebuild~every~unit~of~'#1'~as~a~tagged~PDF~to~restore~the~
+    native~import~path.
+  }
+\msg_new:nnn {osglecture-integration}{mixed-tagging-summary}
+  {
+    Doctype(s)~with~mixed~tagged/untagged~source~PDFs~in~the~previous~run:~
+    #1.~These~were~built~through~the~untagged~fallback~path~in~this~run;~
+    see~earlier~warnings~for~details.~Rebuild~every~unit~of~the~affected~
+    doctype(s)~as~a~tagged~PDF~and~rerun~to~restore~the~native~import~path.
+  }
+
+\cs_new_protected:Npn \__osglecture_integration_decide_mode:n #1
+  {
+    \prop_if_in:NnF \g__osglecture_integration_mode_prop {#1}
+      {
+        \tl_set:Ne \l__osglecture_integration_mode_tl
+          {
+            \directlua{
+              tex.sprint(require("osglecture-integration").previous_mode(
+                "\luaescapestring{#1}"))
+            }
+          }
+        \tl_if_eq:VnT \l__osglecture_integration_mode_tl {mixed}
+          {
+            \tl_set:Ne \l__osglecture_integration_mixed_units_tl
+              {
+                \directlua{
+                  tex.sprint(require("osglecture-integration").previous_units_of(
+                    "\luaescapestring{#1}"))
+                }
+              }
+            \msg_warning:nnnn {osglecture-integration}{mixed-tagging}
+              {#1} {\l__osglecture_integration_mixed_units_tl}
+            \seq_if_in:NnF \g__osglecture_integration_mixed_seq {#1}
+              { \seq_gput_right:Nn \g__osglecture_integration_mixed_seq {#1} }
+            \tl_set:Nn \l__osglecture_integration_mode_tl {untagged}
+          }
+        \tl_if_eq:VnT \l__osglecture_integration_mode_tl {tagged}
+          { \prop_gput:NnV \g__osglecture_integration_mode_prop {#1} \l__osglecture_integration_mode_tl }
+        \tl_if_eq:VnT \l__osglecture_integration_mode_tl {untagged}
+          { \prop_gput:NnV \g__osglecture_integration_mode_prop {#1} \l__osglecture_integration_mode_tl }
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_integration_include_tagged:nn #1#2
+  {
+    \tl_set:Ne \l__osglecture_integration_ir_tl
+      { \jobname-osglecture-#1.tagpax }
+    \tagpaxextract[\l__osglecture_integration_ir_tl] {#2}
+    \tagpaxinclude[ir=\l__osglecture_integration_ir_tl] {#2}
+    \tl_set:Ne \l__osglecture_integration_prefix_tl {\tagpaxlastprefix}
+  }
+
+\cs_new_protected:Npn \__osglecture_integration_include_untagged:nn #1#2
+  {
+    \group_begin:
+      % pdfpages uses non-final \includegraphics calls to inspect the PDF.
+      % Older latex-lab versions do not yet recognize pdfpages' status flag
+      % and otherwise warn about missing alternative text for such a probe.
+      % The final call is independently marked by pdfpages' artifact option.
+      \cs_if_exist:NT \l_tag_graphic_mode_tl
+        { \tl_set:Nn \l_tag_graphic_mode_tl {artifact} }
+      \includepdf[pages=-,artifact] {#2}
+    \group_end:
+    \tl_clear:N \l__osglecture_integration_prefix_tl
+  }
+
+\cs_new_protected:Npn \__osglecture_integration_include:n #1
+  {
+    \OsgLectureReferenceDocumentTF
+      {#1}{\OsgLectureDocumentType}{\OsgLectureLanguage}
+      {
+        \OsgLectureReferenceDocumentPdfTo
+          {#1}{\OsgLectureDocumentType}{\OsgLectureLanguage}
+          \l__osglecture_integration_pdf_tl
+        \OsgLectureReferenceDocumentGenerationTo
+          {#1}{\OsgLectureDocumentType}{\OsgLectureLanguage}
+          \l__osglecture_integration_generation_tl
+        \__osglecture_integration_decide_mode:n {\OsgLectureDocumentType}
+        \prop_if_in:NnTF \g__osglecture_integration_mode_prop {\OsgLectureDocumentType}
+          {
+            \tl_set:Ne \l__osglecture_integration_mode_tl
+              { \prop_item:Nn \g__osglecture_integration_mode_prop {\OsgLectureDocumentType} }
+          }
+          {
+            % \ldeen{Bootstrap: Der vorige Lauf kannte keine Unit dieses
+            % Doctypes, und in diesem Lauf wurde bislang auch keine
+            % eingebunden. Das aktuelle PDF dieser Unit wird live geprüft
+            % und legt den Modus für den Rest des Laufs fest, analog zum
+            % Referenzauflösungs-Bootstrap in Abschnitt~14.3 des
+            % Architekturdokuments.}{Bootstrap: the previous run knew no
+            % unit of this doctype, and no unit of it has been included
+            % earlier in this run either. This unit's own current PDF is
+            % probed live and establishes the mode for the rest of the
+            % run, exactly like the reference-resolution bootstrap case
+            % in section 14.3 of the architecture document.}
+            \tl_set:Ne \l__osglecture_integration_mode_tl
+              {
+                \directlua{
+                  tex.sprint(require("osglecture-integration").probe_tagged(
+                    "\luaescapestring{\l__osglecture_integration_pdf_tl}")
+                    and "tagged" or "untagged")
+                }
+              }
+            \prop_gput:NnV \g__osglecture_integration_mode_prop
+              {\OsgLectureDocumentType} \l__osglecture_integration_mode_tl
+          }
+        \tl_if_eq:VnTF \l__osglecture_integration_mode_tl {tagged}
+          {
+            \__osglecture_integration_include_tagged:nn {#1}{\l__osglecture_integration_pdf_tl}
+            \tl_set:Nn \l__osglecture_integration_tagged_word_tl {true}
+          }
+          {
+            \__osglecture_integration_include_untagged:nn {#1}{\l__osglecture_integration_pdf_tl}
+            \tl_set:Nn \l__osglecture_integration_tagged_word_tl {false}
+          }
+        \directlua{
+          require("osglecture-integration").register_unit(
+            "\luaescapestring{#1}",
+            "\luaescapestring{\OsgLectureDocumentType}",
+            "\luaescapestring{\OsgLectureLanguage}",
+            "\luaescapestring{\l__osglecture_integration_prefix_tl}",
+            \l__osglecture_integration_tagged_word_tl)
+        }
+        \exp_args:Ne \OsgLectureWriteReferenceUse
+          {
+            \token_to_str:N \OsgLectureIntegrationUse
+            {\OsgLectureBuildValue{generation-id}}
+            {\exp_not:V \l__osglecture_integration_generation_tl}
+            {\exp_not:n {#1}}
+            {\OsgLectureDocumentType}
+            {\OsgLectureLanguage}
+          }
+      }
+      { \msg_error:nnn {osglecture-integration}{missing-projection}{#1} }
+  }
+
+\NewDocumentCommand \includeunit { m }
+  { \__osglecture_integration_include:n {#1} }
+
+\AddToHook{enddocument}
+  {
+    \seq_if_empty:NF \g__osglecture_integration_mixed_seq
+      {
+        \tl_set:Ne \l__osglecture_integration_mixed_doctypes_tl
+          { \seq_use:Nn \g__osglecture_integration_mixed_seq {,~} }
+        \msg_warning:nnn {osglecture-integration}{mixed-tagging-summary}
+          {\l__osglecture_integration_mixed_doctypes_tl}
+      }
+  }
+
+\ExplSyntaxOff
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `osglecture-integration.sty'.

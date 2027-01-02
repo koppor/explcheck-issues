@@ -1,0 +1,149 @@
+% Author.........: C. Pierquet
+% Licence........: LaTeX Project Public License v1.3c or later (http://www.latex-project.org/lppl.txt)
+% Sources........: Cerema - panneaux de signalisation routiere (PDF detoures),
+%                  https://equipementsdelaroute.cerema.fr/ - Licence Ouverte / Open Licence 2.0 (Etalab)
+%                  (source : Cerema ; fichiers modifies : fond retire, regroupes par famille, textes vectorises)
+%                : famille X : panneaux complementaires des versions precedentes du package
+\RequirePackage{expl3,xparse}
+\ProvidesExplPackage{PanneauxRoute}{2026/12/31}{0.2.0}{Panneaux de signalisation fr (PDF fusionnes par famille)}
+
+%------Historique
+% 0.2.0  Refonte : PDF fusionnes par famille (Cerema), fichiers .def de liste, alias
+%        en .def, hauteurs height=<longueur>/auto/dauto/h/d
+% 0.1.2  Ajout des panneaux divers
+% 0.1.1  Ajout du panneau B14 (80)
+% 0.1.0  Version initiale
+
+\RequirePackage{graphicx}
+
+%------Options : familles
+\bool_new:N \g__prn_nolist_bool
+\bool_new:N \g__prn_noalias_bool
+\clist_new:N \g__prn_families_clist
+\clist_const:Nn \c__prn_allfamilies_clist { A,AB,AK,B,C,CE,X }
+\clist_const:Nn \c__prn_defaultfamilies_clist { A,AB,AK,B,C,CE,X }
+\clist_map_inline:Nn \c__prn_allfamilies_clist
+  { \DeclareOption{#1}{ \clist_gput_right:Nn \g__prn_families_clist {#1} } }
+\DeclareOption{all}{ \clist_gset_eq:NN \g__prn_families_clist \c__prn_allfamilies_clist }
+\DeclareOption{nolist}{ \bool_gset_true:N \g__prn_nolist_bool }
+\DeclareOption{noalias}{ \bool_gset_true:N \g__prn_noalias_bool }
+\ProcessOptions\relax
+\clist_if_empty:NT \g__prn_families_clist
+  { \clist_gset_eq:NN \g__prn_families_clist \c__prn_defaultfamilies_clist }
+
+%------Messages
+\msg_new:nnn { panneauxroute } { unknown }
+  { Panneau~inconnu~:~'#1'.~Verifier~le~code~et~que~la~famille~correspondante~est~chargee~(options~du~package). }
+\msg_new:nnn { panneauxroute } { nofile }
+  { Fichier~#1~introuvable. }
+
+%------Definition d'un panneau : \definePanneauRoute{famille}{page}{code}
+\NewDocumentCommand\definePanneauRoute { m m m }
+  { \tl_gset:cn { g__prn_sign_ \tl_to_str:n {#3} _tl } { {#1}{#2} } }
+
+%------Variables
+\dim_new:N \l__prn_ht_dim
+\dim_new:N \l__prn_dp_dim
+\box_new:N \l__prn_box
+\tl_new:N \l__prn_height_tl
+\tl_new:N \l__prn_strut_tl
+\tl_new:N \l__prn_dstrut_tl
+\tl_new:N \l__prn_opts_tl
+\tl_new:N \l__prn_pre_tl
+\tl_new:N \l__prn_tmp_tl
+
+\keys_define:nn { panneauxroute }
+  {
+    height .tl_set:N = \l__prn_height_tl ,
+    strut  .tl_set:N = \l__prn_strut_tl ,
+    dstrut .tl_set:N = \l__prn_dstrut_tl ,
+    unknown .code:n  =
+      {
+        \tl_if_novalue:nTF {#1}
+          { \tl_put_right:Nx \l__prn_opts_tl { \l_keys_key_str , } }
+          { \tl_put_right:Nx \l__prn_opts_tl { \l_keys_key_str = { \exp_not:n {#1} } , } }
+      }
+  }
+
+%------Inclusion du panneau (page du PDF de la famille)
+\cs_new_protected:Npn \prn__inc:nnn #1#2#3
+  { \includegraphics [ page = #2 , #3 ] { PanneauxRoute-#1.pdf } }
+\cs_generate_variant:Nn \prn__inc:nnn { nnV }
+\cs_new_protected:Npn \prn_include:n #1
+  {
+    \cs_if_exist:cTF { g__prn_sign_ \tl_to_str:n {#1} _tl }
+      {
+        \tl_set_eq:Nc \l__prn_tmp_tl { g__prn_sign_ \tl_to_str:n {#1} _tl }
+        \exp_after:wN \prn__inc:nnV \l__prn_tmp_tl \l__prn_pre_tl
+      }
+      { \msg_error:nnn { panneauxroute } { unknown } {#1} }
+  }
+
+%------Hauteur manuelle h/d
+\cs_new_protected:Npn \prn__manual:w #1 / #2 \q_stop
+  {
+    \dim_set:Nn \l__prn_ht_dim {#1}
+    \dim_set:Nn \l__prn_dp_dim {#2}
+  }
+
+%------Commande principale
+% \AffPanneau[cles]{code} ; height = <longueur> | auto | dauto | haut/prof
+\NewDocumentCommand\AffPanneau { O{} m }
+  {
+    \group_begin:
+    \tl_clear:N \l__prn_opts_tl
+    \tl_clear:N \l__prn_height_tl
+    \tl_set:Nn \l__prn_strut_tl  { X }
+    \tl_set:Nn \l__prn_dstrut_tl { qX }
+    \dim_zero:N \l__prn_dp_dim
+    \keys_set:nn { panneauxroute } {#1}
+    \tl_if_empty:NT \l__prn_height_tl
+      { \tl_if_empty:NT \l__prn_opts_tl { \tl_set:Nn \l__prn_height_tl { 1.15cm } } }
+    \tl_if_empty:NTF \l__prn_height_tl
+      { \tl_set_eq:NN \l__prn_pre_tl \l__prn_opts_tl }
+      {
+        \str_case:VnTF \l__prn_height_tl
+          {
+            { auto }
+              {
+                \hbox_set:Nn \l__prn_box { \l__prn_strut_tl }
+                \dim_set:Nn \l__prn_ht_dim { \box_ht:N \l__prn_box }
+              }
+            { dauto }
+              {
+                \hbox_set:Nn \l__prn_box { \l__prn_dstrut_tl }
+                \dim_set:Nn \l__prn_ht_dim { \box_ht:N \l__prn_box + \box_dp:N \l__prn_box }
+                \dim_set:Nn \l__prn_dp_dim { - \box_dp:N \l__prn_box }
+              }
+          }
+          { }
+          {
+            \tl_if_in:NnTF \l__prn_height_tl { / }
+              { \exp_after:wN \prn__manual:w \l__prn_height_tl \q_stop }
+              { \dim_set:Nn \l__prn_ht_dim { \l__prn_height_tl } }
+          }
+        \tl_set:Nx \l__prn_pre_tl
+          { height = \dim_use:N \l__prn_ht_dim , \exp_not:V \l__prn_opts_tl }
+      }
+    \raisebox { \l__prn_dp_dim } { \prn_include:n {#2} }
+    \group_end:
+  }
+\NewDocumentCommand\panneauroute { } { \AffPanneau }
+
+%------Alias : \prAlias{commande}{code} et \prAliasArg{commande}{prefixe}
+\NewDocumentCommand\prAlias { m m }
+  { \exp_args:Nc \NewDocumentCommand {#1} { O{} } { \AffPanneau [ ##1 ] {#2} } }
+\NewDocumentCommand\prAliasArg { m m }
+  { \exp_args:Nc \NewDocumentCommand {#1} { O{} m } { \AffPanneau [ ##1 ] { #2 ##2 } } }
+
+%------Chargement des listes
+\cs_new_protected:Npn \prn__load:n #1
+  {
+    \IfFileExists { PanneauxRoute-list-#1.def }
+      { \input { PanneauxRoute-list-#1.def } }
+      { \msg_error:nnn { panneauxroute } { nofile } { PanneauxRoute-list-#1.def } }
+  }
+\bool_if:NF \g__prn_nolist_bool
+  { \clist_map_function:NN \g__prn_families_clist \prn__load:n }
+\bool_if:NF \g__prn_noalias_bool { \input { PanneauxRoute-alias.def } }
+\endinput

@@ -1,0 +1,1040 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% media9nf.sty -- Flash-free RichMedia video/audio package with media9 interface
+%
+% Implements the media9 user interface (\includemedia, \addmediapath,
+% \mediabutton) on top of pdfbase without embedding Adobe Flash (.swf)
+% players. Suitable for modern H.264/MP4 and MP3/AAC playback in PDF viewers
+% with native RichMedia support (e.g. Adobe Acrobat Reader, KDE Okular).
+%
+% Copyright (C) 2026 Gonçalo Pena
+% https://github.com/gpena/media9nf
+%
+% This work may be distributed and/or modified under the conditions of the
+% LaTeX Project Public License, either version 1.3c of this license or (at
+% your option) any later version. The latest version of this license is at
+% https://www.latex-project.org/lppl.txt
+%
+% This work has the LPPL maintenance status `maintained'.
+% The Current Maintainer of this work is Gonçalo Pena.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\NeedsTeXFormat{LaTeX2e}[2023-11-01]
+\ProvidesExplPackage{media9nf}{2026/12/05}{0.2.1}
+  {Flash-free media9-compatible RichMedia video and audio embedding}
+
+%-----------------------------------------------------------------------------
+% Package options (matching media9)
+%-----------------------------------------------------------------------------
+\bool_new:N\g_mna_pkgdraft_bool
+\bool_new:N\g_mna_pkgattach_bool
+\bool_new:N\g_mna_pkgiso_bool
+\bool_set_true:N\g_mna_pkgiso_bool
+\bool_new:N\g_mna_pkgwindowed_bool
+\bool_new:N\g_mna_bigfiles_bool
+\bool_new:N\g_mna_pkgaudiovideo_bool
+\bool_set_true:N\g_mna_bigfiles_bool
+
+\tl_new:N\g_mna_pkgact_tl
+\tl_gset:Nn\g_mna_pkgact_tl{/XA}
+\tl_new:N\g_mna_pkgdeact_tl
+\tl_gset:Nn\g_mna_pkgdeact_tl{/PI}
+\tl_new:N\g_mna_pkgtransp_tl
+\tl_gset:Nn\g_mna_pkgtransp_tl{false}
+\tl_new:N\g_mna_pkgctx_tl
+\tl_gset:Nn\g_mna_pkgctx_tl{false}
+
+\tl_new:N\g_mna_pkgwdarg_tl
+\tl_gset:Nn\g_mna_pkgwdarg_tl{0pt}
+\tl_new:N\g_mna_pkghtarg_tl
+\tl_gset:Nn\g_mna_pkghtarg_tl{0pt}
+\tl_new:N\g_mna_pkgttarg_tl
+\tl_gset:Nn\g_mna_pkgttarg_tl{0pt}
+\tl_new:N\g_mna_pkgscalearg_tl
+\tl_gset:Nn\g_mna_pkgscalearg_tl{1}
+\int_new:N\g_mna_pkgresizeflag_int
+
+\tl_new:N\g_mna_winsize_tl
+\tl_new:N\g_mna_winpos_tl
+\tl_new:N\g_mna_pkgwinsize_tl
+\tl_gset:Nn\g_mna_pkgwinsize_tl{default}
+\tl_new:N\g_mna_pkgwinpos_tl
+\tl_gset:Nn\g_mna_pkgwinpos_tl{cc}
+
+% `windowed=<size>@<pos>': split with a regex, because inside \includemedia
+% `@' is an active character and would not match a macro delimiter.
+\tl_new:N\l_mna_wintmp_tl
+\seq_new:N\l_mna_win_seq
+\regex_const:Nn\c_mna_windowed_regex{\A([^@]*)(?:@(.*))?\Z}
+\regex_const:Nn\c_mna_winsize_regex{\A([0-9.]+)x([0-9.]+)\Z}
+\cs_generate_variant:Nn\regex_extract_once:NnNT{NV}
+\cs_generate_variant:Nn\regex_extract_once:NnNTF{NV}
+\cs_new_protected:Nn\__mna_parse_windowed:N{
+  \tl_set:Ne\l_mna_wintmp_tl{\tl_to_str:N#1}
+  \regex_extract_once:NVNT\c_mna_windowed_regex\l_mna_wintmp_tl\l_mna_win_seq{
+    \tl_set:Ne\l_mna_wintmp_tl{\seq_item:Nn\l_mna_win_seq{2}}
+    \tl_if_blank:VF\l_mna_wintmp_tl{
+      \tl_gset_eq:NN\g_mna_winsize_tl\l_mna_wintmp_tl
+    }
+    \tl_set:Ne\l_mna_wintmp_tl{\seq_item:Nn\l_mna_win_seq{3}}
+    \tl_if_blank:VF\l_mna_wintmp_tl{
+      \tl_gset_eq:NN\g_mna_winpos_tl\l_mna_wintmp_tl
+    }
+  }
+}
+
+\keys_define:nn{media9nf}{
+  pdftex   .code:n = {},
+  pdftex   .value_forbidden:n = true,
+  luatex   .code:n = {},
+  luatex   .value_forbidden:n = true,
+  xetex    .code:n = {\PassOptionsToPackage{xetex}{pdfbase}},
+  xetex    .value_forbidden:n = true,
+  dvips    .code:n = {},
+  dvips    .value_forbidden:n = true,
+  dvipdfmx .code:n = {\PassOptionsToPackage{dvipdfmx}{pdfbase}},
+  dvipdfmx .value_forbidden:n = true,
+
+  bigfiles .bool_gset:N = \g_mna_bigfiles_bool,
+  bigfiles .default:n = {true},
+
+  draft .bool_gset:N = \g_mna_pkgdraft_bool,
+  draft .default:n = {true},
+  final .code:n = {\bool_gset_false:N\g_mna_pkgdraft_bool},
+  final .value_forbidden:n = true,
+
+  attachfiles .bool_gset:N = \g_mna_pkgattach_bool,
+  attachfiles .default:n = {true},
+
+  audioasvideo .bool_gset:N = \g_mna_pkgaudiovideo_bool,
+  audioasvideo .default:n = {true},
+
+  % accepted for media9 compatibility; no effect without a Flash player
+  noplaybutton .code:n = {},
+  playbutton .choices:nn = {fancy,plain,none}{},
+  playbutton .default:n = {fancy},
+
+  activate .choice:,
+  activate / pagevisible .code:n = {\tl_gset:Nn\g_mna_pkgact_tl{/PV}},
+  activate / pageopen    .code:n = {\tl_gset:Nn\g_mna_pkgact_tl{/PO}},
+  activate / onclick     .code:n = {\tl_gset:Nn\g_mna_pkgact_tl{/XA}},
+  activate .value_required:n = {true},
+
+  deactivate .choice:,
+  deactivate / pageinvisible .code:n = {\tl_gset:Nn\g_mna_pkgdeact_tl{/PI}},
+  deactivate / pageclose     .code:n = {\tl_gset:Nn\g_mna_pkgdeact_tl{/PC}},
+  deactivate / onclick       .code:n = {\tl_gset:Nn\g_mna_pkgdeact_tl{/XD}},
+  deactivate .value_required:n = {true},
+
+  transparent .choices:nn = {true,false}{
+    \tl_gset:Ne\g_mna_pkgtransp_tl{\l_keys_choice_tl}
+  },
+  transparent .default:n = {true},
+
+  passcontext .choices:nn = {true,false}{
+    \tl_gset:Ne\g_mna_pkgctx_tl{\l_keys_choice_tl}
+  },
+  passcontext .default:n = {true},
+
+  windowed .code:n = {
+    \str_if_eq:nnTF{#1}{false}{
+      \bool_gset_false:N\g_mna_pkgwindowed_bool
+    }{
+      \bool_gset_true:N\g_mna_pkgwindowed_bool
+      \tl_gset_eq:NN\g_mna_winsize_tl\g_mna_pkgwinsize_tl
+      \tl_gset_eq:NN\g_mna_winpos_tl\g_mna_pkgwinpos_tl
+      \tl_set:Ne\l_tmpa_tl{#1}
+      \tl_remove_all:Nn\l_tmpa_tl{~}
+      \__mna_parse_windowed:N\l_tmpa_tl
+      \tl_gset_eq:NN\g_mna_pkgwinsize_tl\g_mna_winsize_tl
+      \tl_gset_eq:NN\g_mna_pkgwinpos_tl\g_mna_winpos_tl
+    }
+  },
+
+  width .code:n = {
+    \tl_gset:Nn\g_mna_pkgwdarg_tl{#1}
+    \tl_if_exist:NF\l_mna_pkgwd_tl{
+      \int_gadd:Nn\g_mna_pkgresizeflag_int{4}
+      \tl_set:Nn\l_mna_pkgwd_tl{}
+    }
+  },
+  width .value_required:n = {true},
+
+  height .code:n = {
+    \tl_gset:Nn\g_mna_pkghtarg_tl{#1}
+    \tl_if_exist:NF\l_mna_pkght_tl{
+      \int_gadd:Nn\g_mna_pkgresizeflag_int{2}
+      \tl_set:Nn\l_mna_pkght_tl{}
+    }
+  },
+  height .value_required:n = {true},
+
+  totalheight .code:n = {
+    \tl_gset:Nn\g_mna_pkgttarg_tl{#1}
+    \tl_if_exist:NF\l_mna_pkgtt_tl{
+      \int_gadd:Nn\g_mna_pkgresizeflag_int{1}
+      \tl_set:Nn\l_mna_pkgtt_tl{}
+    }
+  },
+  totalheight .value_required:n = {true},
+
+  keepaspectratio .bool_gset:N = \g_mna_pkgiso_bool,
+  keepaspectratio .default:n = {true},
+
+  scale .code:n = {\tl_gset:Ne\g_mna_pkgscalearg_tl{#1}},
+  scale .value_required:n = {true},
+
+  unknown .code:n = {
+    \msg_error:nne{media9nf}{unknown~pkg~option}{\l_keys_key_tl}
+  }
+}
+
+\ProcessKeyOptions[media9nf]
+
+\bool_if:NT\g_mna_bigfiles_bool{
+  \PassOptionsToPackage{bigfiles}{pdfbase}
+}
+\RequirePackage{pdfbase}
+\RequirePackage{graphicx}
+
+%-----------------------------------------------------------------------------
+% Messages
+%-----------------------------------------------------------------------------
+\msg_set:nnn{media9nf}{unknown~pkg~option}{
+  Unknown~package~option~`#1'.
+}
+\msg_set:nnn{media9nf}{unknown~option}{
+  Unknown~option~`#1'.
+}
+\msg_set:nnnn{media9nf}{file~not~found}{
+  Line~\msg_line_number: :~File~`#1'~not~found.
+}{Make~sure~file~`#1'~exists~and~is~readable.}
+\msg_set:nnn{media9nf}{zero~width}{
+  Media~annotation~\msg_line_context:\ has~zero~width.
+}
+\msg_set:nnn{media9nf}{zero~height}{
+  Media~annotation~\msg_line_context:\ has~zero~height.
+}
+\msg_set:nnn{media9nf}{same~label}{
+  Line~\msg_line_number: :~Label~`#1'~multiply~defined.
+}
+\msg_set:nnnn{media9nf}{bad~label}{
+  Line~\msg_line_number: :~Invalid~label~`#1'.
+}{Labels~may~contain~only~letters,~digits,~`_',~`.',~`@'~and~`-'.~
+  The~label~is~ignored.}
+\msg_set:nnn{media9nf}{undefined~reference}{
+  Line~\msg_line_number: :~Media~reference~`#1'~not~defined.
+}
+\msg_set:nnn{media9nf}{rerun}{
+  Rerun~to~get~media9nf~internal~references~right!
+}
+\msg_set:nnn{media9nf}{flash~ignored}{
+  Ignoring~Flash~player~`#1';~promoting~`#2'~for~Flash-free~playback.
+}
+\msg_set:nnn{media9nf}{flash~missing~resource}{
+  Flash~player~`#1'~was~requested~with~no~media~resource~(`addresource'~or~`flashvars=source=...').
+}
+\msg_set:nnn{media9nf}{flash~cmd~unsupported}{
+  `mediacommand=#1'~uses~a~Flash~ActionScript~command;~activating~annotation~instead.
+}
+
+%-----------------------------------------------------------------------------
+% Auxiliary file key storage (for \mediabutton label references)
+%-----------------------------------------------------------------------------
+\cs_new:Npn\mna@newkey#1#2{
+  \tl_gclear_new:c{#1}
+  \tl_gset:ce{#1}{#2}
+}
+\AtBeginDocument{
+  \iow_now:Ne\@mainaux{
+    \token_to_str:N\providecommand\token_to_str:N\mna@newkey[2]{}
+  }
+}
+
+\cs_new_nopar:Nn\__mna_keytoaux_now:nn{
+  \iow_now:Ne\@mainaux{\token_to_str:N\mna@newkey{#1}{#2}}
+  \tl_if_exist:cTF{#1}{
+    \str_if_eq:eeF{\tl_use:c{#1}}{#2}{
+      \cs_if_exist:NF\g_mna_rerunwarned_tl{
+        \tl_new:N\g_mna_rerunwarned_tl
+        \AtEndDocument{\msg_warning:nn{media9nf}{rerun}}
+      }
+    }
+  }{
+    \cs_if_exist:NF\g_mna_rerunwarned_tl{
+      \tl_new:N\g_mna_rerunwarned_tl
+      \AtEndDocument{\msg_warning:nn{media9nf}{rerun}}
+    }
+  }
+}
+\cs_new_nopar:Nn\__mna_keytoaux_shipout:nn{
+  \iow_shipout_e:Ne\@mainaux{\token_to_str:N\mna@newkey{#1}{#2}}
+  \tl_if_exist:cF{#1}{
+    \cs_if_exist:NF\g_mna_rerunwarned_tl{
+      \tl_new:N\g_mna_rerunwarned_tl
+      \AtEndDocument{\msg_warning:nn{media9nf}{rerun}}
+    }
+  }
+}
+
+%-----------------------------------------------------------------------------
+% Internal state & page tracking
+%-----------------------------------------------------------------------------
+\box_new:N\l_mna_poster_box
+\int_new:N\g_mna_rmcnt_int
+\int_new:N\g_mna_mbtncnt_int
+\int_new:N\g_mna_page_int
+\int_gset:Nn\g_mna_page_int{-1}
+\AddToHook{shipout/before}{\int_gincr:N\g_mna_page_int}
+
+\bool_new:N\g_mna_usrdraft_bool
+\bool_new:N\g_mna_usrattach_bool
+\bool_new:N\g_mna_usriso_bool
+\bool_new:N\g_mna_usrwindowed_bool
+\bool_new:N\g_mna_usraudiovideo_bool
+\bool_new:N\l_mna_url_bool
+
+\tl_new:N\g_mna_label_tl
+\tl_new:N\g_mna_usrlabel_tl
+\tl_new:N\g_mna_flashvars_tl
+\tl_new:N\g_mna_assets_tl
+\tl_new:N\g_mna_mainasset_tl
+\tl_new:N\g_mna_mainassetname_tl
+\tl_new:N\g_mna_mainsubtype_tl
+\tl_new:N\g_mna_act_tl
+\tl_new:N\g_mna_deact_tl
+\tl_new:N\g_mna_transp_tl
+\tl_new:N\g_mna_ctx_tl
+\tl_new:N\g_mna_wdarg_tl
+\tl_new:N\g_mna_htarg_tl
+\tl_new:N\g_mna_ttarg_tl
+\tl_new:N\g_mna_scalearg_tl
+\tl_new:N\g_mna_wd_tl
+\tl_new:N\g_mna_ht_tl
+\tl_new:N\g_mna_dp_tl
+\tl_new:N\g_mna_tt_tl
+\tl_new:N\g_mna_fltwd_tl
+\tl_new:N\g_mna_fltht_tl
+\tl_new:N\g_mna_lastasset_tl
+\tl_new:N\l_mna_file_tl
+\tl_new:N\l_mna_hash_tl
+\tl_new:N\l_mna_ext_tl
+\tl_new:N\l_mna_content_tl
+\tl_new:N\l_mna_settings_tl
+\int_new:N\g_mna_resizeflag_int
+
+\seq_new:N\g_mna_res_seq
+
+% Floating window size: `<width>x<height>' in bp, anything else means default
+\cs_new_protected:Nn\__mna_set_winsize:{
+  \regex_extract_once:NVNTF\c_mna_winsize_regex\g_mna_winsize_tl\l_mna_win_seq{
+    \tl_gset:Ne\g_mna_fltwd_tl{\seq_item:Nn\l_mna_win_seq{2}}
+    \tl_gset:Ne\g_mna_fltht_tl{\seq_item:Nn\l_mna_win_seq{3}}
+  }{
+    \tl_gset:Ne\g_mna_fltwd_tl{
+      \fp_to_int:n{1.522*\dim_to_decimal_in_bp:n{\g_mna_wd_tl}}
+    }
+    \tl_gset:Ne\g_mna_fltht_tl{
+      \fp_to_int:n{1.522*\dim_to_decimal_in_bp:n{\g_mna_tt_tl}}
+    }
+  }
+}
+
+\cs_new_protected:Nn\__mna_reset:{
+  \tl_gset:Ne\g_mna_label_tl{rm@\int_use:N\g_mna_rmcnt_int}
+  \tl_gclear:N\g_mna_usrlabel_tl
+  \tl_gclear:N\g_mna_flashvars_tl
+  \tl_gclear:N\g_mna_assets_tl
+  \tl_gset_eq:NN\g_mna_act_tl\g_mna_pkgact_tl
+  \tl_gset_eq:NN\g_mna_deact_tl\g_mna_pkgdeact_tl
+  \box_clear:N\l_mna_poster_box
+  \bool_gset_eq:NN\g_mna_usrdraft_bool\g_mna_pkgdraft_bool
+  \bool_gset_eq:NN\g_mna_usrattach_bool\g_mna_pkgattach_bool
+  \bool_gset_eq:NN\g_mna_usraudiovideo_bool\g_mna_pkgaudiovideo_bool
+  \seq_gclear:N\g_mna_res_seq
+  \int_gset_eq:NN\g_mna_resizeflag_int\g_mna_pkgresizeflag_int
+  \tl_gset_eq:NN\g_mna_wdarg_tl\g_mna_pkgwdarg_tl
+  \tl_gset_eq:NN\g_mna_htarg_tl\g_mna_pkghtarg_tl
+  \tl_gset_eq:NN\g_mna_ttarg_tl\g_mna_pkgttarg_tl
+  \bool_gset_eq:NN\g_mna_usriso_bool\g_mna_pkgiso_bool
+  \tl_gset_eq:NN\g_mna_scalearg_tl\g_mna_pkgscalearg_tl
+  \tl_gset_eq:NN\g_mna_transp_tl\g_mna_pkgtransp_tl
+  \tl_gset_eq:NN\g_mna_ctx_tl\g_mna_pkgctx_tl
+  \bool_gset_eq:NN\g_mna_usrwindowed_bool\g_mna_pkgwindowed_bool
+  \tl_gset_eq:NN\g_mna_winsize_tl\g_mna_pkgwinsize_tl
+  \tl_gset_eq:NN\g_mna_winpos_tl\g_mna_pkgwinpos_tl
+}
+
+%-----------------------------------------------------------------------------
+% URI/active character safety (matching media9)
+%-----------------------------------------------------------------------------
+\group_begin:
+\char_set_catcode_other:n{`\~}
+\cs_new_protected_nopar:Npn\__mna_uribegin:{
+  \group_begin:
+  \tl_map_inline:nn{.:;?!/"'*+,->=<$@([])^_`|~}{
+    \cs_set_nopar:Npx\__mna_tmp:w{\token_to_str:N##1}
+    \char_set_active_eq:NN##1\__mna_tmp:w
+  }
+  \tl_map_inline:nn{\#\&\%\\\{\}}{
+    \cs_set_nopar:Npx##1{\token_to_str:N##1}
+  }
+}
+\group_end:
+\cs_set_eq:NN\__mna_uriend:\group_end:
+
+% #1 as the contents of a PDF string `(...)': `\', `(' and `)' are escaped,
+% so that file names, labels and other user input cannot end the string
+\cs_new:Npn\__mna_pdfstr:n#1{\str_map_function:nN{#1}\__mna_pdfchar:N}
+\cs_generate_variant:Nn\__mna_pdfstr:n{V}
+\cs_new:Npn\__mna_pdfchar:N#1{
+  \str_case:nnF{#1}{
+    {(}{\c_backslash_str(}
+    {)}{\c_backslash_str)}
+    {\c_backslash_str}{\c_backslash_str\c_backslash_str}
+  }{#1}
+}
+\regex_const:Nn\c_mna_label_regex{\A[A-Za-z0-9_.@\-]+\Z}
+\cs_generate_variant:Nn\regex_match:NnTF{NV}
+
+%-----------------------------------------------------------------------------
+% Asset embedding & poster scaling
+%-----------------------------------------------------------------------------
+% MIME type of an embedded file as a /Subtype entry, from its extension
+\cs_new:Nn\__mna_mime:n{
+  \str_case:nn{#1}{
+    {mp4}{/Subtype/video\c_hash_str 2Fmp4}
+    {m4v}{/Subtype/video\c_hash_str 2Fx-m4v}
+    {mov}{/Subtype/video\c_hash_str 2Fquicktime}
+    {webm}{/Subtype/video\c_hash_str 2Fwebm}
+    {ogv}{/Subtype/video\c_hash_str 2Fogg}
+    {3gp}{/Subtype/video\c_hash_str 2F3gpp}
+    {3g2}{/Subtype/video\c_hash_str 2F3gpp2}
+    {mp3}{/Subtype/audio\c_hash_str 2Fmpeg}
+    {m4a}{/Subtype/audio\c_hash_str 2Fmp4}
+    {aac}{/Subtype/audio\c_hash_str 2Faac}
+    {ogg}{/Subtype/audio\c_hash_str 2Fogg}
+    {oga}{/Subtype/audio\c_hash_str 2Fogg}
+    {wav}{/Subtype/audio\c_hash_str 2Fwav}
+  }
+}
+\cs_generate_variant:Nn\__mna_mime:n{V}
+
+% Embed \l_mna_file_tl as a stream with attributes #1. With pdfTeX, formats
+% that are already compressed are stored as they are: Flate would cost time
+% and save almost nothing. LuaTeX fixes the compression level when the PDF
+% file is opened, and the other drivers compress every stream, so there the
+% media is compressed as usual.
+\clist_const:Nn\c_mna_packed_clist{mp4,m4v,mov,webm,ogv,3gp,3g2,mp3,m4a,aac,ogg,oga}
+\cs_new_protected:Nn\__mna_embedfile:n{
+  \group_begin:
+  \sys_if_engine_pdftex:T{
+    \clist_if_in:NVT\c_mna_packed_clist\l_mna_ext_tl{\pdfcompresslevel=0\scan_stop:}
+  }
+  \pbs_pdfobj:nnn{}{fstream}{{#1}{\l_mna_file_tl}}
+  \group_end:
+}
+\cs_generate_variant:Nn\__mna_embedfile:n{e}
+
+\regex_const:Nn\c_mna_url_regex{\A(?i)(https?|ftp)://}
+\cs_generate_variant:Nn\regex_match:NnT{NV}
+\cs_new_protected:Nn\__mna_embedasset:n{
+  \bool_set_false:N\l_mna_url_bool
+  \tl_set:Ne\l_tmpa_tl{#1}
+  \regex_match:NVT\c_mna_url_regex\l_tmpa_tl{
+    \bool_set_true:N\l_mna_url_bool
+  }
+  \bool_if:NTF\l_mna_url_bool{
+    \cs_if_exist:cF{mna_url_#1}{
+      \pbs_pdfobj:nnn{}{dict}{/FS/URL/F(\__mna_pdfstr:n{#1})}
+      \tl_gset:ce{mna_url_#1}{\pbs_pdflastobj:}
+    }
+    \cs_if_exist:cF{mna_asset_\int_use:N\g_mna_rmcnt_int _#1}{
+      \tl_gput_right:Ne\g_mna_assets_tl{~(\__mna_pdfstr:n{#1})~\tl_use:c{mna_url_#1}}
+      \tl_new:c{mna_asset_\int_use:N\g_mna_rmcnt_int _#1}
+    }
+    \tl_gset:Ne\g_mna_lastasset_tl{\tl_use:c{mna_url_#1}}
+  }{
+    \file_if_exist:nTF{#1}{
+      \file_get_full_name:nN{#1}\l_mna_file_tl
+    }{
+      \msg_error:nne{media9nf}{file~not~found}{#1}
+    }
+    \tl_set:Ne\l_mna_hash_tl{\file_mdfive_hash:n{\l_mna_file_tl}}
+    \cs_if_exist:cF{mna_emb_\l_mna_hash_tl}{
+      \filename@parse{#1}
+      \tl_set:Ne\l_mna_ext_tl{\text_lowercase:n{\filename@ext}}
+      \__mna_embedfile:e{
+        /Type/EmbeddedFile
+        \__mna_mime:V\l_mna_ext_tl
+        /Params~<</Size~\file_size:n{\l_mna_file_tl}>>
+      }
+      \tl_gset:ce{mna_emb_\l_mna_hash_tl}{\pbs_pdflastobj:}
+    }
+    \cs_if_exist:cF{mna_spec_#1}{
+      \pbs_pdfobj:nnn{}{dict}{
+        /Type/Filespec/F~(\__mna_pdfstr:n{#1})/UF~(\__mna_pdfstr:n{#1})
+        /EF~<</F~\tl_use:c{mna_emb_\l_mna_hash_tl}>>
+      }
+      \tl_gset:ce{mna_spec_#1}{\pbs_pdflastobj:}
+      \bool_if:NT\g_mna_usrattach_bool{
+        \pbs_pdfannot:nnnn{0pt}{0pt}{0pt}{
+          /Contents~(media~resource)
+          /F~2
+          /Subtype/FileAttachment
+          /FS~\pbs_pdflastobj:
+        }
+      }
+    }
+    \cs_if_exist:cF{mna_asset_\int_use:N\g_mna_rmcnt_int _#1}{
+      \tl_gput_right:Ne\g_mna_assets_tl{~(\__mna_pdfstr:n{#1})~\tl_use:c{mna_spec_#1}}
+      \tl_new:c{mna_asset_\int_use:N\g_mna_rmcnt_int _#1}
+    }
+    \tl_gset:Ne\g_mna_lastasset_tl{\tl_use:c{mna_spec_#1}}
+  }
+}
+
+\cs_new_protected:Nn\__mna_scale:n{
+  \bool_if:nT{
+    \int_compare_p:n{\g_mna_resizeflag_int=3} ||
+    \int_compare_p:n{\g_mna_resizeflag_int=7}
+  }{\int_gsub:Nn\g_mna_resizeflag_int{2}}
+  \group_begin:
+    \tl_set:Nn\width{\box_wd:N#1}
+    \tl_set:Nn\height{\box_ht:N#1}
+    \tl_set:Nn\depth{\box_dp:N#1}
+    \tl_set:Nn\totalheight{\dimexpr\height+\depth\relax}
+    \tl_gset:Ne\g_tmpa_tl{\dim_eval:n{\width}}
+    \tl_gset:Ne\g_tmpb_tl{\dim_eval:n{\totalheight}}
+    \tl_gset:Ne\g_mna_wd_tl{\dim_abs:n{\g_mna_wdarg_tl}}
+    \tl_gset:Ne\g_mna_ht_tl{\dim_abs:n{\g_mna_htarg_tl}}
+    \tl_gset:Ne\g_mna_tt_tl{\dim_abs:n{\g_mna_ttarg_tl}}
+    \dim_compare:nT{\width=\c_zero_dim}{\box_gset_wd:Nn#1{\g_mna_wd_tl}}
+    \dim_compare:nT{\totalheight=\c_zero_dim}{
+      \bool_if:nT{
+        \int_compare_p:n{\g_mna_resizeflag_int=6} ||
+        \int_compare_p:n{\g_mna_resizeflag_int=2}
+      }{\box_gset_ht:Nn#1{\g_mna_ht_tl}}
+      \bool_if:nT{
+        \int_compare_p:n{\g_mna_resizeflag_int=5} ||
+        \int_compare_p:n{\g_mna_resizeflag_int=1}
+      }{\box_gset_ht:Nn#1{\g_mna_tt_tl}}
+    }
+  \group_end:
+  \bool_if:nF{
+    \dim_compare_p:n{\g_tmpa_tl=\c_zero_dim} ||
+    \dim_compare_p:n{\g_tmpb_tl=\c_zero_dim}
+  }{
+    \int_case:nn{\g_mna_resizeflag_int}{
+      {1}{\box_resize_to_ht_plus_dp:Nn#1{\g_mna_tt_tl}}
+      {2}{\box_resize_to_ht:Nn#1{\g_mna_ht_tl}}
+      {4}{\box_resize_to_wd:Nn#1{\g_mna_wd_tl}}
+      {5}{
+        \bool_if:NTF\g_mna_usriso_bool{
+          \dim_set:Nn\l_tmpa_dim{
+            (\box_ht:N#1+\box_dp:N#1)*\dim_ratio:nn{\g_mna_wd_tl}{\box_wd:N#1}
+          }
+          \dim_set:Nn\l_tmpa_dim{\dim_abs:n{\l_tmpa_dim}}
+          \dim_set:Nn\l_tmpb_dim{\dim_abs:n{\g_mna_tt_tl}}
+          \dim_compare:nTF{\l_tmpa_dim<\l_tmpb_dim}{
+            \box_resize_to_wd:Nn#1{\g_mna_wd_tl}
+          }{
+            \box_resize_to_ht_plus_dp:Nn#1{\g_mna_tt_tl}
+          }
+        }{
+          \box_resize_to_wd_and_ht_plus_dp:Nnn#1{\g_mna_wd_tl}{\g_mna_tt_tl}
+        }
+      }
+      {6}{
+        \bool_if:NTF\g_mna_usriso_bool{
+          \dim_set:Nn\l_tmpa_dim{
+            \box_ht:N#1*\dim_ratio:nn{\g_mna_wd_tl}{\box_wd:N#1}
+          }
+          \dim_set:Nn\l_tmpa_dim{\dim_abs:n{\l_tmpa_dim}}
+          \dim_set:Nn\l_tmpb_dim{\dim_abs:n{\g_mna_ht_tl}}
+          \dim_compare:nTF{\l_tmpa_dim<\l_tmpb_dim}{
+            \box_resize_to_wd:Nn#1{\g_mna_wd_tl}
+          }{
+            \box_resize_to_ht:Nn#1{\g_mna_ht_tl}
+          }
+        }{
+          \box_resize_to_wd_and_ht:Nnn#1{\g_mna_wd_tl}{\g_mna_ht_tl}
+        }
+      }
+    }
+  }
+  \box_scale:Nnn#1{\g_mna_scalearg_tl}{\g_mna_scalearg_tl}
+  \tl_gset:Ne\g_mna_wd_tl{\dim_use:N\box_wd:N#1}
+  \tl_gset:Ne\g_mna_ht_tl{\dim_use:N\box_ht:N#1}
+  \tl_gset:Ne\g_mna_dp_tl{\dim_use:N\box_dp:N#1}
+  \tl_gset:Ne\g_mna_tt_tl{\dim_eval:n{\box_ht:N#1+\box_dp:N#1}}
+  \dim_compare:nT{\g_mna_wd_tl=\c_zero_dim}{\msg_warning:nn{media9nf}{zero~width}}
+  \dim_compare:nT{\g_mna_tt_tl=\c_zero_dim}{\msg_warning:nn{media9nf}{zero~height}}
+}
+
+\cs_new_protected:Nn\__mna_draftbox:n{
+  \hbox_overlap_right:n{
+    \hbox_to_wd:nn{\g_mna_wd_tl}{
+      \vrule~height~\g_mna_ht_tl~depth~\g_mna_dp_tl\hss\vrule
+    }
+  }
+  \box_move_down:nn{\g_mna_dp_tl}{
+    \hbox_to_wd:nn{\g_mna_wd_tl}{
+      \vbox_to_ht:nn{\g_mna_tt_tl}{
+        \hrule~width~\g_mna_wd_tl\vss
+        \hbox_to_wd:nn{\g_mna_wd_tl}{\hss{\ttfamily\tiny#1}\hss}\vss
+        \hrule
+      }
+    }
+  }
+}
+
+% Determine RichMediaInstance /Subtype from file extension. With
+% `audioasvideo', audio is written as Video too: Okular plays only Video
+% instances.
+\cs_new_protected:Nn\__mna_detect_subtype:n{
+  \filename@parse{#1}
+  \tl_set:Ne\l_mna_ext_tl{\text_lowercase:n{\filename@ext}}
+  \tl_gset:Nn\g_mna_mainsubtype_tl{Video}
+  \bool_if:NF\g_mna_usraudiovideo_bool{
+    \str_case_e:nn{\l_mna_ext_tl}{
+      {mp3}{\tl_gset:Nn\g_mna_mainsubtype_tl{Sound}}
+      {wav}{\tl_gset:Nn\g_mna_mainsubtype_tl{Sound}}
+      {ogg}{\tl_gset:Nn\g_mna_mainsubtype_tl{Sound}}
+      {aac}{\tl_gset:Nn\g_mna_mainsubtype_tl{Sound}}
+    }
+  }
+}
+
+%-----------------------------------------------------------------------------
+% \includemedia option keys (matching media9/user)
+%-----------------------------------------------------------------------------
+\keys_define:nn{media9nf/user}{
+  label .code:n = {
+    \tl_gset:Ne\g_mna_usrlabel_tl{#1}
+    \tl_gtrim_spaces:N\g_mna_usrlabel_tl
+    % The label ends up in the .aux file and in JavaScript strings
+    \regex_match:NVTF\c_mna_label_regex\g_mna_usrlabel_tl{
+      \cs_if_exist:cTF{mna_rm@#1}{
+        \msg_warning:nne{media9nf}{same~label}{#1}
+      }{
+        \tl_new:c{mna_rm@#1}
+      }
+    }{
+      \msg_error:nne{media9nf}{bad~label}{\tl_to_str:n{#1}}
+      \tl_gclear:N\g_mna_usrlabel_tl
+    }
+  },
+  label .value_required:n = {true},
+
+  width .code:n = {
+    \tl_gset:Nn\g_mna_wdarg_tl{#1}
+    \tl_if_exist:NF\l_mna_usrwd_tl{
+      \int_gadd:Nn\g_mna_resizeflag_int{4}
+      \tl_set:Nn\l_mna_usrwd_tl{}
+    }
+  },
+  width .value_required:n = {true},
+
+  height .code:n = {
+    \tl_gset:Nn\g_mna_htarg_tl{#1}
+    \tl_if_exist:NF\l_mna_usrht_tl{
+      \int_gadd:Nn\g_mna_resizeflag_int{2}
+      \tl_set:Nn\l_mna_usrht_tl{}
+    }
+  },
+  height .value_required:n = {true},
+
+  totalheight .code:n = {
+    \tl_gset:Nn\g_mna_ttarg_tl{#1}
+    \tl_if_exist:NF\l_mna_usrtt_tl{
+      \int_gadd:Nn\g_mna_resizeflag_int{1}
+      \tl_set:Nn\l_mna_usrtt_tl{}
+    }
+  },
+  totalheight .value_required:n = {true},
+
+  keepaspectratio .bool_gset:N = \g_mna_usriso_bool,
+  keepaspectratio .default:n = {true},
+
+  scale .code:n = {\tl_gset:Ne\g_mna_scalearg_tl{#1}},
+  scale .value_required:n = {true},
+
+  addresource .code:n = {\seq_gput_right:Nn\g_mna_res_seq{#1}},
+  addresource .value_required:n = {true},
+
+  flashvars .tl_gset_e:N = \g_mna_flashvars_tl,
+  flashvars .value_required:n = {true},
+
+  activate .choice:,
+  activate / pagevisible .code:n = {\tl_gset:Nn\g_mna_act_tl{/PV}},
+  activate / pageopen    .code:n = {\tl_gset:Nn\g_mna_act_tl{/PO}},
+  activate / onclick     .code:n = {\tl_gset:Nn\g_mna_act_tl{/XA}},
+  activate .value_required:n = {true},
+
+  deactivate .choice:,
+  deactivate / pageinvisible .code:n = {\tl_gset:Nn\g_mna_deact_tl{/PI}},
+  deactivate / pageclose     .code:n = {\tl_gset:Nn\g_mna_deact_tl{/PC}},
+  deactivate / onclick       .code:n = {\tl_gset:Nn\g_mna_deact_tl{/XD}},
+  deactivate .value_required:n = {true},
+
+  draft .bool_gset:N = \g_mna_usrdraft_bool,
+  draft .default:n = {true},
+  final .code:n = {\bool_gset_false:N\g_mna_usrdraft_bool},
+  final .value_forbidden:n = true,
+
+  attachfiles .bool_gset:N = \g_mna_usrattach_bool,
+  attachfiles .default:n = {true},
+
+  audioasvideo .bool_gset:N = \g_mna_usraudiovideo_bool,
+  audioasvideo .default:n = {true},
+
+  noplaybutton .code:n = {},
+  playbutton .choices:nn = {fancy,plain,none}{},
+  playbutton .default:n = {fancy},
+
+  transparent .choices:nn = {true,false}{
+    \tl_gset:Ne\g_mna_transp_tl{\l_keys_choice_tl}
+  },
+  transparent .default:n = {true},
+
+  passcontext .choices:nn = {true,false}{
+    \tl_gset:Ne\g_mna_ctx_tl{\l_keys_choice_tl}
+  },
+  passcontext .default:n = {true},
+
+  windowed .code:n = {
+    \str_if_eq:nnTF{#1}{false}{
+      \bool_gset_false:N\g_mna_usrwindowed_bool
+    }{
+      \bool_gset_true:N\g_mna_usrwindowed_bool
+      \tl_set:Ne\l_tmpa_tl{#1}
+      \tl_remove_all:Nn\l_tmpa_tl{~}
+      \__mna_parse_windowed:N\l_tmpa_tl
+    }
+  },
+
+  unknown .code:n = {
+    \msg_error:nne{media9nf}{unknown~option}{\l_keys_key_tl}
+  }
+}
+
+%-----------------------------------------------------------------------------
+% \addmediapath{<dir>}
+%-----------------------------------------------------------------------------
+\NewDocumentCommand\addmediapath{m}{
+  \str_set:Nn\l_tmpa_str{#1/}
+  \seq_put_right:NV\l_file_search_path_seq\l_tmpa_str
+}
+
+%-----------------------------------------------------------------------------
+% \includemedia[<options>]{<poster text/image>}{<media file>}
+%-----------------------------------------------------------------------------
+\NewDocumentCommand\__mna_includemedia_cmd{O{}mm}{
+  \__mna_uriend:
+  \group_begin:
+  \mode_leave_vertical:
+  \__mna_reset:
+  \__mna_uribegin:
+  \keys_set:nn{media9nf/user}{#1}
+  \__mna_uriend:
+  \tl_greplace_all:Nnn\g_mna_flashvars_tl{~&}{&}
+  \tl_greplace_all:Nnn\g_mna_flashvars_tl{&~}{&}
+  \tl_greplace_all:Nnn\g_mna_flashvars_tl{~=}{=}
+  \tl_greplace_all:Nnn\g_mna_flashvars_tl{=~}{=}
+  \tl_gtrim_spaces:N\g_mna_flashvars_tl
+
+  \cs_if_exist:NT\Ginput@path{\cs_set_eq:NN\input@path\Ginput@path}
+
+  \sbox\l_mna_poster_box{#2}
+  \__mna_scale:n{\l_mna_poster_box}
+
+  \bool_if:NTF\g_mna_usrdraft_bool{
+    \tl_if_empty:NF\g_mna_usrlabel_tl{
+      \__mna_keytoaux_now:nn{mna_ann@\g_mna_usrlabel_tl}{draft}
+    }
+    \tl_if_blank:oTF{#2}{
+      \__mna_uribegin:
+      \__mna_draftbox:n{\tl_to_str:n{#3}}
+      \__mna_uriend:
+    }{
+      \hbox_to_wd:nn{\g_mna_wd_tl}{
+        \vrule~width~\c_zero_dim~height~\g_mna_ht_tl~depth~\g_mna_dp_tl
+        \box_use:N\l_mna_poster_box\hss
+      }
+    }
+  }{
+    \__mna_uribegin:
+    % Detect legacy Flash player wrapper (#3 = VPlayer.swf / APlayer.swf / etc.)
+    \filename@parse{#3}
+    \tl_set:Ne\l_mna_ext_tl{\text_lowercase:n{\filename@ext}}
+    \str_if_eq:eeTF{\l_mna_ext_tl}{swf}{
+      % Extract target media from flashvars `source=...` or first non-swf addresource
+      \tl_clear:N\l_tmpb_tl
+      \regex_extract_once:nnNT{(?:^|&)source=([^&]+)}{\g_mna_flashvars_tl}\l_tmpa_seq{
+        \tl_set:Ne\l_tmpb_tl{\seq_item:Nn\l_tmpa_seq{2}}
+      }
+      \tl_if_empty:NT\l_tmpb_tl{
+        \seq_map_inline:Nn\g_mna_res_seq{
+          \filename@parse{##1}
+          \str_if_eq:eeF{\text_lowercase:n{\filename@ext}}{swf}{
+            \tl_if_empty:NT\l_tmpb_tl{\tl_set:Nn\l_tmpb_tl{##1}}
+          }
+        }
+      }
+      \tl_if_empty:NTF\l_tmpb_tl{
+        \msg_error:nne{media9nf}{flash~missing~resource}{#3}
+      }{
+        \msg_warning:nnee{media9nf}{flash~ignored}{#3}{\l_tmpb_tl}
+        \tl_gset_eq:NN\g_mna_mainassetname_tl\l_tmpb_tl
+      }
+    }{
+      \tl_gset:Ne\g_mna_mainassetname_tl{#3}
+    }
+
+    % Embed main media asset directly (without SWF)
+    \exp_args:NV\__mna_embedasset:n\g_mna_mainassetname_tl
+    \tl_gset_eq:NN\g_mna_mainasset_tl\g_mna_lastasset_tl
+    \exp_args:NV\__mna_detect_subtype:n\g_mna_mainassetname_tl
+
+    % Embed any additional non-SWF resources
+    \seq_map_inline:Nn\g_mna_res_seq{
+      \filename@parse{##1}
+      \str_if_eq:eeF{\text_lowercase:n{\filename@ext}}{swf}{
+        \__mna_embedasset:n{##1}
+      }
+    }
+    \__mna_uriend:
+
+    % Older Okular versions find the asset through `source=' in FlashVars
+    \tl_if_blank:VT\g_mna_flashvars_tl{
+      \tl_gset:Ne\g_mna_flashvars_tl{source=\g_mna_mainassetname_tl}
+    }
+
+    \pbs_pdfobj:nnn{}{dict}{
+      /Type/RichMediaInstance
+      /Subtype/\g_mna_mainsubtype_tl
+      /Asset~\g_mna_mainasset_tl
+      /Params~<<
+        /Binding\str_if_eq:VnTF\g_mna_transp_tl{true}{/Foreground}{/Background}
+        /FlashVars~(\__mna_pdfstr:V\g_mna_flashvars_tl)
+      >>
+    }
+    \pbs_pdfobj:nnn{}{dict}{
+      /Type/RichMediaConfiguration
+      /Subtype/\g_mna_mainsubtype_tl
+      /Instances~[\pbs_pdflastobj:]
+    }
+    \pbs_pdfobj:nnn{}{dict}{
+      /Type/RichMediaContent
+      /Assets~<</Names~[\g_mna_assets_tl]>>
+      /Configurations~[\pbs_pdflastobj:]
+    }
+    \tl_set:Ne\l_mna_content_tl{\pbs_pdflastobj:}
+
+    \bool_if:NT\g_mna_usrwindowed_bool{\__mna_set_winsize:}
+    \pbs_pdfobj:nnn{}{dict}{
+      /Activation~<<
+        /Condition\g_mna_act_tl
+        /Presentation~<<
+          /Transparent~\g_mna_transp_tl
+          \bool_if:NTF\g_mna_usrwindowed_bool{
+            /Style/Windowed
+            /Window~<<
+              /Width~<</Default~\g_mna_fltwd_tl>>
+              /Height~<</Default~\g_mna_fltht_tl>>
+              /Position~<<
+                /HOffset~0/VOffset~0
+                \str_case_e:nnF{\g_mna_winpos_tl}{
+                  {tl}{/VAlign/Near/HAlign/Near}
+                  {cl}{/VAlign/Center/HAlign/Near}
+                  {bl}{/VAlign/Far/HAlign/Near}
+                  {bc}{/VAlign/Far/HAlign/Center}
+                  {br}{/VAlign/Far/HAlign/Far}
+                  {cr}{/VAlign/Center/HAlign/Far}
+                  {tr}{/VAlign/Near/HAlign/Far}
+                  {tc}{/VAlign/Near/HAlign/Center}
+                }{/HAlign/Center/VAlign/Center}
+              >>
+            >>
+          }{
+            /Style/Embedded
+          }
+          /PassContextClick~\g_mna_ctx_tl
+        >>
+      >>
+      /Deactivation~<</Condition\g_mna_deact_tl>>
+    }
+    \tl_set:Ne\l_mna_settings_tl{\pbs_pdflastobj:}
+
+    \tl_if_empty:NF\g_mna_usrlabel_tl{
+      \tl_gset_eq:NN\g_mna_label_tl\g_mna_usrlabel_tl
+    }
+
+    % Create appearance stream from poster box
+    \pbs_pdfxform:nnnnn{1}{1}{}{}{\l_mna_poster_box}
+
+    \pbs_pdfannot:nnnn{\g_mna_wd_tl}{\g_mna_ht_tl}{\g_mna_dp_tl}{
+      /Subtype/RichMedia
+      /F~4
+      /BS~<</W~0/S/S>>
+      /Contents~(media~embedded~by~media9nf:~\__mna_pdfstr:n{#3})
+      /NM~(\__mna_pdfstr:V\g_mna_label_tl)
+      /AP~<</N~\pbs_pdflastxform:>>
+      /RichMediaSettings~\l_mna_settings_tl
+      /RichMediaContent~\l_mna_content_tl
+    }
+    \tl_if_empty:NF\g_mna_usrlabel_tl{
+      \__mna_keytoaux_now:nn{mna_ann@\g_mna_usrlabel_tl}{\pbs_pdflastann:}
+      \__mna_keytoaux_shipout:nn{mna_page@\g_mna_usrlabel_tl}{
+        \noexpand\int_use:N\noexpand\g_mna_page_int
+      }
+    }
+    \hbox_to_wd:nn{\g_mna_wd_tl}{
+      \vrule~width~\c_zero_dim~height~\g_mna_ht_tl~depth~\g_mna_dp_tl\hss
+    }
+    \int_gincr:N\g_mna_rmcnt_int
+  }
+  \group_end:
+}
+
+\cs_new_protected:Npn\includemedia{\__mna_uribegin:\__mna_includemedia_cmd}
+
+%-----------------------------------------------------------------------------
+% \mediabutton[<options>]{<button text>}
+%-----------------------------------------------------------------------------
+\bool_new:N\g_mna_btndraft_bool
+\tl_new:N\g_mna_overbtn_tl
+\tl_new:N\g_mna_downbtn_tl
+\tl_new:N\g_mna_btnactions_tl
+\tl_new:N\g_mna_tooltip_tl
+
+\keys_define:nn{media9nf/mbtndraft}{
+  draft .bool_gset:N = \g_mna_btndraft_bool,
+  draft .default:n = {true},
+  final .code:n = {\bool_gset_false:N\g_mna_btndraft_bool},
+  final .value_forbidden:n = true,
+  unknown .code:n = {}
+}
+
+% `<label>:<rest>' in mediacommand and jsaction values
+\regex_const:Nn\c_mna_btnlabel_regex{([^:]+):??.*}
+\regex_const:Nn\c_mna_btnrest_regex{[^:]+\:?}
+
+\keys_define:nn{media9nf/mbtn}{
+  draft .code:n = {},
+  final .code:n = {},
+  tooltip .tl_gset_e:N = \g_mna_tooltip_tl,
+  tooltip .value_required:n = {true},
+  overbg .code:n = {
+    \sbox\l_mna_poster_box{#1}
+    \pbs_pdfxform:nnnnn{1}{1}{}{}{\l_mna_poster_box}
+    \tl_gset:Ne\g_mna_overbtn_tl{\pbs_pdflastxform:}
+  },
+  overfg .code:n = {
+    \sbox\l_mna_poster_box{#1}
+    \pbs_pdfxform:nnnnn{1}{1}{}{}{\l_mna_poster_box}
+    \tl_gset:Ne\g_mna_downbtn_tl{\pbs_pdflastxform:}
+  },
+  mediacommand .code:n = {
+    \tl_set:Ne\l_tmpa_tl{#1}
+    \regex_replace_once:NnN\c_mna_btnlabel_regex{\1}\l_tmpa_tl
+    \tl_trim_spaces:N\l_tmpa_tl
+    \tl_set:Ne\l_tmpb_tl{#1}
+    \regex_replace_once:NnN\c_mna_btnrest_regex{}\l_tmpb_tl
+    \tl_trim_spaces:N\l_tmpb_tl
+    \tl_if_blank:VF\l_tmpb_tl{
+      \msg_warning:nne{media9nf}{flash~cmd~unsupported}{#1}
+    }
+    \bool_lazy_and:nnTF{
+      \tl_if_exist_p:c{mna_ann@\l_tmpa_tl}
+    }{
+      \tl_if_exist_p:c{mna_page@\l_tmpa_tl}
+    }{
+      \str_if_eq:eeF{\tl_use:c{mna_ann@\l_tmpa_tl}}{draft}{
+        \pbs_pdfobj:nnn{}{dict}{
+          /S/JavaScript/JS~(
+            if(typeof(annotRM)=='undefined'){annotRM=new~Array();}
+            if(typeof(annotRM['\l_tmpa_tl'])=='undefined'){
+              annotRM['\l_tmpa_tl']=
+                this.getAnnotRichMedia(\tl_use:c{mna_page@\l_tmpa_tl},'\l_tmpa_tl');
+            }
+            annotRM['\l_tmpa_tl'].activated=true;
+          )
+        }
+        \tl_gput_right:Ne\g_mna_btnactions_tl{~\pbs_pdflastobj:}
+      }
+    }{
+      \msg_warning:nne{media9nf}{undefined~reference}{\l_tmpa_tl}
+    }
+  },
+  mediacommand .value_required:n = {true},
+  jsaction .code:n = {
+    \tl_set:Ne\l_tmpa_tl{#1}
+    \regex_replace_once:NnN\c_mna_btnlabel_regex{\1}\l_tmpa_tl
+    \tl_trim_spaces:N\l_tmpa_tl
+    \tl_set:Ne\l_tmpb_tl{#1}
+    \regex_replace_once:NnN\c_mna_btnrest_regex{}\l_tmpb_tl
+    \tl_trim_spaces:N\l_tmpb_tl
+    \pbs_pdfobj:nnn{}{dict}{
+      /S/JavaScript/JS~(try{\__mna_pdfstr:V\l_tmpb_tl}catch(e){console.println(e);})
+    }
+    \tl_gput_right:Ne\g_mna_btnactions_tl{~\pbs_pdflastobj:}
+  },
+  jsaction .value_required:n = {true},
+  unknown .code:n = {
+    \msg_error:nne{media9nf}{unknown~option}{\l_keys_key_tl}
+  }
+}
+
+\NewDocumentCommand\__mna_mediabutton_cmd{O{}m}{
+  \__mna_uriend:
+  \group_begin:
+  \mode_leave_vertical:
+  \tl_gclear:N\g_mna_overbtn_tl
+  \tl_gclear:N\g_mna_downbtn_tl
+  \tl_gclear:N\g_mna_btnactions_tl
+  \tl_gclear:N\g_mna_tooltip_tl
+  \bool_gset_eq:NN\g_mna_btndraft_bool\g_mna_pkgdraft_bool
+  \__mna_uribegin:
+  \keys_set:nn{media9nf/mbtndraft}{#1}
+  \bool_if:NF\g_mna_btndraft_bool{\keys_set:nn{media9nf/mbtn}{#1}}
+  \__mna_uriend:
+  \sbox\l_mna_poster_box{#2}
+  \tl_set:Ne\width{\dim_use:N\box_wd:N\l_mna_poster_box}
+  \tl_set:Ne\height{\dim_use:N\box_ht:N\l_mna_poster_box}
+  \tl_set:Ne\depth{\dim_use:N\box_dp:N\l_mna_poster_box}
+  \bool_if:NTF\g_mna_btndraft_bool{\box_use:N\l_mna_poster_box}{
+    \pbs_pdfxform:nnnnn{1}{1}{}{}{\l_mna_poster_box}
+    \tl_set:Ne\l_tmpa_tl{\pbs_pdflastxform:}
+    \pbs_pdfannot:nnnn{\width}{\height}{\depth}{
+      /Subtype/Widget
+      /T~(mbtn@\int_use:N\g_mna_mbtncnt_int)
+      \tl_if_empty:NF\g_mna_tooltip_tl{/TU~(\__mna_pdfstr:V\g_mna_tooltip_tl)}
+      /FT/Btn/Ff~65536
+      \tl_if_empty:NTF\g_mna_downbtn_tl{/H/I}{/H/P}
+      /AP~<<
+        /N~\l_tmpa_tl
+        \tl_if_empty:NF\g_mna_overbtn_tl{/R~\g_mna_overbtn_tl}
+        \tl_if_empty:NF\g_mna_downbtn_tl{/D~\g_mna_downbtn_tl}
+      >>
+      /MK~<<
+        /TP~1~/IF~<</S/A/FB~true/A~[0.0~0.0]>>
+        /I~\l_tmpa_tl
+        \tl_if_empty:NF\g_mna_overbtn_tl{/RI~\g_mna_overbtn_tl}
+        \tl_if_empty:NF\g_mna_downbtn_tl{/IX~\g_mna_downbtn_tl}
+      >>
+      /A~<<
+        /S/JavaScript/JS~(app.focusRect=false;)
+        \tl_if_empty:NF\g_mna_btnactions_tl{/Next~[\g_mna_btnactions_tl]}
+      >>
+    }
+    \pbs_appendtofields:n{\pbs_pdflastann:}
+    \hbox_to_wd:nn{\width}{
+      \vrule~width~\c_zero_dim~height~\height~depth~\depth\hss
+    }
+    \int_gincr:N\g_mna_mbtncnt_int
+  }
+  \group_end:
+}
+
+\cs_new_protected:Npn\mediabutton{\__mna_uribegin:\__mna_mediabutton_cmd}
+

@@ -1,0 +1,835 @@
+%%
+%% This is file `semcat.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% semcat.dtx  (with options: `package')
+%% 
+%% ========================================================================
+%%  semcat - generalized semantic-category markup.
+%% 
+%%  (C) 2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+\NeedsTeXFormat{LaTeX2e}[2022-06-01]
+\ProvidesExplPackage{semcat}{2026-08-31}{v0.3.0}
+  {Generalized semantic-category markup}
+\ExplSyntaxOff
+
+\RequirePackage{xcolor}
+\RequirePackage{luacolor}
+\RequirePackage{semcat-tagbridge}
+\RequirePackage{qrcode}
+\RequirePackage{marginnote}
+\RequirePackage{footnotehyper}
+\RequirePackage{environ}
+\RequirePackage{pifont}
+\RequirePackage{float}
+\RequirePackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+\newfloat{semcatexplain}{tbp}{loe}
+\floatname{semcatexplain}{Explanation}
+\ExplSyntaxOn
+
+\seq_new:N \g__semcat_categories_seq
+\prop_new:N \g__semcat_category_title_prop
+\prop_new:N \g__semcat_category_series_index_prop
+\tl_new:N \g__semcat_default_category_tl
+\tl_new:N \l__semcat_tmp_tl
+\tl_new:N \l__semcat_tmp_color_tl
+
+\int_new:N \g__semcat_fallback_slot_int
+\clist_new:N \c__semcat_fallback_colors_clist
+\definecolor{semcat-fallback-1}{cmyk}{.94,.54,0,0}
+\definecolor{semcat-fallback-2}{cmyk}{0,.51,1,0}
+\definecolor{semcat-fallback-3}{cmyk}{.64,0,.95,.40}
+\definecolor{semcat-fallback-4}{cmyk}{.07,.90,0,.34}
+\definecolor{semcat-fallback-5}{cmyk}{.85,0,.20,0}
+\definecolor{semcat-fallback-6}{cmyk}{.50,1,0,0}
+\definecolor{semcat-fallback-7}{cmyk}{0,.81,1,.60}
+\definecolor{semcat-fallback-8}{cmyk}{0,0,0,.50}
+\clist_set:Nn \c__semcat_fallback_colors_clist
+  {
+    semcat-fallback-1, semcat-fallback-2, semcat-fallback-3,
+    semcat-fallback-4, semcat-fallback-5, semcat-fallback-6,
+    semcat-fallback-7, semcat-fallback-8
+  }
+
+\tl_const:Nn \c__semcat_palette_name_tl { semcat-categories }
+
+\cs_new_protected:Npn \__semcat_declare_default_palette:
+  {
+    \exp_args:No \DeclareOsgColorSeries { \c__semcat_palette_name_tl }
+      {
+        { model = HTML, value = 1B9E77 },
+        { model = HTML, value = D95F02 },
+        { model = HTML, value = 7570B3 },
+        { model = HTML, value = E7298A },
+        { model = HTML, value = 66A61E },
+        { model = HTML, value = E6AB02 },
+        { model = HTML, value = A6761D },
+        { model = HTML, value = 666666 }
+      }
+  }
+\IfPackageLoadedTF { osgstyler }
+  { \__semcat_declare_default_palette: }
+  {
+    \AddToHook { package/osgstyler/after } [ semcat/palette ]
+      { \__semcat_declare_default_palette: }
+  }
+
+\msg_new:nnn { semcat } { unknown-category }
+  { Unknown~semantic~category~'#1'. }
+\msg_new:nnn { semcat } { category-redefined }
+  { Semantic~category~'#1'~is~already~defined;~redefining~it. }
+\msg_new:nnnn { semcat } { invalid-series-index }
+  { Color~series~index~'#1'~is~out~of~range. }
+  { Choose~an~index~between~1~and~#2. }
+\msg_new:nnn { semcat } { redirect-base-missing }
+  { No~QR~redirect~base~URL~is~configured;~call~SemCatSetRedirectBase~first. }
+\msg_new:nnn { semcat } { luatex-required-for-redirect }
+  { SemCatQRRedirect~needs~LuaLaTeX~to~encode~the~redirect~target~robustly;~falling~back~to~the~unencoded~value~'#1'. }
+\msg_new:nnn { semcat } { unknown-symbol }
+  { Unknown~semantic~symbol~'#1'. }
+
+\prop_new:N \g__semcat_symbol_prop
+\NewDocumentCommand \SemCatDeclareSymbol { m m }
+  { \prop_gput:Nnn \g__semcat_symbol_prop {#1} {#2} }
+\NewExpandableDocumentCommand \SemCatSymbol { m }
+  { \prop_item:Nn \g__semcat_symbol_prop {#1} }
+\cs_new_protected:Npn \__semcat_symbol_lookup:nN #1#2
+  {
+    \prop_if_in:NnTF \g__semcat_symbol_prop {#1}
+      { \tl_set:No #2 { \prop_item:Nn \g__semcat_symbol_prop {#1} } }
+      {
+        \msg_warning:nnn { semcat } { unknown-symbol } {#1}
+        \tl_clear:N #2
+      }
+  }
+\SemCatDeclareSymbol{check}{\ding{51}}
+\SemCatDeclareSymbol{cross}{\ding{55}}
+\SemCatDeclareSymbol{warning}{\ding{55}}
+\SemCatDeclareSymbol{caution}{\ding{55}}
+\SemCatDeclareSymbol{star}{\ding{72}}
+\SemCatDeclareSymbol{important}{\ding{72}}
+\SemCatDeclareSymbol{pencil}{\ding{46}}
+\SemCatDeclareSymbol{note}{\ding{46}}
+\SemCatDeclareSymbol{hand}{\ding{37}}
+\SemCatDeclareSymbol{attention}{\ding{37}}
+\SemCatDeclareSymbol{square}{\ding{110}}
+\SemCatDeclareSymbol{arrow}{\ding{242}}
+\SemCatDeclareSymbol{reference}{\ding{242}}
+
+\cs_new_protected:Npn \__semcat_validate_category:N #1
+  {
+    \exp_args:NNo \seq_if_in:NnF \g__semcat_categories_seq #1
+      {
+        \msg_error:nnx { semcat } { unknown-category } {#1}
+        \tl_set_eq:NN #1 \g__semcat_default_category_tl
+      }
+  }
+
+\cs_new:Npn \__semcat_color_name:n #1 { semcat-#1 }
+\NewExpandableDocumentCommand \SemCatColor { m } { \__semcat_color_name:n {#1} }
+\NewExpandableDocumentCommand \SemCatTitle { m }
+  { \prop_item:Nn \g__semcat_category_title_prop {#1} }
+\NewExpandableDocumentCommand \SemCatDefaultCategory { }
+  { \g__semcat_default_category_tl }
+
+\cs_new_protected:Npn \__semcat_resolve_category:nN #1#2
+  {
+    \tl_set:Nx #2 {#1}
+    \tl_if_empty:NT #2 { \tl_set_eq:NN #2 \g__semcat_default_category_tl }
+  }
+
+\cs_new_protected:Npn \__semcat_resolve_color:nN #1#2
+  { \tl_set:Nx #2 { \__semcat_color_name:n {#1} } }
+
+\cs_new:Npn \__semcat_structure_name:n #1 { semcat/#1 }
+\cs_new:Npn \__semcat_note_structure_name:n #1 { semcat/#1/note }
+
+\cs_new_protected:Npn \__semcat_tag_begin:n #1
+  { \cs_if_exist:NT \tagstructbegin { \tagstructbegin{ tag=#1 } } }
+\cs_new_protected:Npn \__semcat_tag_end:
+  { \cs_if_exist:NT \tagstructend { \tagstructend } }
+\cs_if_exist:NT \NewStructureName
+  {
+    \NewStructureName{ semcat/explain }
+    \AssignStructureRole{ semcat/explain } { Aside }
+  }
+\cs_new_protected:Npn \__semcat_tag_begin_named:n #1
+  { \__semcat_tag_begin:n { \UseStructureName{#1} } }
+\cs_new_protected:Npn \__semcat_tag_begin_span:n #1
+  {
+    \tl_set:Nx \l__semcat_tmp_tl { \__semcat_structure_name:n {#1} }
+    \exp_args:No \__semcat_tag_begin_named:n \l__semcat_tmp_tl
+  }
+\cs_new_protected:Npn \__semcat_tag_begin_note:n #1
+  {
+    \tl_set:Nx \l__semcat_tmp_tl { \__semcat_note_structure_name:n {#1} }
+    \exp_args:No \__semcat_tag_begin_named:n \l__semcat_tmp_tl
+  }
+
+\cs_new_protected:Npn \__semcat_next_color:N #1
+  {
+    \int_gincr:N \g__semcat_fallback_slot_int
+    \IfPackageLoadedTF { osgstyler }
+      {
+        \int_set:Nn \l_tmpa_int
+          { \OsgColorSeriesCount { semcat-categories } }
+        \int_compare:nNnT
+          { \g__semcat_fallback_slot_int } >
+          { \l_tmpa_int }
+          { \int_gset:Nn \g__semcat_fallback_slot_int { 1 } }
+        \tl_set:Nx #1
+          {
+            \OsgColorSeriesColorName { \c__semcat_palette_name_tl }
+              { \int_use:N \g__semcat_fallback_slot_int }
+          }
+      }
+      {
+        \tl_set:Nx #1
+          {
+            \clist_item:Nn \c__semcat_fallback_colors_clist
+              {
+                \int_mod:nn { \g__semcat_fallback_slot_int - 1 }
+                  { \clist_count:N \c__semcat_fallback_colors_clist } + 1
+              }
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__semcat_index_color:nN #1#2
+  {
+    \IfPackageLoadedTF { osgstyler }
+      { \int_set:Nn \l_tmpa_int { \OsgColorSeriesCount { semcat-categories } } }
+      { \int_set:Nn \l_tmpa_int { \clist_count:N \c__semcat_fallback_colors_clist } }
+    \bool_lazy_or:nnTF
+      { \int_compare_p:nNn {#1} < { 1 } }
+      { \int_compare_p:nNn {#1} > { \l_tmpa_int } }
+      {
+        \msg_error:nnnn { semcat } { invalid-series-index } {#1}
+          { \int_use:N \l_tmpa_int }
+        \__semcat_next_color:N #2
+      }
+      {
+        \IfPackageLoadedTF { osgstyler }
+          {
+            \tl_set:Nx #2
+              { \OsgColorSeriesColorName { \c__semcat_palette_name_tl } {#1} }
+          }
+          {
+            \tl_set:Nx #2
+              { \clist_item:Nn \c__semcat_fallback_colors_clist {#1} }
+          }
+      }
+  }
+
+\cs_if_exist:NT \NewStructureName
+  {
+    \cs_new_protected:Npn \__semcat_register_tags:n #1
+      {
+        \NewStructureName{ semcat/#1 }
+        \AssignStructureRole{ semcat/#1 } { Span }
+        \NewStructureName{ semcat/#1/note }
+        \AssignStructureRole{ semcat/#1/note } { Note }
+      }
+  }
+\cs_if_exist:NF \NewStructureName
+  { \cs_new_protected:Npn \__semcat_register_tags:n #1 { } }
+
+\keys_define:nn { semcat / category }
+  {
+    color      .tl_set:N  = \l__semcat_category_color_tl,
+    color      .initial:n = { },
+    slot       .tl_set:N  = \l__semcat_category_slot_tl,
+    slot       .initial:n = { },
+    index      .tl_set:N  = \l__semcat_category_index_tl,
+    index      .initial:n = { },
+    title      .tl_set:N  = \l__semcat_category_title_tl,
+    title      .initial:n = { },
+    style      .tl_set:N  = \l__semcat_category_style_tl,
+    style      .initial:n = { },
+    decoration .tl_set:N  = \l__semcat_category_decoration_tl,
+    decoration .initial:n = { },
+    symbol     .tl_set:N  = \l__semcat_category_symbol_tl,
+    symbol     .initial:n = { },
+    variants   .code:n    = { \keys_set:nn { semcat / category / variants } {#1} },
+  }
+
+\NewDocumentCommand \SemCatDefine { s m O{} }
+  {
+    \seq_if_in:NnTF \g__semcat_categories_seq {#2}
+      { \msg_warning:nnn { semcat } { category-redefined } {#2} }
+      {
+        \seq_gput_right:Nn \g__semcat_categories_seq {#2}
+        \__semcat_register_tags:n {#2}
+      }
+    \tl_set:Nn \l__semcat_category_being_defined_tl {#2}
+    \tl_clear:N \l__semcat_category_color_tl
+    \tl_clear:N \l__semcat_category_slot_tl
+    \tl_clear:N \l__semcat_category_index_tl
+    \tl_clear:N \l__semcat_category_title_tl
+    \tl_clear:N \l__semcat_category_style_tl
+    \tl_clear:N \l__semcat_category_decoration_tl
+    \tl_clear:N \l__semcat_category_symbol_tl
+    \prop_gremove:Nn \g__semcat_category_series_index_prop {#2}
+    \keys_set:nn { semcat / category } {#3}
+    \tl_if_empty:NF \l__semcat_category_style_tl
+      { \prop_gput:Nee \g__semcat_style_variant_prop { #2 / default } \l__semcat_category_style_tl }
+    \tl_if_empty:NF \l__semcat_category_decoration_tl
+      { \prop_gput:Nee \g__semcat_decoration_variant_prop { #2 / default } \l__semcat_category_decoration_tl }
+    \tl_if_empty:NF \l__semcat_category_symbol_tl
+      { \prop_gput:Nee \g__semcat_symbol_variant_prop { #2 / default } \l__semcat_category_symbol_tl }
+    \tl_if_empty:NTF \l__semcat_category_title_tl
+      { \prop_gput:Nnn \g__semcat_category_title_prop {#2} {#2} }
+      { \prop_gput:NnV \g__semcat_category_title_prop {#2} \l__semcat_category_title_tl }
+    \tl_if_empty:NT \l__semcat_category_color_tl
+      {
+        \tl_if_empty:NTF \l__semcat_category_index_tl
+          {
+            \tl_if_empty:NTF \l__semcat_category_slot_tl
+              {
+                \__semcat_next_color:N \l__semcat_category_color_tl
+                \prop_gput:Nnx \g__semcat_category_series_index_prop {#2}
+                  { \int_use:N \g__semcat_fallback_slot_int }
+              }
+              {
+                \IfPackageLoadedTF { osgstyler }
+                  { \tl_set:Nx \l__semcat_category_color_tl
+                      { \OsgColorName { \l__semcat_category_slot_tl } } }
+                  { \__semcat_next_color:N \l__semcat_category_color_tl }
+              }
+          }
+          {
+            \exp_args:NV \__semcat_index_color:nN
+              \l__semcat_category_index_tl \l__semcat_category_color_tl
+            \prop_gput:NnV \g__semcat_category_series_index_prop {#2}
+              \l__semcat_category_index_tl
+          }
+      }
+    \colorlet { \__semcat_color_name:n {#2} } { \l__semcat_category_color_tl }
+    \IfBooleanT {#1} { \tl_gset:Nn \g__semcat_default_category_tl {#2} }
+  }
+
+\cs_new_protected:Npn \__semcat_if_mode:nn #1#2
+  {
+    \tl_if_empty:nTF {#1}
+      {#2}
+      {
+        \cs_if_exist:NTF \IfLectureModeTF
+          { \IfLectureModeT {#1} {#2} }
+          {#2}
+      }
+  }
+
+\NewDocumentCommand \SemCat { D<>{} m +m }
+  {
+    \__semcat_if_mode:nn {#1}
+      {
+        \group_begin:
+        \__semcat_resolve_category:nN {#2} \l_tmpa_tl
+        \__semcat_validate_category:N \l_tmpa_tl
+        \exp_args:No \__semcat_tag_begin_span:n \l_tmpa_tl
+        \exp_args:No \__semcat_resolve_color:nN \l_tmpa_tl \l__semcat_tmp_color_tl
+        \color{\l__semcat_tmp_color_tl}#3%
+        \__semcat_tag_end:
+        \group_end:
+      }
+  }
+\cs_if_exist:NT \MakeOverlayAwareCommand
+  {
+    \AddToHook { package/osgmodes/after } [ semcat/modes ]
+      { \MakeOverlayAwareCommand [ arguments = { m +m } ] { \SemCat } }
+  }
+
+\prop_new:N \g__semcat_style_variant_prop
+\prop_new:N \g__semcat_decoration_variant_prop
+\prop_new:N \g__semcat_symbol_variant_prop
+\tl_new:N \l__semcat_variant_key_tl
+\tl_new:N \l__semcat_category_being_defined_tl
+\tl_new:N \l__semcat_resolved_style_tl
+\tl_new:N \l__semcat_resolved_decoration_tl
+\tl_new:N \l__semcat_resolved_symbol_tl
+\clist_new:N \l__semcat_mode_clist
+
+\cs_new_protected:Npn \__semcat_variant_lookup:NnN #1#2#3
+  {
+    \tl_set:Nx \l__semcat_variant_key_tl {#2}
+    \exp_args:NNo \prop_if_in:NnTF #1 \l__semcat_variant_key_tl
+      { \tl_set:Nx #3 { \exp_args:NNo \prop_item:Nn #1 \l__semcat_variant_key_tl } }
+      { \tl_clear:N #3 }
+  }
+
+\keys_define:nn { semcat / variant }
+  {
+    style      .tl_set:N  = \l__semcat_variant_style_tl,
+    style      .initial:n = { },
+    decoration .tl_set:N  = \l__semcat_variant_decoration_tl,
+    decoration .initial:n = { },
+    symbol     .tl_set:N  = \l__semcat_variant_symbol_tl,
+    symbol     .initial:n = { },
+  }
+\cs_new_protected:Npn \__semcat_variant_declare:nn #1#2
+  { % #1 = mode name, #2 = keyval content for that mode
+    \tl_clear:N \l__semcat_variant_style_tl
+    \tl_clear:N \l__semcat_variant_decoration_tl
+    \tl_clear:N \l__semcat_variant_symbol_tl
+    \keys_set:nn { semcat / variant } {#2}
+    \tl_if_empty:NF \l__semcat_variant_style_tl
+      { \prop_gput:Nee \g__semcat_style_variant_prop
+          { \l__semcat_category_being_defined_tl / #1 } \l__semcat_variant_style_tl }
+    \tl_if_empty:NF \l__semcat_variant_decoration_tl
+      { \prop_gput:Nee \g__semcat_decoration_variant_prop
+          { \l__semcat_category_being_defined_tl / #1 } \l__semcat_variant_decoration_tl }
+    \tl_if_empty:NF \l__semcat_variant_symbol_tl
+      { \prop_gput:Nee \g__semcat_symbol_variant_prop
+          { \l__semcat_category_being_defined_tl / #1 } \l__semcat_variant_symbol_tl }
+  }
+\keys_define:nn { semcat / category / variants }
+  { unknown .code:n = { \__semcat_variant_declare:nn { \l_keys_key_str } {#1} } }
+
+\cs_new_protected:Npn \__semcat_resolve_presentation:nNNN #1#2#3#4
+  {
+    \clist_clear:N \l__semcat_mode_clist
+    \cs_if_exist:NT \ActiveLectureModes
+      { \clist_set:Nx \l__semcat_mode_clist { \ActiveLectureModes } }
+    \clist_put_right:Nn \l__semcat_mode_clist { default }
+    \tl_clear:N #2
+    \tl_clear:N #3
+    \tl_clear:N #4
+    \clist_map_inline:Nn \l__semcat_mode_clist
+      {
+        \tl_if_empty:NT #3
+          { \__semcat_variant_lookup:NnN \g__semcat_decoration_variant_prop { #1 / ##1 } #3 }
+        \tl_if_empty:NT #2
+          { \__semcat_variant_lookup:NnN \g__semcat_style_variant_prop { #1 / ##1 } #2 }
+        \tl_if_empty:NT #4
+          { \__semcat_variant_lookup:NnN \g__semcat_symbol_variant_prop { #1 / ##1 } #4 }
+      }
+  }
+
+\seq_new:N \l__semcat_metric_seq
+\cs_new_protected:Npn \__semcat_metric_resolve:nN #1#2
+  {
+    \seq_set_split:Nnn \l__semcat_metric_seq { / } {#1}
+    \int_compare:nNnTF { \seq_count:N \l__semcat_metric_seq } = { 2 }
+      {
+        \tl_set:Nx #2
+          {
+            \OsgMetric
+              { \seq_item:Nn \l__semcat_metric_seq {1} }
+              { \seq_item:Nn \l__semcat_metric_seq {2} }
+          }
+      }
+      { \tl_set:Nn #2 {#1} }
+  }
+
+\newbox\g__semcat_bar_box
+\dim_new:N \l__semcat_bar_thickness_dim
+
+\cs_new_protected:Npn \__semcat_bar_setup:n #1
+  { % #1 = resolved, plain xcolor color name
+    \global\setbox\g__semcat_bar_box=\hbox{\color{#1}\vrule width \l__semcat_bar_thickness_dim}
+    \directlua{ semcat.bar_begin(\the\g__semcat_bar_box) }
+  }
+\cs_new_protected:Npn \__semcat_bar_teardown:
+  { \directlua{ semcat.bar_end() } }
+
+\tl_new:N \l__semcat_enclosure_frame_tl
+\tl_new:N \l__semcat_enclosure_back_tl
+\tl_new:N \l__semcat_enclosure_rule_tl
+\tl_new:N \l__semcat_enclosure_radius_tl
+
+\tl_new:N \l__semcat_affix_content_tl
+\tl_new:N \l__semcat_affix_color_tl
+
+\cs_new_protected:Npn \__semcat_affix_from_decoration:n #1
+  {
+    \tl_set:Nx \l__semcat_tmp_tl { \OsgDecorationValue {#1} { affix } { content } }
+    \tl_if_empty:NTF \l__semcat_tmp_tl
+      {
+        \tl_set:Nx \l__semcat_tmp_tl { \OsgDecorationValue {#1} { affix } { symbol } }
+        \tl_if_empty:NF \l__semcat_tmp_tl
+          { \exp_args:No \__semcat_symbol_lookup:nN \l__semcat_tmp_tl \l__semcat_affix_content_tl }
+      }
+      { \tl_set_eq:NN \l__semcat_affix_content_tl \l__semcat_tmp_tl }
+    \tl_set:Nx \l__semcat_tmp_tl { \OsgDecorationValue {#1} { affix } { color } }
+    \tl_if_empty:NF \l__semcat_tmp_tl
+      { \tl_set:Nx \l__semcat_affix_color_tl { \OsgColorName { \l__semcat_tmp_tl } } }
+  }
+
+\cs_new_protected:Npn \__semcat_resolve_affix:
+  {
+    \tl_clear:N \l__semcat_affix_content_tl
+    \tl_set_eq:NN \l__semcat_affix_color_tl \l__semcat_box_color_tl
+    \tl_if_empty:NF \l__semcat_resolved_decoration_tl
+      {
+        \IfPackageLoadedTF { osgstyler }
+          {
+            \exp_args:No \OsgDecorationIfHasComponentTF \l__semcat_resolved_decoration_tl { affix }
+              { \exp_args:No \__semcat_affix_from_decoration:n \l__semcat_resolved_decoration_tl }
+              { }
+          }
+          { }
+      }
+    \tl_if_empty:NT \l__semcat_affix_content_tl
+      {
+        \tl_if_empty:NF \l__semcat_resolved_symbol_tl
+          { \exp_args:No \__semcat_symbol_lookup:nN \l__semcat_resolved_symbol_tl \l__semcat_affix_content_tl }
+      }
+  }
+
+\cs_new_protected:Npn \__semcat_maybe_affix_marginnote:
+  {
+    \tl_if_empty:NF \l__semcat_affix_content_tl
+      { \marginnote{\textcolor{\l__semcat_affix_color_tl}{\l__semcat_affix_content_tl}}[0pt] }
+  }
+
+\tl_new:N \l__semcat_box_title_tl
+\cs_new_protected:Npn \__semcat_compose_title:
+  {
+    \tl_if_empty:NTF \l__semcat_affix_content_tl
+      { \tl_set:Nx \l__semcat_box_title_tl { \exp_args:No \SemCatTitle \l__semcat_box_category_tl } }
+      {
+        \tl_set:Nn \l__semcat_box_title_tl
+          {
+            \textcolor { \l__semcat_affix_color_tl } { \l__semcat_affix_content_tl } ~
+            \exp_args:No \SemCatTitle \l__semcat_box_category_tl
+          }
+      }
+  }
+
+\cs_new_protected:Npn \__semcat_render_bar_default:
+  {
+    \dim_set:Nn \l__semcat_bar_thickness_dim { 2pt }
+    \exp_args:No \__semcat_bar_setup:n \l__semcat_box_color_tl
+    \__semcat_maybe_affix_marginnote:
+    \BODY
+    \par
+    \__semcat_bar_teardown:
+  }
+
+\cs_new_protected:Npn \__semcat_render_bar_from_decoration:n #1
+  {
+    \tl_set:Nx \l__semcat_tmp_tl { \OsgDecorationValue {#1} { margin } { color } }
+    \tl_if_empty:NTF \l__semcat_tmp_tl
+      { \tl_set_eq:NN \l__semcat_tmp_color_tl \l__semcat_box_color_tl }
+      { \tl_set:Nx \l__semcat_tmp_color_tl { \OsgColorName { \l__semcat_tmp_tl } } }
+    \tl_set:Nx \l__semcat_tmp_tl { \OsgDecorationValue {#1} { margin } { thickness } }
+    \tl_if_empty:NTF \l__semcat_tmp_tl
+      { \dim_set:Nn \l__semcat_bar_thickness_dim { 2pt } }
+      {
+        \exp_args:No \__semcat_metric_resolve:nN \l__semcat_tmp_tl \l__semcat_tmp_tl
+        \exp_args:No \dim_set:Nn \l__semcat_bar_thickness_dim { \l__semcat_tmp_tl }
+      }
+    \exp_args:No \__semcat_bar_setup:n \l__semcat_tmp_color_tl
+    \__semcat_maybe_affix_marginnote:
+    \BODY
+    \par
+    \__semcat_bar_teardown:
+  }
+
+\cs_new_protected:Npn \__semcat_render_box_default:
+  {
+    \__semcat_compose_title:
+    \begin{tcolorbox}[
+        enhanced, breakable,
+        colback = \l__semcat_box_color_tl!12,
+        colframe = \l__semcat_box_color_tl!70!black,
+        fonttitle = \sffamily,
+        title = {\l__semcat_box_title_tl},
+        arc = 3pt, boxrule = .4pt,
+        \l__semcat_box_options_tl
+      ]
+      \BODY
+    \end{tcolorbox}
+  }
+
+\cs_new_protected:Npn \__semcat_render_box_from_decoration:n #1
+  {
+    \tl_set:Nx \l__semcat_tmp_tl { \OsgDecorationValue {#1} { enclosure } { border-color } }
+    \tl_if_empty:NTF \l__semcat_tmp_tl
+      { \tl_set_eq:NN \l__semcat_enclosure_frame_tl \l__semcat_box_color_tl }
+      { \tl_set:Nx \l__semcat_enclosure_frame_tl { \OsgColorName { \l__semcat_tmp_tl } } }
+    \tl_set:Nx \l__semcat_tmp_tl { \OsgDecorationValue {#1} { enclosure } { fill-color } }
+    \tl_if_empty:NTF \l__semcat_tmp_tl
+      { \tl_set:Nx \l__semcat_enclosure_back_tl { \l__semcat_box_color_tl!12 } }
+      { \tl_set:Nx \l__semcat_enclosure_back_tl { \OsgColorName { \l__semcat_tmp_tl } } }
+    \tl_set:Nx \l__semcat_tmp_tl { \OsgDecorationValue {#1} { enclosure } { thickness } }
+    \tl_if_empty:NTF \l__semcat_tmp_tl
+      { \tl_set:Nn \l__semcat_enclosure_rule_tl { .4pt } }
+      { \exp_args:No \__semcat_metric_resolve:nN \l__semcat_tmp_tl \l__semcat_enclosure_rule_tl }
+    \tl_set:Nx \l__semcat_tmp_tl { \OsgDecorationValue {#1} { enclosure } { radius } }
+    \tl_if_empty:NTF \l__semcat_tmp_tl
+      { \tl_set:Nn \l__semcat_enclosure_radius_tl { 3pt } }
+      { \exp_args:No \__semcat_metric_resolve:nN \l__semcat_tmp_tl \l__semcat_enclosure_radius_tl }
+    \__semcat_compose_title:
+    \begin{tcolorbox}[
+        enhanced, breakable,
+        colback = \l__semcat_enclosure_back_tl,
+        colframe = \l__semcat_enclosure_frame_tl,
+        fonttitle = \sffamily,
+        title = {\l__semcat_box_title_tl},
+        arc = \l__semcat_enclosure_radius_tl, boxrule = \l__semcat_enclosure_rule_tl,
+        \l__semcat_box_options_tl
+      ]
+      \BODY
+    \end{tcolorbox}
+  }
+
+\cs_new_protected:Npn \__semcat_render_mark:
+  {
+    \tl_if_empty:NTF \l__semcat_resolved_decoration_tl
+      {
+        \str_if_eq:VnTF \l__semcat_resolved_style_tl { bar }
+          { \__semcat_render_bar_default: }
+          { \__semcat_render_box_default: }
+      }
+      {
+        \IfPackageLoadedTF { osgstyler }
+          {
+            \exp_args:No \OsgDecorationIfHasComponentTF \l__semcat_resolved_decoration_tl { margin }
+              { \exp_args:No \__semcat_render_bar_from_decoration:n \l__semcat_resolved_decoration_tl }
+              {
+                \exp_args:No \OsgDecorationIfHasComponentTF \l__semcat_resolved_decoration_tl { enclosure }
+                  { \exp_args:No \__semcat_render_box_from_decoration:n \l__semcat_resolved_decoration_tl }
+                  { \__semcat_render_box_default: }
+              }
+          }
+          { \__semcat_render_box_default: }
+      }
+  }
+
+\bool_new:N \l__semcat_box_shown_bool
+\tl_new:N \l__semcat_box_mode_tl
+\tl_new:N \l__semcat_box_category_key_tl
+\tl_new:N \l__semcat_box_options_tl
+\tl_new:N \l__semcat_box_category_tl
+\tl_new:N \l__semcat_box_color_tl
+
+\keys_define:nn { semcat / box }
+  {
+    mode      .tl_set:N  = \l__semcat_box_mode_tl,
+    mode      .initial:n = { },
+    category  .tl_set:N  = \l__semcat_box_category_key_tl,
+    category  .initial:n = { },
+    options   .tl_set:N  = \l__semcat_box_options_tl,
+    options   .initial:n = { },
+  }
+
+\NewEnviron{ SemCatMark }[1][]
+  {
+    \tl_clear:N \l__semcat_box_mode_tl
+    \tl_clear:N \l__semcat_box_category_key_tl
+    \tl_clear:N \l__semcat_box_options_tl
+    \keys_set:nn { semcat / box } {#1}
+    \__semcat_resolve_category:nN \l__semcat_box_category_key_tl \l__semcat_box_category_tl
+    \__semcat_validate_category:N \l__semcat_box_category_tl
+    \exp_args:No \__semcat_resolve_color:nN \l__semcat_box_category_tl \l__semcat_box_color_tl
+    \bool_set_true:N \l__semcat_box_shown_bool
+    \tl_if_empty:NF \l__semcat_box_mode_tl
+      {
+        \cs_if_exist:NT \IfLectureModeTF
+          {
+            \exp_args:No \IfLectureModeF \l__semcat_box_mode_tl
+              { \bool_set_false:N \l__semcat_box_shown_bool }
+          }
+      }
+    \bool_if:NT \l__semcat_box_shown_bool
+      {
+        \exp_args:No \__semcat_resolve_presentation:nNNN \l__semcat_box_category_tl
+          \l__semcat_resolved_style_tl \l__semcat_resolved_decoration_tl
+          \l__semcat_resolved_symbol_tl
+        \__semcat_resolve_affix:
+        \exp_args:No \__semcat_tag_begin_note:n \l__semcat_box_category_tl
+        \savenotes
+        \__semcat_render_mark:
+        \spewnotes
+        \__semcat_tag_end:
+      }
+  }
+
+\tl_new:N \l__semcat_redirect_base_tl
+\tl_new:N \l__semcat_redirect_docid_tl
+\tl_set:Nx \l__semcat_redirect_docid_tl { \c_sys_jobname_str }
+
+\NewDocumentCommand \SemCatSetRedirectBase { m O{\c_sys_jobname_str} }
+  {
+    \tl_set:Nn \l__semcat_redirect_base_tl {#1}
+    \tl_set:Nn \l__semcat_redirect_docid_tl {#2}
+  }
+
+\cs_new_protected:Npn \__semcat_qr_box:nnn #1#2#3
+  { % #1 = url  #2 = caption  #3 = resolved color name
+    {
+      \qrset{height=1.2cm,tag=artifact}
+      \cs_if_exist:NT \hypersetup { \hypersetup{urlcolor=#3} }
+      \parbox{1.5cm}{%
+        \qrcode{#1}\\%
+        \tiny\sffamily #2%
+      }%
+    }%
+  }
+
+\cs_new_protected:Npn \__semcat_qr:nnnnnn #1#2#3#4#5#6
+  { % #1 mode #2 star("true"/"false") #3 category #4 url #5 caption #6 shift
+    \__semcat_if_mode:nn {#1}
+      {
+        \group_begin:
+        \__semcat_resolve_category:nN {#3} \l_tmpa_tl
+        \__semcat_validate_category:N \l_tmpa_tl
+        \exp_args:No \__semcat_resolve_color:nN \l_tmpa_tl \l__semcat_tmp_color_tl
+        % \ldeen{Der QR-Code selbst wird als reines Artifact getaggt
+        % (\code{tag=artifact} in \cs{__semcat_qr_box:nnn}, über den
+        % \pkg{qrcode}-Tagging-Hook aus \File{semcat-tagbridge.sty}),
+        % bekommt also keine eigene Struktur im Tag-Baum. Die
+        % Beschriftung trägt den eigentlichen semantischen Gehalt und
+        % wird als Teil des umgebenden Fließtexts ganz normal
+        % getaggt.}{The QR code itself is tagged as a plain artifact
+        % (\code{tag=artifact} in \cs{__semcat_qr_box:nnn}, via the
+        % \pkg{qrcode} tagging hook of \File{semcat-tagbridge.sty}), so
+        % it gets no structure of its own in the tag tree. The caption
+        % carries the actual semantic content and is tagged normally as
+        % part of the surrounding flow.}
+        \str_if_eq:nnTF {#2} { true }
+          { \__semcat_qr_box:nnn {#4} {#5} { \l__semcat_tmp_color_tl } }
+          {
+            \marginnote[{\__semcat_qr_box:nnn {#4} {#5} { \l__semcat_tmp_color_tl }}]
+              {\raggedleft\__semcat_qr_box:nnn {#4} {#5} { \l__semcat_tmp_color_tl }}[#6]
+          }
+        \group_end:
+      }
+  }
+
+\NewDocumentCommand \SemCatQR { D<>{} s O{} m m O{0pt} }
+  {
+    \IfBooleanTF {#2}
+      { \__semcat_qr:nnnnnn {#1} { true } {#3} {#4} {#5} {#6} }
+      { \__semcat_qr:nnnnnn {#1} { false } {#3} {#4} {#5} {#6} }
+  }
+
+\cs_new:Npn \__semcat_urlencode:n #1
+  {
+    \sys_if_engine_luatex:TF
+      { \directlua{ tex.print(semcat.urlencode("\luaescapestring{#1}")) } }
+      { \msg_warning:nnn { semcat } { luatex-required-for-redirect } {#1} #1 }
+  }
+
+\NewDocumentCommand \SemCatQRRedirect { D<>{} s O{} m m O{0pt} }
+  {
+    \tl_if_empty:NTF \l__semcat_redirect_base_tl
+      { \msg_error:nn { semcat } { redirect-base-missing } }
+      {
+        \IfBooleanTF {#2}
+          { \__semcat_qr:nnnnnn {#1} { true } {#3}
+              { \l__semcat_redirect_base_tl
+                ?doc=\__semcat_urlencode:n{\l__semcat_redirect_docid_tl}
+                &id=\__semcat_urlencode:n{#4} }
+              {#5} {#6} }
+          { \__semcat_qr:nnnnnn {#1} { false } {#3}
+              { \l__semcat_redirect_base_tl
+                ?doc=\__semcat_urlencode:n{\l__semcat_redirect_docid_tl}
+                &id=\__semcat_urlencode:n{#4} }
+              {#5} {#6} }
+      }
+  }
+
+\tl_new:N \l__semcat_refresh_index_tl
+
+\msg_new:nnn { semcat } { osgstyler-required-for-generation }
+  { GenerateSemCatColorSeries~requires~osgstyler. }
+
+\cs_new_protected:Npn \__semcat_generate_color_series:n #1
+  {
+    \IfPackageLoadedTF { osgstyler }
+      {
+        \GenerateOsgColorSeries { semcat-categories } [#1]
+        \int_set:Nn \l_tmpb_int
+          { \OsgColorSeriesCount { semcat-categories } }
+        \seq_map_inline:Nn \g__semcat_categories_seq
+          {
+            \prop_get:NnNT \g__semcat_category_series_index_prop {##1}
+              \l__semcat_refresh_index_tl
+              {
+                \int_set:Nn \l_tmpa_int
+                  {
+                    \int_mod:nn { \l__semcat_refresh_index_tl - 1 }
+                      { \l_tmpb_int } + 1
+                  }
+                \colorlet { \__semcat_color_name:n {##1} }
+                  { \OsgColorSeriesColorName { semcat-categories }
+                      { \int_use:N \l_tmpa_int } }
+              }
+          }
+      }
+      { \msg_error:nn { semcat } { osgstyler-required-for-generation } }
+  }
+
+\NewDocumentCommand \GenerateSemCatColorSeries { O{} }
+  { \__semcat_generate_color_series:n {#1} }
+
+\NewEnviron{ SemCatExplain }[2][]
+  {
+    \tl_clear:N \l__semcat_box_mode_tl
+    \tl_clear:N \l__semcat_box_category_key_tl
+    \tl_clear:N \l__semcat_box_options_tl
+    \keys_set:nn { semcat / box } {#1}
+    \__semcat_resolve_category:nN \l__semcat_box_category_key_tl \l__semcat_box_category_tl
+    \__semcat_validate_category:N \l__semcat_box_category_tl
+    \exp_args:No \__semcat_resolve_color:nN \l__semcat_box_category_tl \l__semcat_box_color_tl
+    \bool_set_true:N \l__semcat_box_shown_bool
+    \tl_if_empty:NF \l__semcat_box_mode_tl
+      {
+        \cs_if_exist:NT \IfLectureModeTF
+          {
+            \exp_args:No \IfLectureModeF \l__semcat_box_mode_tl
+              { \bool_set_false:N \l__semcat_box_shown_bool }
+          }
+      }
+    \bool_if:NT \l__semcat_box_shown_bool
+      {
+        \exp_args:No \__semcat_resolve_presentation:nNNN \l__semcat_box_category_tl
+          \l__semcat_resolved_style_tl \l__semcat_resolved_decoration_tl
+          \l__semcat_resolved_symbol_tl
+        \__semcat_resolve_affix:
+        \__semcat_tag_begin:n { \UseStructureName{ semcat/explain } }
+        \begin{semcatexplain}[tbp]
+          \centering
+          \begin{tcolorbox}[
+              enhanced, breakable,
+              colback = \l__semcat_box_color_tl!8,
+              colframe = \l__semcat_box_color_tl!70!black,
+              fonttitle = \sffamily,
+              arc = 3pt, boxrule = .4pt,
+              \l__semcat_box_options_tl
+            ]
+            \BODY
+          \end{tcolorbox}
+          \tl_if_empty:NTF \l__semcat_affix_content_tl
+            { \caption{#2} }
+            { \caption{ \textcolor{\l__semcat_affix_color_tl}{\l__semcat_affix_content_tl} ~ #2 } }
+        \end{semcatexplain}
+        \__semcat_tag_end:
+      }
+  }
+
+\sys_if_engine_luatex:T { \directlua{ semcat = require("semcat") } }
+
+\ExplSyntaxOff
+
+\SemCatDefine*{A}[title={Required}]
+\SemCatDefine{B}[title={Supplementary}]
+\SemCatDefine{C}[title={Background}]
+\SemCatDefine{D}[title={Comparison}]
+
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `semcat.sty'.

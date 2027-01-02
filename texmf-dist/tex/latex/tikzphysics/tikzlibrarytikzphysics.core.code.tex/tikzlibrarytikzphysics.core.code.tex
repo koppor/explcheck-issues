@@ -1,0 +1,2118 @@
+%% tikzlibrarytikzphysics.core.code.tex
+%% -----------------------------------------------------------
+%% Core helpers shared by all tikzphysics modules.
+%%
+%% Provides:
+%%   * \tikzphysics@value@...       --- readers of lengths, numbers, angles, counts
+%%   * physics debug/.cd family     --- anchor and key overlays
+%%   * \tikzphysics@registeranchors / \tikzphysics@registerkeys --- registries
+%%     used by each shape so debug mode knows what to display
+%%   * \geometryvalue --- per-node resolved geometry values
+%%
+%% Every shape module should \usetikzlibrary{tikzphysics.core}
+%% before declaring its shapes.
+%%
+%% Author  : Vaibhav Blayer
+%% Version : v1.11.0 (2026-12-26)
+%% License : LPPL 1.3c
+%% -----------------------------------------------------------
+
+\makeatletter
+
+%% Public hooks run after a style's built-in defaults. The short names are
+%% intentional: users can write every block/.style without a key directory.
+\tikzset{
+  every physics object/.style={},
+  every physics connection/.style={},
+}
+\newcommand{\tikzphysics@declarehook}[1]{%
+  \tikzset{every physics #1/.style={},
+    every #1/.style={/tikz/every physics #1}}%
+}
+%% Objects that also obey the hook of their family: every platform, every support.
+\pgfutil@for\tikzphysics@tmp:={platform-left,platform-right,pin-support,roller-support}\do{%
+  \expandafter\tikzphysics@declarehook\expandafter{\tikzphysics@tmp}}
+
+%% ============================================================
+%%  TYPED VALUES SHARED BY ALL MODULES
+%%
+%%  Words are read in any case.  Flags accept true/false, yes/no, on/off
+%%  and 1/0, and a bare key means true.  An unknown word is an error that
+%%  names the key, never a silent `false'.
+%% ============================================================
+%% \tikzphysics@lower<macro>{<text>} expands <text> and lowercases it.
+\def\tikzphysics@lower#1#2{%
+  \edef#1{#2}%
+  \lowercase\expandafter{\expandafter\def\expandafter#1\expandafter{#1}}}
+\pgfutil@for\tikzphysics@tmp:={true,yes,on,1}\do{%
+  \expandafter\def\csname tikzphysics@bool@\tikzphysics@tmp\endcsname{1}}
+\pgfutil@for\tikzphysics@tmp:={false,no,off,none,0}\do{%
+  \expandafter\def\csname tikzphysics@bool@\tikzphysics@tmp\endcsname{0}}
+%% \tikzphysics@readflagvalue<macro>{<value>}{<key>} defines <macro> as 1 or 0.
+\def\tikzphysics@readflagvalue#1#2#3{%
+  \tikzphysics@lower\tikzphysics@flagword{#2}%
+  \ifcsname tikzphysics@bool@\tikzphysics@flagword\endcsname
+    \edef#1{\csname tikzphysics@bool@\tikzphysics@flagword\endcsname}%
+  \else
+    \PackageError{tikzphysics}{Unknown value `\tikzphysics@flagword' for #3}%
+      {Use true or false. A bare `#3' means true.}%
+    \def#1{0}%
+  \fi}
+%% Synonyms of the words used by choice keys.
+\def\tikzphysics@defsynonym#1/#2\@nil{%
+  \expandafter\def\csname tikzphysics@syn@#1\endcsname{#2}}
+\pgfutil@for\tikzphysics@tmp:={into/in,into page/in,into the page/in,%
+  out of page/out,out of the page/out,cw/clockwise,ccw/counterclockwise,%
+  anticlockwise/counterclockwise,minus/negative,plus/positive,-/negative,%
+  +/positive}\do{%
+  \expandafter\tikzphysics@defsynonym\tikzphysics@tmp\@nil}
+%% \tikzphysics@readword<macro>{<text>}: lower case, synonyms resolved.
+\def\tikzphysics@readword#1#2{%
+  \tikzphysics@lower#1{#2}%
+  \ifcsname tikzphysics@syn@#1\endcsname
+    \edef#1{\csname tikzphysics@syn@#1\endcsname}%
+  \fi}
+%% \tikzphysics@choicekey{<key>}{<name for messages>}{<allowed words>} makes
+%% <key> run <key>/<word>, reading the word as above.
+\def\tikzphysics@choicekey#1#2#3{%
+  \tikzset{#1/.code={%
+    \tikzphysics@readword\tikzphysics@word{##1}%
+    \pgfkeysifdefined{/tikz/#1/\tikzphysics@word/.@cmd}%
+      {\edef\tikzphysics@word{\noexpand\pgfkeysalso{/tikz/#1/\tikzphysics@word}}%
+       \tikzphysics@word}%
+      {\PackageError{tikzphysics}{Unknown value `##1' for #2 (use #3)}%
+        {The key is ignored.}}}}}
+%% \tikzphysics@flagkeys{<key>,...}: stored flags whose bare form is true.
+\def\tikzphysics@flagkeys#1{%
+  \pgfutil@for\tikzphysics@tmp:={#1}\do{%
+    \edef\tikzphysics@tmp{\noexpand\tikzset{\tikzphysics@tmp/.default=true,
+      physics \tikzphysics@tmp/.default=true}}\tikzphysics@tmp}}
+%% \tikzphysics@declareswitch{<key>}{<keys when on>}{<keys when off>}
+%% declares `physics <key>' and its short form <key>.
+\def\tikzphysics@declareswitch#1#2#3{%
+  \tikzset{physics #1/.code={%
+      \tikzphysics@readflagvalue\tikzphysics@flag{##1}{#1}%
+      \ifnum\tikzphysics@flag=1 \expandafter\pgfutil@firstoftwo
+      \else\expandafter\pgfutil@secondoftwo\fi
+        {\pgfkeysalso{#2}}{\pgfkeysalso{#3}}},
+    physics #1/.default=true,
+    #1/.style={physics #1={##1}},
+    #1/.default=true}}
+
+%% ---- Value readers ----
+%% A value outside its range is reported once, with the name
+%% of its key and what is allowed, and a valid length or angle takes its place.
+%% \tikzphysics@value@bad{<key>}{<rule>}{<value>}{<replacement>}
+%% It also clears the `clean' flag of the checked values below: a relation
+%% between two keys is not reported when one of them was replaced.  A
+%% geometry routine sets the flag to 1 before it reads its keys and reports
+%% relations with \tikzphysics@value@ifclean{<error>}.
+\def\tikzphysics@value@ifclean#1{\ifnum\tikzphysics@component@clean=1 #1\fi}
+\def\tikzphysics@value@bad#1#2#3#4{%
+  \def\tikzphysics@component@clean{0}%
+  \PackageError{tikzphysics}{#1 must #2, not `#3'}{The value #4 is used instead.}}
+%% \tikzphysics@value@parse{<value>} is \pgfmathparse for a user's value.
+%% PGF raises errors of its own for a wrong value, and TeX stops inside PGF
+%% where no code can catch it.  So the text is scanned first, and PGF's
+%% operators and functions check their arguments while it is evaluated:
+%%   \tikzphysics@component@fault = 0  \pgfmathresult is a number for TeX
+%%                                  1  not a number: abc, 30^\circ, 2cm+, 1/0
+%%                                  2  beyond TeX's 16383 or 575cm
+%% After a fault \pgfmathresult is 0.  Registers, macros, functions and
+%% conditions work as in \pgfmathparse.  Plain numbers and lengths, the usual
+%% case, are finished by the scan alone.
+\def\tikzphysics@value@parse#1{%
+  \protected@edef\tikzphysics@value@text{#1}%
+  \gdef\tikzphysics@component@fault{0}%
+  \def\tikzphysics@math@state{0}\def\tikzphysics@math@simple{1}%
+  \def\tikzphysics@math@sign{}\def\tikzphysics@math@cond{0}%
+  \let\tikzphysics@math@unit\pgfutil@empty
+  \expandafter\tikzphysics@math@scan\detokenize\expandafter{\tikzphysics@value@text}\@nil
+  \ifcase\tikzphysics@math@simple
+    \ifnum\tikzphysics@math@cond=0 \else\gdef\tikzphysics@component@fault{1}\fi
+    \ifnum\tikzphysics@component@fault=0
+      \tikzphysics@component@quiet{\pgfmathparse{\tikzphysics@value@text}}%
+      \ifnum\tikzphysics@component@fault=0
+        \expandafter\tikzphysics@math@isnumber\detokenize\expandafter{\pgfmathresult..}\@nil
+        \ifnum\tikzphysics@component@fault=0
+          \expandafter\tikzphysics@component@size\pgfmathresult..\@nil
+        \fi
+      \fi
+    \fi
+  \or
+    \ifnum\tikzphysics@component@fault=0 \tikzphysics@math@literal\fi
+  \fi
+  \ifnum\tikzphysics@component@fault=0 \else
+    \def\pgfmathresult{0}\global\pgfmathunitsdeclaredfalse
+    \expandafter\tikzphysics@math@negative\tikzphysics@value@text..\@nil
+  \fi}
+%% A number that is too large on the negative side breaks the lower limit.
+\def\tikzphysics@math@negative#1#2\@nil{%
+  \if-\noexpand#1\gdef\tikzphysics@component@fault{1}\fi}
+%% The value is [<sign>]<number>[<unit>].
+\def\tikzphysics@math@literal{%
+  \ifx\tikzphysics@math@unit\pgfutil@empty
+    \global\pgfmathunitsdeclaredfalse
+    \if-\tikzphysics@math@sign
+      \edef\pgfmathresult{\pgf@sys@tonumber{\dimexpr-\tikzphysics@math@num pt\relax}}%
+    \else
+      \let\pgfmathresult\tikzphysics@math@num
+    \fi
+  \else
+    \global\pgfmathunitsdeclaredtrue
+    \edef\pgfmathresult{\pgf@sys@tonumber
+      {\dimexpr\tikzphysics@math@sign\tikzphysics@math@num\tikzphysics@math@unit\relax}}%
+  \fi}
+%% ---- The scan ----
+%% It reads the characters one by one and keeps the last number and the
+%% letters after it.  The state is 0 at the start of an operand, 1 in a number,
+%% 2 in a name, 3 in letters after a number, 4 after a unit, 5 after the sign
+%% of an exponent, 6 in a quoted text.
+\def\tikzphysics@math@scan#1{%
+  \ifx\@nil#1\tikzphysics@math@finish\else
+    \csname tikzphysics@math@on@\ifcsname tikzphysics@math@is@#1\endcsname
+      \csname tikzphysics@math@is@#1\endcsname\else x\fi\endcsname#1%
+    \expandafter\tikzphysics@math@scan
+  \fi}
+\def\tikzphysics@math@class#1#2{\@tfor\tikzphysics@tmp:=#2\do{%
+  \expandafter\def\csname tikzphysics@math@is@\tikzphysics@tmp\endcsname{#1}}}
+\tikzphysics@math@class{d}{0123456789.}
+\tikzphysics@math@class{l}{_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ}
+\tikzphysics@math@class{o}{*/^(),&|=<>!'@]}
+\tikzphysics@math@class{i}{[}
+\tikzphysics@math@class{s}{+-}
+\tikzphysics@math@class{c}{?:}
+\expandafter\def\csname tikzphysics@math@is@\@charlb\endcsname{o}
+\expandafter\def\csname tikzphysics@math@is@\@charrb\endcsname{o}
+\expandafter\def\csname tikzphysics@math@is@\@backslashchar\endcsname{b}
+\expandafter\def\csname tikzphysics@math@is@"\endcsname{q}
+%% Units with their size, empty for one that depends on the font.
+\pgfutil@for\tikzphysics@tmp:={cm,mm,pt,in,bp,pc,dd,cc,sp}\do{%
+  \expandafter\edef\csname tikzphysics@math@unit@\tikzphysics@tmp\endcsname{%
+    \number\dimexpr1\tikzphysics@tmp\relax}}
+\@namedef{tikzphysics@math@unit@em}{}
+\@namedef{tikzphysics@math@unit@ex}{}
+\def\tikzphysics@math@on@d#1{%
+  \ifcase\tikzphysics@math@state
+    \def\tikzphysics@math@num{#1}\def\tikzphysics@math@state{1}%
+  \or \edef\tikzphysics@math@num{\tikzphysics@math@num#1}%
+  \or \else\ifnum\tikzphysics@math@state=6 \else
+    \def\tikzphysics@math@simple{0}\def\tikzphysics@math@state{2}\fi\fi}
+\def\tikzphysics@math@on@l#1{%
+  \ifcase\tikzphysics@math@state
+    \def\tikzphysics@math@simple{0}\def\tikzphysics@math@state{2}%
+  \or \def\tikzphysics@math@unit{#1}\def\tikzphysics@math@state{3}%
+  \or \or \edef\tikzphysics@math@unit{\tikzphysics@math@unit#1}%
+    \ifcsname tikzphysics@math@unit@\tikzphysics@math@unit\endcsname
+      \tikzphysics@math@checkunit \def\tikzphysics@math@state{4}%
+    \else
+      \def\tikzphysics@math@simple{0}\def\tikzphysics@math@state{2}%
+    \fi
+  \or \def\tikzphysics@math@simple{0}\def\tikzphysics@math@state{2}%
+  \or \gdef\tikzphysics@component@fault{1}%
+  \fi}
+\def\tikzphysics@math@on@o#1{%
+  \ifnum\tikzphysics@math@state=6 \else
+    \tikzphysics@math@flush
+    \def\tikzphysics@math@simple{0}\def\tikzphysics@math@state{0}%
+  \fi}
+\def\tikzphysics@math@on@s#1{%
+  \let\tikzphysics@math@next\tikzphysics@math@on@o
+  \ifcase\tikzphysics@math@state
+    \ifnum\tikzphysics@math@simple=1 \ifx\tikzphysics@math@sign\pgfutil@empty
+      \def\tikzphysics@math@sign{#1}\let\tikzphysics@math@next\pgfutil@gobble
+    \fi\fi
+  \or \or \or
+    \if e\tikzphysics@math@unit \@tempswatrue\else
+      \if E\tikzphysics@math@unit \@tempswatrue\else\@tempswafalse\fi\fi
+    \if@tempswa
+      \tikzphysics@math@checknumber
+      \def\tikzphysics@math@simple{0}\def\tikzphysics@math@state{5}%
+      \let\tikzphysics@math@next\pgfutil@gobble
+    \fi
+  \fi
+  \tikzphysics@math@next#1}
+%% An index must have an array before it.
+\def\tikzphysics@math@on@i#1{%
+  \ifnum\tikzphysics@math@simple=1 \gdef\tikzphysics@component@fault{1}\fi
+  \tikzphysics@math@on@o#1}
+%% Without its colon, `a ? b : c' makes PGF read past the end of the value.
+\def\tikzphysics@math@on@c#1{%
+  \ifnum\tikzphysics@math@state=6 \else
+    \edef\tikzphysics@math@cond{\the\numexpr\tikzphysics@math@cond\if?#1+\else-\fi1\relax}%
+  \fi
+  \tikzphysics@math@on@o#1}
+\def\tikzphysics@math@on@q#1{%
+  \ifnum\tikzphysics@math@state=6 \def\tikzphysics@math@state{2}\else
+    \tikzphysics@math@on@o#1\def\tikzphysics@math@state{6}\fi}
+\def\tikzphysics@math@on@b#1{%
+  \ifnum\tikzphysics@math@state=6 \else
+    \tikzphysics@math@on@o#1%
+    \def\tikzphysics@math@simple{0}\def\tikzphysics@value@quoted{0}%
+    \expandafter\tikzphysics@value@scan\tikzphysics@value@text\@nil
+  \fi}
+\def\tikzphysics@value@quote{"}
+\def\tikzphysics@math@on@x#1{\ifnum\tikzphysics@math@state=6 \else\gdef\tikzphysics@component@fault{1}\fi}
+\def\tikzphysics@math@finish{%
+  \ifcase\tikzphysics@math@state
+    \ifnum\tikzphysics@math@simple=1 \gdef\tikzphysics@component@fault{1}\fi
+  \or \or \or \def\tikzphysics@math@simple{0}\fi
+  \tikzphysics@math@flush}
+%% What came before an operator or the end.  `r' turns radians into degrees;
+%% after e, 0x and 0b digits must follow.
+\def\tikzphysics@math@flush{%
+  \ifcase\tikzphysics@math@state
+  \or \tikzphysics@math@checknumber
+    \ifnum\tikzphysics@math@int>16383 \gdef\tikzphysics@component@fault{2}\fi
+  \or
+  \or \tikzphysics@math@checknumber
+    \if r\tikzphysics@math@unit \else\gdef\tikzphysics@component@fault{1}\fi
+  \or
+  \or \gdef\tikzphysics@component@fault{1}%
+  \or \gdef\tikzphysics@component@fault{1}%
+  \fi}
+\def\tikzphysics@math@checknumber{%
+  \expandafter\tikzphysics@math@split\tikzphysics@math@num..\@nil}
+\def\tikzphysics@math@split#1.#2.#3\@nil{%
+  \def\tikzphysics@math@int{#1}\def\tikzphysics@math@frac{#2}%
+  \def\tikzphysics@tmp{#3}%
+  \ifx\tikzphysics@tmp\pgfutil@empty\else\ifx\tikzphysics@tmp\tikzphysics@component@dot\else
+    \gdef\tikzphysics@component@fault{1}\fi\fi
+  \if!#1#2!\gdef\tikzphysics@component@fault{1}\fi
+  \tikzphysics@math@long#1{}{}{}{}{}{}{}{}{}{}\@nil}
+%% More than nine digits are too many for \ifnum.
+\def\tikzphysics@math@long#1#2#3#4#5#6#7#8#9\@nil{%
+  \edef\tikzphysics@math@int{\if!\tikzphysics@math@tenth#9\@nil!0\tikzphysics@math@int\else 2000000000\fi}}
+\def\tikzphysics@math@tenth#1#2#3\@nil{#2}
+%% <int>.<frac><unit> must be below 2^30sp.
+\def\tikzphysics@math@checkunit{%
+  \tikzphysics@math@checknumber
+  \ifnum\tikzphysics@component@fault=0
+    \edef\tikzphysics@tmp{\csname tikzphysics@math@unit@\tikzphysics@math@unit\endcsname}%
+    \ifx\tikzphysics@tmp\pgfutil@empty
+      %% PGF switches to the font of the picture first.
+      \def\tikzphysics@math@simple{0}%
+      {\pgfmath@selectfont\xdef\tikzphysics@math@fontunit{\number\dimexpr1\tikzphysics@math@unit\relax}}%
+      \let\tikzphysics@tmp\tikzphysics@math@fontunit
+      \ifnum\tikzphysics@tmp<1 \def\tikzphysics@tmp{1}\fi
+    \fi
+    \ifnum\tikzphysics@math@int>\numexpr\maxdimen/\tikzphysics@tmp\relax
+      \gdef\tikzphysics@component@fault{2}%
+    \else\ifnum\numexpr\tikzphysics@math@int*\tikzphysics@tmp
+        +\dimexpr0.\tikzphysics@math@frac\tikzphysics@math@unit\relax>\maxdimen
+      \gdef\tikzphysics@component@fault{2}%
+    \fi\fi
+  \fi}
+%% Registers may occur in a value; other commands left after expansion, such as
+%% \circ and \textdegree, would throw PGF's parser off.  (The % of \% is not a
+%% character that the scan knows.)
+\def\tikzphysics@value@end{\@nil}
+\def\tikzphysics@value@scan#1{%
+  \def\tikzphysics@value@token{#1}%
+  \ifx\tikzphysics@value@token\tikzphysics@value@end\else
+    \ifx\tikzphysics@value@token\tikzphysics@value@quote
+      \edef\tikzphysics@value@quoted{\ifnum\tikzphysics@value@quoted=0 1\else0\fi}%
+    \fi
+    \ifnum\tikzphysics@value@quoted=0 \ifx\tikzphysics@value@token\pgfutil@empty\else
+      \expandafter\tikzphysics@value@scanitem\tikzphysics@value@token\@nil
+    \fi\fi
+    \expandafter\tikzphysics@value@scan
+  \fi}
+%% One token, or the content of a group.
+\def\tikzphysics@value@scanitem#1#2\@nil{%
+  \def\tikzphysics@value@type{#2}%
+  \ifx\tikzphysics@value@type\pgfutil@empty
+    \edef\tikzphysics@value@token{\meaning#1}%
+    \pgfutil@for\tikzphysics@value@type:=\tikzphysics@value@badtypes\do{%
+      \edef\tikzphysics@tmp{\noexpand\pgfutil@in@{\tikzphysics@value@type}{\tikzphysics@value@token}}%
+      \tikzphysics@tmp
+      \ifpgfutil@in@\gdef\tikzphysics@component@fault{1}\fi}%
+  \else
+    \tikzphysics@value@scan#1#2\@nil
+  \fi}
+\edef\tikzphysics@value@badtypes{\detokenize{macro:,mathchar,undefined}}
+%% ---- The operators and functions of PGF ----
+%% \tikzphysics@component@quiet{<code>} runs PGF math code.  PGF's own error
+%% messages and arguments that TeX could not calculate with set the fault.
+\def\tikzphysics@component@quiet#1{%
+ \let\tikzphysics@math@pgfoperator\pgfmath@operator@@@@process
+ \let\tikzphysics@math@pgffunction\pgfmath@function@@@@process
+ \let\pgfmath@operator@@@@process\tikzphysics@math@operator
+ \let\pgfmath@function@@@@process\tikzphysics@math@function
+ \tikzphysics@math@silent{#1}%
+ \let\pgfmath@operator@@@@process\tikzphysics@math@pgfoperator
+ \let\pgfmath@function@@@@process\tikzphysics@math@pgffunction}
+%% The same for a formula of our own with checked values.
+\def\tikzphysics@math@silent#1{%
+ \gdef\tikzphysics@component@fault{0}%
+ \let\tikzphysics@component@matherror\pgfmath@error
+ \def\pgfmath@error##1##2{\gdef\tikzphysics@component@fault{1}%
+  \pgfmath@x=1pt \pgfmath@y=1pt\relax}%
+ #1%
+ \let\pgfmath@error\tikzphysics@component@matherror}
+\def\tikzphysics@math@operator{%
+  \edef\tikzphysics@math@name{\csname pgfmath@operation@\pgfmath@@operator @name\endcsname}%
+  \tikzphysics@math@call}
+%% PGF does not count the arguments of a function.  What follows them there is
+%% a \fi in any case.
+\def\tikzphysics@math@function{%
+  \let\tikzphysics@math@name\pgfmath@@function
+  \edef\tikzphysics@math@arity{\csname pgfmath@operation@\pgfmath@@function @arity\endcsname}%
+  \ifnum\tikzphysics@math@arity>1
+    \@tempcnta=0
+    \expandafter\tikzphysics@math@count\pgfmath@@operand\@nil
+    \ifnum\@tempcnta=\tikzphysics@math@arity\relax\else
+      \def\tikzphysics@math@name{@swallow}%
+    \fi
+  \fi
+  \tikzphysics@math@call}
+\def\tikzphysics@math@count#1{%
+  \ifx\@nil#1\else\advance\@tempcnta1 \expandafter\tikzphysics@math@count\fi}
+\def\tikzphysics@math@call{%
+  \csname\ifcsname tikzphysics@math@args@\tikzphysics@math@name\endcsname
+    tikzphysics@math@\csname tikzphysics@math@args@\tikzphysics@math@name\endcsname
+    \else pgfmath\tikzphysics@math@name @\fi\endcsname}
+\def\tikzphysics@math@bad#1{\gdef\tikzphysics@component@fault{#1}\def\pgfmathresult{1}}
+\@namedef{tikzphysics@math@args@@swallow}{swallow}
+\def\tikzphysics@math@swallow#1\fi{\tikzphysics@math@bad1\fi}
+%% PGF's functions of numbers, with one and two arguments.
+\pgfutil@for\tikzphysics@tmp:={neg,reciprocal,abs,sign,ln,log2,log10,exp,sqrt,%
+  factorial,not,isprime,isodd,iseven,cosh,sinh,tanh,round,floor,ceil,int,frac,%
+  real,radians,deg,rad,sin,cos,tan,cosec,sec,cot,asin,acos,atan}\do{%
+  \expandafter\def\csname tikzphysics@math@args@\tikzphysics@tmp\endcsname{one}}
+\pgfutil@for\tikzphysics@tmp:={add,subtract,multiply,divide,div,mod,Mod,pow,greater,%
+  less,equal,approxequalto,notequal,notless,notgreater,and,or,gcd,veclen,atan2}\do{%
+  \expandafter\def\csname tikzphysics@math@args@\tikzphysics@tmp\endcsname{two}}
+\def\tikzphysics@math@one#1{%
+  \@tempswatrue
+  \expandafter\tikzphysics@math@isnumber\detokenize\expandafter{#1..}\@nil
+  \if@tempswa\ifcsname tikzphysics@math@test@\tikzphysics@math@name\endcsname
+    \csname tikzphysics@math@test@\tikzphysics@math@name\endcsname{#1}%
+  \fi\fi
+  \if@tempswa\csname pgfmath\tikzphysics@math@name @\endcsname{#1}\fi}
+\def\tikzphysics@math@two#1#2{%
+  \@tempswatrue
+  \expandafter\tikzphysics@math@isnumber\detokenize\expandafter{#1..}\@nil
+  \expandafter\tikzphysics@math@isnumber\detokenize\expandafter{#2..}\@nil
+  \if@tempswa\ifcsname tikzphysics@math@test@\tikzphysics@math@name\endcsname
+    \csname tikzphysics@math@test@\tikzphysics@math@name\endcsname{#1}{#2}%
+  \fi\fi
+  \if@tempswa\csname pgfmath\tikzphysics@math@name @\endcsname{#1}{#2}\fi}
+%% The literals were checked by the scan, so the first characters tell a number
+%% from a missing operand, a list and a text.
+\def\tikzphysics@math@isnumber#1#2#3\@nil{%
+  \ifcsname tikzphysics@math@start@\if-#1#2\else\if.#1#2\else#1\fi\fi\endcsname
+  \else\tikzphysics@math@fail1\fi}
+\@tfor\tikzphysics@tmp:=0123456789\do{%
+  \expandafter\let\csname tikzphysics@math@start@\tikzphysics@tmp\endcsname\pgfutil@empty}
+\def\tikzphysics@math@fail#1{\@tempswafalse\tikzphysics@math@bad{#1}}
+%% Tests of the arguments, by the name of the function.  A number of points
+%% as an integer number of sp:
+\def\tikzphysics@math@sp#1{\number\dimexpr#1pt\relax}
+\def\tikzphysics@math@test@add#1#2{%
+  \pgfmath@x=.5\dimexpr#1pt\relax \advance\pgfmath@x.5\dimexpr#2pt\relax
+  \ifdim\pgfmath@x>8191.99pt \tikzphysics@math@fail2\fi
+  \ifdim\pgfmath@x<-8191.99pt \tikzphysics@math@fail1\fi}
+\def\tikzphysics@math@test@subtract#1#2{%
+  \pgfmath@x=.5\dimexpr#1pt\relax \advance\pgfmath@x-.5\dimexpr#2pt\relax
+  \ifdim\pgfmath@x>8191.99pt \tikzphysics@math@fail2\fi
+  \ifdim\pgfmath@x<-8191.99pt \tikzphysics@math@fail1\fi}
+\def\tikzphysics@math@test@multiply#1#2{%
+  \pgfmath@count=\numexpr\tikzphysics@math@sp{#1}*\tikzphysics@math@sp{#2}/1073741824\relax
+  \ifnum\pgfmath@count>65535 \tikzphysics@math@fail2\fi
+  \ifnum\pgfmath@count<-65535 \tikzphysics@math@fail1\fi}
+%% PGF divides by a number below 1 through its reciprocal.
+\def\tikzphysics@math@test@divide#1#2{%
+  \pgfmath@count=\tikzphysics@math@sp{#2}\relax
+  \ifnum\pgfmath@count<0 \pgfmath@count=-\pgfmath@count\fi
+  \ifnum\pgfmath@count<5 \tikzphysics@math@fail1\else
+    \ifnum\pgfmath@count<65536
+      \multiply\pgfmath@count16000
+      \ifdim\ifdim#1pt<0pt -\fi#1pt<\pgfmath@count sp \else\tikzphysics@math@fail2\fi
+  \fi\fi}
+\let\tikzphysics@math@test@div\tikzphysics@math@test@divide
+\def\tikzphysics@math@test@reciprocal{\tikzphysics@math@test@divide1}
+\def\tikzphysics@math@test@mod#1#2{\ifdim#2pt=0pt \tikzphysics@math@fail1\fi}
+\let\tikzphysics@math@test@Mod\tikzphysics@math@test@mod
+\def\tikzphysics@math@test@ln#1{\ifdim#1pt>0pt \else\tikzphysics@math@fail1\fi}
+\pgfutil@namelet{tikzphysics@math@test@log2}{tikzphysics@math@test@ln}
+\pgfutil@namelet{tikzphysics@math@test@log10}{tikzphysics@math@test@ln}
+\def\tikzphysics@math@test@sqrt#1{\ifdim#1pt<0pt \tikzphysics@math@fail1\fi}
+\def\tikzphysics@math@test@exp#1{\ifdim#1pt>9.7pt \tikzphysics@math@fail2\fi}
+\def\tikzphysics@math@test@cosh#1{%
+  \ifdim\ifdim#1pt<0pt -\fi#1pt>9.7pt \tikzphysics@math@fail2\fi}
+\let\tikzphysics@math@test@sinh\tikzphysics@math@test@cosh
+\let\tikzphysics@math@test@tanh\tikzphysics@math@test@cosh
+\def\tikzphysics@math@test@asin#1{%
+  \ifdim\ifdim#1pt<0pt -\fi#1pt>1pt \tikzphysics@math@fail1\fi}
+\let\tikzphysics@math@test@acos\tikzphysics@math@test@asin
+\def\tikzphysics@math@test@deg#1{%
+  \ifdim\ifdim#1pt<0pt -\fi#1pt>285.9pt \tikzphysics@math@fail2\fi}
+\def\tikzphysics@math@test@factorial#1{%
+  \ifdim#1pt<0pt \tikzphysics@math@fail1\fi \ifdim#1pt<8pt \else\tikzphysics@math@fail2\fi}
+\def\tikzphysics@math@test@ceil#1{\ifdim#1pt>16383pt \tikzphysics@math@fail2\fi}
+\let\tikzphysics@math@test@round\tikzphysics@math@test@ceil
+\def\tikzphysics@math@test@tan#1{%
+  \pgfmathcos@{#1}\expandafter\tikzphysics@math@test@divide\expandafter1\expandafter{\pgfmathresult}}
+\let\tikzphysics@math@test@sec\tikzphysics@math@test@tan
+\def\tikzphysics@math@test@cot#1{%
+  \pgfmathsin@{#1}\expandafter\tikzphysics@math@test@divide\expandafter1\expandafter{\pgfmathresult}}
+\let\tikzphysics@math@test@cosec\tikzphysics@math@test@cot
+%% |a|^b = exp(b ln|a|) must stay below exp(9.7).
+\def\tikzphysics@math@test@pow#1#2{%
+  \ifdim#1pt=0pt \ifdim#2pt<0pt \tikzphysics@math@fail1\fi\else
+    \pgfmathln@{\ifdim#1pt<0pt \strip@pt\dimexpr-#1pt\relax\else#1\fi}%
+    \ifnum\numexpr\tikzphysics@math@sp{#2}*\tikzphysics@math@sp{\pgfmathresult}/67108864\relax>620
+      \tikzphysics@math@fail2\fi
+    \ifdim#1pt<0pt
+      \pgfmathfrac@{#2}\ifdim\pgfmathresult pt=0pt \else\tikzphysics@math@fail1\fi
+    \fi
+  \fi}
+%% The root of a^2+b^2, with both halved eight times.
+\def\tikzphysics@math@test@veclen#1#2{%
+  \ifnum\numexpr(\tikzphysics@math@sp{#1}/65536)*(\tikzphysics@math@sp{#1}/65536)%
+      +(\tikzphysics@math@sp{#2}/65536)*(\tikzphysics@math@sp{#2}/65536)\relax>268000000
+    \tikzphysics@math@fail2\fi}
+%% ---- Readers ----
+%% Read a length.  A value that cannot be read becomes -1pt, so that the
+%% reader's range check reports it.  So does a bare number beyond 575 (cm),
+%% which TeX cannot hold.
+\def\tikzphysics@value@rawlength#1#2{%
+  \tikzphysics@value@parse{#2}%
+  \ifnum\tikzphysics@component@fault=0
+    \ifpgfmathunitsdeclared\else
+      \ifdim\pgfmathresult pt>575pt\gdef\tikzphysics@component@fault{2}\fi
+      \ifdim\pgfmathresult pt<-575pt\gdef\tikzphysics@component@fault{1}\fi
+    \fi
+  \fi
+  \ifnum\tikzphysics@component@fault=0
+    #1=\pgfmathresult\ifpgfmathunitsdeclared pt\else cm\fi\relax
+  \else #1=-1pt\relax
+  \fi}
+%% The rule of a length reader, or the upper limit if the value broke that.
+\def\tikzphysics@value@max{575cm}
+\def\tikzphysics@value@rule#1{%
+  \ifnum\tikzphysics@component@fault=2 be at most \tikzphysics@value@max\else#1\fi}
+%% \tikzphysics@value@length<register>{<value>}{<key>}{<default>} reads a positive
+%% length; bare numbers are centimetres.
+\def\tikzphysics@value@length#1#2#3#4{%
+  \tikzphysics@value@rawlength{#1}{#2}%
+  \ifdim#1>0pt\relax\else
+    \tikzphysics@value@bad{#3}{\tikzphysics@value@rule{be greater than zero}}{#2}{#4}%
+    \pgfmathsetlength{#1}{#4}%
+  \fi}
+%% The same for lengths that may be zero.
+\def\tikzphysics@value@zerolength#1#2#3#4{%
+  \tikzphysics@value@rawlength{#1}{#2}%
+  \ifdim#1<0pt\relax
+    \tikzphysics@value@bad{#3}{\tikzphysics@value@rule{be zero or greater}}{#2}{#4}%
+    \pgfmathsetlength{#1}{#4}%
+  \fi}
+%% \tikzphysics@value@atmost{<limit>}<reader><register>{<value>}{<key>}{<default>}
+%% calls one of the two readers for a length with an upper limit, such as a
+%% radius, whose double must not exceed TeX's largest dimension.
+\def\tikzphysics@value@atmost#1#2#3#4#5#6{%
+  \def\tikzphysics@value@max{#1}%
+  #2{#3}{#4}{#5}{#6}%
+  \ifdim#3>\tikzphysics@value@max\relax
+    \tikzphysics@value@bad{#5}{be at most \tikzphysics@value@max}{#4}{#6}%
+    \pgfmathsetlength{#3}{#6}%
+  \fi
+  \def\tikzphysics@value@max{575cm}}
+%% \tikzphysics@value@cm<reader><macro>{<key>}{<default>} reads the length kept
+%% in the TikZ key <key> with one of these readers, as a number of cm.
+\def\tikzphysics@value@cm#1#2#3#4{%
+  #1{\pgf@x}{\pgfkeysvalueof{/tikz/#3}}{#3}{#4}%
+  \pgfmathsetmacro#2{\pgf@x/1cm}}
+%% \tikzphysics@value@number<macro>{<value>}{<key>}{<default>} reads a number.
+%% One with a unit, such as 1cm, is an error; a quotient of lengths is not.
+\def\tikzphysics@value@number#1#2#3#4{%
+  \tikzphysics@value@parse{#2}%
+  \let#1\pgfmathresult
+  \ifnum\tikzphysics@component@fault=0
+    \ifpgfmathunitsdeclared
+      \expandafter\pgfutil@in@\expandafter/\expandafter{\tikzphysics@value@text}%
+      \ifpgfutil@in@\else\gdef\tikzphysics@component@fault{1}\fi
+    \fi
+  \fi
+  \ifnum\tikzphysics@component@fault=0 \else
+    \tikzphysics@value@bad{#3}{be a plain number}{#2}{#4}%
+    \pgfmathsetmacro#1{#4}%
+  \fi}
+%% \tikzphysics@value@count<macro>{<value>}{<key>}{<min>}{<max>}{<default>}
+%% reads a whole number: 2.5, 1cm and numbers outside <min> ... <max> are
+%% errors, 1/3*3 is not.  <default> must be written in digits.  Every number of
+%% things to be drawn has a maximum, because TeX's memory and time are limited;
+%% take 1000 unless the object has a reason for less.  A product, such as rows
+%% times columns, needs a check of its own; there 10000 is the most.
+%%   \tikzphysics@component@readcount<macro>{<key>}{<min>}{<max>}{<default>}
+%% does the same with the value of the TikZ key <key>.
+\def\tikzphysics@value@count#1#2#3#4#5#6{%
+  \tikzphysics@value@parse{#2}%
+  \ifnum\tikzphysics@component@fault=0
+    \ifpgfmathunitsdeclared
+      \expandafter\pgfutil@in@\expandafter/\expandafter{\tikzphysics@value@text}%
+      \ifpgfutil@in@\else\gdef\tikzphysics@component@fault{1}\fi
+    \fi
+    \edef#1{\the\numexpr\dimexpr\pgfmathresult pt\relax/65536\relax}%
+    \ifdim\dimexpr\pgfmathresult pt-#1pt\relax>.002pt\gdef\tikzphysics@component@fault{1}\fi
+    \ifdim\dimexpr#1pt-\pgfmathresult pt\relax>.002pt\gdef\tikzphysics@component@fault{1}\fi
+    \ifnum#1<#4 \gdef\tikzphysics@component@fault{1}\fi
+    \ifnum#1>#5 \gdef\tikzphysics@component@fault{1}\fi
+  \fi
+  \ifnum\tikzphysics@component@fault=0 \else
+    \tikzphysics@value@bad{#3}{be a whole number from #4 to #5}{#2}{#6}%
+    \def#1{#6}%
+  \fi}
+%% \tikzphysics@value@angle<macro>{<value>}{<key>}{<default>} reads an angle in
+%% degrees.  A length such as 1cm, or text PGF cannot evaluate, is an error.
+%% Expressions like atan2(\y1,\x1) also carry PGF's unit mark, and calc's
+%% \n1 then ends in pt, so only a value with neither a quotient or a function
+%% nor pt counts as a length.
+\def\tikzphysics@value@angle#1#2#3#4{%
+  \tikzphysics@value@parse{#2}%
+  \let#1\pgfmathresult
+  \ifnum\tikzphysics@component@fault=0
+    \ifpgfmathunitsdeclared
+      \gdef\tikzphysics@component@fault{1}%
+      \pgfutil@for\tikzphysics@value@token:={pt,/,?,atan2(,atan(,asin(,acos(,mod(,Mod(,%
+          abs(,min(,max(,round(,int(,scalar(,ifthenelse(}\do{%
+        \edef\tikzphysics@value@call{\noexpand\pgfutil@in@{\tikzphysics@value@token}}%
+        \expandafter\tikzphysics@value@call\expandafter{\tikzphysics@value@text}%
+        \ifpgfutil@in@\gdef\tikzphysics@component@fault{0}\fi}%
+    \fi
+  \fi
+  \ifnum\tikzphysics@component@fault=0 \else
+    \tikzphysics@value@bad{#3}{be a plain number of degrees}{#2}{#4}%
+    \pgfmathsetmacro{#1}{#4}%
+  \fi}
+
+%% ============================================================
+%%  SHORT NAMES SHARED WITH CIRCUIT PACKAGES
+%%
+%%  circuitikz defines spring and damper bipoles and a ground shape, and
+%%  TikZ's circuits.ee library declares a ground symbol.  A shared short
+%%  name keeps its physics meaning in ordinary pictures.  Inside a
+%%  circuitikz environment or a TikZ `circuit' scope it means the other
+%%  package's object.  Both packages may be loaded in either order.
+%%
+%%    physics short names = physics | circuit | circuitikz
+%%
+%%  selects a meaning explicitly for a picture or scope.  The
+%%  physics-prefixed names always mean the physics object.
+%% ============================================================
+\newif\iftikzphysics@circuitnames
+\newif\iftikzphysics@circuitikzshapes
+\tikzset{
+  physics short names/.is choice,
+  physics short names/physics/.code={%
+    \tikzphysics@circuitnamesfalse\tikzphysics@circuitikzshapesfalse},
+  physics short names/circuit/.code={%
+    \tikzphysics@circuitnamestrue\tikzphysics@circuitikzshapesfalse},
+  physics short names/circuitikz/.code={%
+    \tikzphysics@circuitnamestrue\tikzphysics@circuitikzshapestrue},
+}
+\def\tikzphysics@shared@names{}
+%% \tikzphysics@sharedname{<short name>}{<full physics key>}
+\def\tikzphysics@sharedname#1#2{%
+  \expandafter\def\csname tikzphysics@shared@full@#1\endcsname{#2}%
+  \pgfkeysifdefined{/tikz/#1/.@cmd}{\tikzphysics@shared@keepforeign{#1}}{}%
+  \pgfkeyslet{/tikz/#1/.@def}\tikzphysics@shared@undefined
+  \tikzset{#1/.code={\tikzphysics@shared@use{#1}{#2}{##1}}}%
+  \pgfkeysgetvalue{/tikz/#1/.@cmd}\tikzphysics@shared@tmp
+  \expandafter\let\csname tikzphysics@shared@ours@#1\endcsname
+    \tikzphysics@shared@tmp
+  \ifx\tikzphysics@shared@names\@empty
+    \def\tikzphysics@shared@names{#1}%
+  \else
+    \edef\tikzphysics@shared@names{\tikzphysics@shared@names,#1}%
+  \fi
+}
+%% Keep another package's definition of a short name under
+%% /tikz/tikzphysics shared/<name>, together with its default value.
+\def\tikzphysics@shared@keepforeign#1{%
+  \pgfkeysgetvalue{/tikz/#1/.@cmd}\tikzphysics@shared@tmp
+  \expandafter\ifx\csname tikzphysics@shared@ours@#1\endcsname
+      \tikzphysics@shared@tmp
+  \else
+    \pgfkeyslet{/tikz/tikzphysics shared/#1/.@cmd}\tikzphysics@shared@tmp
+    \pgfkeysifdefined{/tikz/#1/.@def}{%
+      \pgfkeysgetvalue{/tikz/#1/.@def}\tikzphysics@shared@tmp
+      \pgfkeyslet{/tikz/tikzphysics shared/#1/.@def}\tikzphysics@shared@tmp
+    }{}%
+    \PackageInfo{tikzphysics}{The short name `#1' is shared with another
+      package.\MessageBreak It means the physics object in ordinary
+      pictures and\MessageBreak the other package's object inside
+      circuitikz\MessageBreak or a `circuit' scope.  `physics short
+      names'\MessageBreak selects a meaning explicitly}%
+  \fi
+}
+\def\tikzphysics@shared@use#1#2#3{%
+  \iftikzphysics@circuitnames
+    %% In circuitikz a shape of the same name (its ground) comes before a
+    %% key kept from another library, such as the circuits.ee ground symbol.
+    \iftikzphysics@circuitikzshapes
+      \pgfutil@ifundefined{pgf@sh@s@#1}%
+        {\tikzphysics@shared@usekept{#1}{#2}{#3}}%
+        {\pgfkeysalso{/tikz/shape=#1}}%
+    \else
+      \tikzphysics@shared@usekept{#1}{#2}{#3}%
+    \fi
+  \else
+    \pgfkeysalso{#2={#3}}%
+  \fi
+}
+\def\tikzphysics@shared@usekept#1#2#3{%
+    \pgfkeysifdefined{/tikz/tikzphysics shared/#1/.@cmd}{%
+      \pgfkeysalso{/tikz/tikzphysics shared/#1={#3}}%
+    }{%
+      %% circuitikz's ground is a shape rather than a key.
+      \pgfutil@ifundefined{pgf@sh@s@#1}%
+        {\pgfkeysalso{#2={#3}}}%
+        {\pgfkeysalso{/tikz/shape=#1}}%
+    }%
+}
+%% A package loaded after tikzphysics may redefine a shared name.  Keep its
+%% definition for circuit pictures and restore the physics one.
+\def\tikzphysics@shared@recheck#1{%
+  \pgfkeysgetvalue{/tikz/#1/.@cmd}\tikzphysics@shared@tmp
+  \expandafter\ifx\csname tikzphysics@shared@ours@#1\endcsname
+      \tikzphysics@shared@tmp
+  \else
+    \tikzphysics@shared@keepforeign{#1}%
+    \expandafter\let\expandafter\tikzphysics@shared@tmp
+      \csname tikzphysics@shared@ours@#1\endcsname
+    \pgfkeyslet{/tikz/#1/.@cmd}\tikzphysics@shared@tmp
+    \pgfkeyslet{/tikz/#1/.@def}\tikzphysics@shared@undefined
+  \fi
+}
+\def\tikzphysics@shared@finish{%
+  \@for\tikzphysics@shared@name:=\tikzphysics@shared@names\do{%
+    \expandafter\tikzphysics@shared@recheck\expandafter
+      {\tikzphysics@shared@name}}%
+  \pgfkeysifdefined{/tikz/circuit/.@cmd}{%
+    \tikzset{circuit/.append style={physics short names=circuit}}%
+  }{}%
+}
+\ifdefined\AddToHook
+  \AddToHook{begindocument/end}{\tikzphysics@shared@finish}
+  \AddToHook{env/circuitikz/begin}{%
+    \tikzphysics@circuitnamestrue\tikzphysics@circuitikzshapestrue}
+\else
+  \AtBeginDocument{\tikzphysics@shared@finish}
+\fi
+
+\newdimen\tikzphysics@length@tmpdim
+
+%% ============================================================
+%%  ANCHOR AND KEY REGISTRIES
+%%
+%%  Each shape module registers the anchors it exposes and the
+%%  keys it accepts.  Debug mode reads these registries to know
+%%  what to overlay.
+%% ============================================================
+
+\newcommand{\tikzphysics@registeranchors}[2]{%
+  \expandafter\gdef\csname tikzphysics@anchors@#1\endcsname{#2}%
+}
+
+\newcommand{\tikzphysics@registerkeys}[2]{%
+  \expandafter\gdef\csname tikzphysics@keys@#1\endcsname{#2}%
+}
+
+%% User-facing name shown at the top of debug key panels.  Internal PGF shape
+%% names stay namespaced even when the public TikZ style is deliberately short.
+\newcommand{\tikzphysics@registerdisplayname}[2]{%
+  \expandafter\gdef\csname tikzphysics@displayname@#1\endcsname{#2}%
+}
+
+%% Key-defaults registry: stores {key/default, key/default, ...}
+%% for the debug overlay to display.
+\newcommand{\tikzphysics@registerkeydefaults}[2]{%
+  \expandafter\gdef\csname tikzphysics@keydefaults@#1\endcsname{#2}%
+}
+
+%% ============================================================
+%%  NAMED-NODE GEOMETRY VALUES
+%%
+%%  Shapes may register a recorder that snapshots useful scalar metadata
+%%  after a named node has been built.  Values are stored per node and are
+%%  therefore safe when several differently configured shapes coexist.
+%%
+%%  Public access:
+%%    \geometryvalue{W}{left angle}
+%%    \tikzphysicsgeometryvalue{W}{left angle}  % collision-safe spelling
+%%
+%%  A stored value is a fixed literal, so it can be used directly in a TikZ
+%%  option such as rotate=\geometryvalue{W}{slope angle}.
+%% ============================================================
+
+\newcommand{\tikzphysics@registergeometryrecorder}[2]{%
+  \expandafter\gdef\csname tikzphysics@geometry@recorder@#1\endcsname{#2}%
+}
+
+%% PGF replaces the saved macros when a node name is reused and copies them
+%% when it makes an alias. Keep one inert property table in that same record.
+\ExplSyntaxOn
+\tl_new:N \l__tikzphysics_geometry_tl
+\cs_new_eq:NN \__tikzphysics_geometry_table:n \use_none:n
+\cs_new_protected:Npn \tikzphysics@storegeometryvalue #1#2
+  { \tl_put_right:Ne \l__tikzphysics_geometry_tl { {#1}{#2} } }
+\cs_new_protected:Npn \tikzphysics@savegeometry #1
+  {
+    \cs_gset:cpe { pgf@sh@ma@#1 }
+      {
+        \exp_not:N \__tikzphysics_geometry_table:n { \exp_not:V \l__tikzphysics_geometry_tl }
+        \exp_not:v { pgf@sh@ma@#1 }
+      }
+  }
+\msg_new:nnnn { tikzphysics } { geometry-unavailable }
+  { Geometry~value~`#2'~is~unavailable~for~node~`#1'. }
+  { Check~the~node~name~and~the~properties~documented~for~its~shape. }
+\cs_new:Npn \__tikzphysics_geometry_missing:nn #1#2
+  { \msg_expandable_error:nnnn { tikzphysics } { geometry-unavailable } {#1}{#2} 0 }
+\cs_new:Npn \tikzphysicsgeometryvalue #1#2
+  { \tikzphysics@geometryvalueor {#1}{#2}{ \__tikzphysics_geometry_missing:nn {#1}{#2} } }
+\cs_new:Npn \tikzphysics@geometryvalueor #1#2#3
+  {
+    \cs_if_exist:cTF { pgf@sh@ma@#1 }
+      { \exp_args:Nv \__tikzphysics_geometry_read:nnn { pgf@sh@ma@#1 } {#2}{#3} }
+      {#3}
+  }
+\cs_new:Npn \__tikzphysics_geometry_read:nnn #1
+  { \__tikzphysics_geometry_find:w #1 \__tikzphysics_geometry_table:n {} \q_stop }
+\cs_new:Npn \__tikzphysics_geometry_find:w #1 \__tikzphysics_geometry_table:n #2#3 \q_stop #4#5
+  { \str_case_e:nnF {#4} {#2} {#5} }
+\ExplSyntaxOff
+
+\newcommand{\geometryvalue}[2]{\tikzphysicsgeometryvalue{#1}{#2}}
+
+%% Queue a registered recorder for the node being constructed.  The hook runs
+%% after the node exists, while \tikzlastnode still identifies it.
+\tikzset{
+  physics geometry shape/.code = {%
+    \pgfkeysalso{%
+      prefix after command = {%
+        \pgfextra{%
+          \edef\tikzphysics@geometry@tmpnode{\tikzlastnode}%
+          \ifx\tikzphysics@geometry@tmpnode\@empty\else
+            \ifcsname tikzphysics@geometry@recorder@#1\endcsname
+              \csname tikzphysics@geometry@recorder@#1\endcsname
+                {\tikzphysics@geometry@tmpnode}%
+            \fi
+          \fi
+        }%
+      }%
+    }%
+  },
+}
+
+%% ============================================================
+%%  NUMERIC (EDGE-PARAMETRIC) ANCHORS
+%%
+%%  Declares a family of anchors <edge>-0, <edge>-1, ..., <edge>-100
+%%  linearly interpolating from (sx,sy) to (ex,ey).  Each anchor
+%%  corresponds to "t%" of the way along the edge, measured from
+%%  the start point.  Call from inside \pgfdeclareshape, once per
+%%  edge.  Coordinate arguments may reference saved macros (or
+%%  literal dimens) -- they are left unexpanded so they resolve at
+%%  anchor-access time, while the integer t is baked into the
+%%  generated csname and the computation.
+%%
+%%  CCW convention across tikzphysics is to start each edge at its
+%%  CCW-trajectory starting point, e.g.:
+%%    bottom  : bl -> br   (left to right)
+%%    right   : br -> tr   (bottom to top)
+%%    top     : tr -> tl   (right to left)
+%%    left    : tl -> bl   (top to bottom)
+%%    slope   : apex -> foot  (strict CCW on a wedge with br apex)
+%%
+%%  Usage:
+%%    \tikzphysics@declareedgeanchors{bottom}{-\myhx}{-\myhy}{\myhx}{-\myhy}
+%%
+%%  Cost: one shared calculation per family; anchors appear on first use.
+%% ============================================================
+
+%% Store a family's calculation once per shape. Each integer anchor is a
+%% short call to that calculation, with its own literal percentage. Geometry
+%% expressions and saved-state macros remain unexpanded until anchor access.
+%% This avoids 101 copies of potentially long formulas in TeX's main memory.
+%% Families are stored as one record each. The anchor <prefix><n>, n = 0 to
+%% 100, is created the first time it is asked for: 16,000 anchors per run
+%% would otherwise cost most of the loading time and string memory.
+%% #1 is a macro that takes n and says \anchor{<prefix>n}{<code using n>}.
+\def\tikzphysics@eachpercent#1{{\let\anchor\tikzphysics@lazy@anchor #1{\tikzphysics@pct}}}
+\def\tikzphysics@lazy@anchor#1#2{{\let\tikzphysics@pct\@empty
+  \expandafter\gdef\csname tikzphysics@lazy@\pgf@sm@shape@name @#1\endcsname{#2}}}
+\let\tikzphysics@pgf@reanchor\pgf@sh@reanchor
+\def\pgf@sh@reanchor#1#2{%
+  \ifcsname pgf@anchor@#1@#2\endcsname\else\tikzphysics@lazy@try{#1}{#2}\fi
+  \tikzphysics@pgf@reanchor{#1}{#2}}
+%% \inheritanchor copies an anchor, so it must exist by then.
+\let\tikzphysics@pgf@inheritanchor\pgf@sh@inheritanchor
+\def\pgf@sh@inheritanchor[from=#1]#2{%
+  \ifcsname pgf@anchor@#1@#2\endcsname\else\tikzphysics@lazy@try{#1}{#2}\fi
+  \tikzphysics@pgf@inheritanchor[from=#1]{#2}}
+%% Create the anchor #2 of shape #1 if it is a family member; otherwise
+%% leave it undefined, so that PGF reports it as usual.
+\def\tikzphysics@lazy@try#1#2{%
+  \let\tikzphysics@lazy@prefix\@empty
+  \edef\tikzphysics@lazy@name{#2}%
+  \expandafter\tikzphysics@lazy@scan\tikzphysics@lazy@name-\@nil
+  \ifcsname tikzphysics@lazy@#1@\tikzphysics@lazy@prefix\endcsname
+    \if!\ifnum9<1\tikzphysics@lazy@num!\else_\fi
+      \ifnum\tikzphysics@lazy@num>100 \else
+        \expandafter\xdef\csname pgf@anchor@#1@#2\endcsname{%
+          \def\noexpand\tikzphysics@pct{\tikzphysics@lazy@num}%
+          \expandafter\noexpand\csname tikzphysics@lazy@#1@\tikzphysics@lazy@prefix\endcsname}%
+      \fi
+    \fi
+  \fi}
+\def\tikzphysics@lazy@scan#1-#2\@nil{%
+  \def\tikzphysics@lazy@rest{#2}%
+  \ifx\tikzphysics@lazy@rest\@empty\def\tikzphysics@lazy@num{#1}\else
+    \edef\tikzphysics@lazy@prefix{\tikzphysics@lazy@prefix#1-}%
+    \tikzphysics@lazy@scan#2\@nil
+  \fi}
+\def\tikzphysics@declareanchorfamily@all#1#2{%
+  \def\tikzphysics@declareanchorfamily@one##1{\anchor{#2##1}{#1{##1}}}%
+  \tikzphysics@eachpercent\tikzphysics@declareanchorfamily@one}
+\def\tikzphysics@declareanchorfamily#1#2#3{%
+  \expandafter\gdef\csname tikzphysics@anchorfamily@\pgf@sm@shape@name @#1\endcsname##1{%
+    \def\tikzphysics@percent{((##1)/100)}%
+    #3%
+  }%
+  \expandafter\tikzphysics@declareanchorfamily@all
+    \csname tikzphysics@anchorfamily@\pgf@sm@shape@name @#1\endcsname{#2}%
+}
+
+%% Linear edges keep their saved dimensional expressions and directions.
+\def\tikzphysics@declareedgeanchors#1#2#3#4#5{%
+  \tikzphysics@declareanchorfamily{#1}{#1-}{%
+    \pgfmathsetlength{\pgf@x}{(#2)+\tikzphysics@percent*((#4)-(#2))}%
+    \pgfmathsetlength{\pgf@y}{(#3)+\tikzphysics@percent*((#5)-(#3))}%
+  }%
+}
+
+%% General percentage families restore the instance's saved geometry before
+%% either coordinate is evaluated, including compound PV/Carnot formulas.
+\def\tikzphysics@declarepercentanchors#1#2#3#4{%
+  \tikzphysics@declareanchorfamily{#1}{#1-}{%
+    #2%
+    \pgfmathsetlength{\pgf@x}{#3}%
+    \pgfmathsetlength{\pgf@y}{#4}%
+  }%
+}
+\newcommand{\tikzphysics@registerfamilies}[2]{%
+  \expandafter\gdef\csname tikzphysics@families@#1\endcsname{#2}%
+}
+
+%% ---- Whole numbers as angles ----
+%% On a shape with the percentages 0 to 100 as bare anchors, (L.50) is 50
+%% percent of a surface.  TikZ itself asks for the anchor .<angle> to place a
+%% label or pin and to start a path with out=<angle>.  There a number is an
+%% angle on every shape: the point of the border in that direction.
+\newif\iftikzphysics@labelangle
+\let\tikzphysics@percent@reanchor\pgf@sh@reanchor
+\def\pgf@sh@reanchor#1#2{%
+  \iftikzphysics@labelangle\tikzphysics@anglechoice{#1}{#2}\else
+    \tikzphysics@percent@reanchor{#1}{#2}\fi}
+%% The record with the empty prefix holds the bare percentages of a shape.
+\def\tikzphysics@anglechoice#1#2{%
+  \ifcsname tikzphysics@lazy@#1@\endcsname
+    \if!\ifnum9<1#2!\else_\fi
+      \csname pgf@anchor@#1@border\endcsname{\pgfqpointpolar{#2}{1pt}}%
+    \else\tikzphysics@percent@reanchor{#1}{#2}\fi
+  \else\tikzphysics@percent@reanchor{#1}{#2}\fi}
+%% Labels and pins: TikZ reads the anchor while it runs this key.
+\pgfkeysgetvalue{/tikz/tikz@label@post/.@cmd}\tikzphysics@tikz@labelpost
+\pgfkeysdef{/tikz/tikz@label@post}{%
+  \tikzphysics@labelangletrue
+  \tikzphysics@tikz@labelpost#1\pgfeov
+  \tikzphysics@labelanglefalse}
+%% to[out=..,in=..]: TikZ writes the anchor into the path and reads it later.
+%% A sum is never a percentage, so a full turn is added.
+\let\tikzphysics@tikz@tomodify\tikz@to@modify
+\def\tikz@to@modify#1#2{%
+  \ifcsname tikzphysics@lazy@\ifcsname pgf@sh@ns@#1\endcsname
+      \csname pgf@sh@ns@#1\endcsname\fi @\endcsname
+    \edef#1{#1.#2+360}%
+  \else\tikzphysics@tikz@tomodify{#1}{#2}\fi}
+
+%% ============================================================
+%%  LOGICAL SHAPE OVERRIDE
+%%
+%%  Some physics* names are styles that reuse a base PGF shape
+%%  (e.g. physicsblock is shape=rectangle, physicspulley is shape=circle).
+%%  For debug lookup we want the *logical* name so the right
+%%  anchor/key list is shown.
+%%
+%%  Usage inside a style:
+%%    my shape/.style = {
+%%      shape = rectangle,
+%%      physics logical shape = my shape,
+%%      ...
+%%    }
+%%
+%%  The drawer checks \tikzphysics@logical@shape@<nodename> before
+%%  falling back to \pgf@sh@ns@<nodename>.
+%% ============================================================
+
+\tikzset{
+  %% We use `prefix after command' rather than `append after
+  %% command' so the logical-shape recorder runs BEFORE any
+  %% debug emitter that was queued via `every node/.append
+  %% style' at a wider scope.  Without that ordering, the
+  %% emitter would look up the shape while the override is
+  %% still undefined and fall through to PGF's base shape.
+  physics logical shape/.code = {%
+    \pgfkeysalso{%
+      prefix after command = {%
+        \pgfextra{%
+          %% A physics node style used on a path (for example in another
+          %% package's to[...] path) has no node to record.
+          \ifdefined\tikzlastnode
+            \edef\tikzphysics@logical@tmpnode{\tikzlastnode}%
+            \expandafter\xdef
+              \csname tikzphysics@logical@shape@\tikzphysics@logical@tmpnode\endcsname{#1}%
+          \fi
+        }%
+      }%
+    }%
+  },
+}
+
+%% ============================================================
+%%  DEBUG OVERLAY
+%%
+%%  Keys (all under the `physics debug/' path, cascadable from
+%%  tikzpicture -> scope -> node):
+%%    physics debug/anchors = true | false
+%%    physics debug/keys    = true | false
+%%    physics debug/all     = true | false   (shorthand for both)
+%%
+%%  Debug output is allowed to bleed outside the node's bounding
+%%  box; this is intentional, because the feature is a coding aid
+%%  and users will always disable it before final typesetting.
+%%
+%%  Visual style is tunable via the following keys:
+%%    physics debug/anchor dot color
+%%    physics debug/anchor dot radius
+%%    physics debug/anchor label color
+%%    physics debug/anchor label font
+%%    physics debug/key label color
+%%    physics debug/key label font
+%% ============================================================
+
+
+%% Snapshot options while the node is still being constructed, then restore
+%% them in its after-command hook. This makes local false overrides, local
+%% colours and multiple differently configured nodes reliable.
+\newif\iftikzphysics@debug@anchors
+\newif\iftikzphysics@debug@keys
+\def\tikzphysics@debug@properties{anchors,keys,anchor list,anchor families,anchor samples,anchor dot color,anchor dot radius,anchor label color,anchor label font,key label color,key label font,anchor legend xshift,anchor legend yshift,key panel xshift,key panel yshift}
+\tikzset{
+  physics debug/.cd,
+  anchors/.is choice,
+  anchors/true/.code={\pgfkeyssetvalue{/tikz/physics debug/anchors}{true}},
+  anchors/false/.code={\pgfkeyssetvalue{/tikz/physics debug/anchors}{false}},
+  anchors/.initial=false, anchors/.default=true,
+  keys/.is choice,
+  keys/true/.code={\pgfkeyssetvalue{/tikz/physics debug/keys}{true}},
+  keys/false/.code={\pgfkeyssetvalue{/tikz/physics debug/keys}{false}},
+  keys/.initial=false, keys/.default=true,
+  all/.style={/tikz/physics debug/anchors=#1,/tikz/physics debug/keys=#1},
+  all/.default=true,
+  anchor legend xshift/.initial=0pt,
+  anchor legend yshift/.initial=-4mm,
+  key panel xshift/.initial=0pt,
+  key panel yshift/.initial=4mm,
+  anchor list/.initial=auto,
+  anchor families/.initial={},
+  anchor samples/.initial={0,25,50,75,100},
+  anchor dot color/.initial=red,
+  anchor dot radius/.initial=1.2pt,
+  anchor label color/.initial=red!80!black,
+  anchor label font/.initial=\scriptsize\ttfamily,
+  key label color/.initial=gray,
+  key label font/.initial=\tiny\ttfamily,
+  /tikz/show anchors/.style={physics debug/anchors=#1},
+  /tikz/show anchors/.default=true,
+  /tikz/show keys/.style={physics debug/keys=#1},
+  /tikz/show keys/.default=true,
+  %% TikZ normally gives an unnamed node its internal name after node text
+  %% has been processed.  The debug snapshot runs during that text phase, so
+  %% assign the same internal name early enough for both hooks to use it.
+  /tikz/physics debug ensure name/.code={\tikz@fig@mustbenamed},
+  /tikz/physics debug setup/.style={
+    /tikz/physics debug ensure name,
+    execute at begin node=\tikzphysics@debug@snapshot,
+    append after command={\pgfextra{
+      \ifdefined\tikzlastnode
+        \edef\tikzphysics@debug@do{\noexpand\tikzphysics@debug@emit{\tikzlastnode}}%
+        \tikzphysics@debug@do
+      \fi
+    }}
+  },
+}
+%% Draw debugging above filled nodes, while retaining the document's layers.
+\pgfdeclarelayer{tikzphysicsdebug}
+\tikzset{every picture/.append style={execute at begin picture={%
+  \edef\tikzphysics@debug@layers{\pgf@layerlist}%
+  \def\tikzphysics@debug@found{0}%
+  \@for\tikzphysics@debug@layer:=\tikzphysics@debug@layers\do{%
+    \def\tikzphysics@debug@wanted{tikzphysicsdebug}%
+    \ifx\tikzphysics@debug@layer\tikzphysics@debug@wanted
+      \def\tikzphysics@debug@found{1}%
+    \fi}%
+  \ifnum\tikzphysics@debug@found=0
+    \expandafter\pgfsetlayers\expandafter{\tikzphysics@debug@layers,tikzphysicsdebug}%
+  \fi}}}
+\def\tikzphysics@debug@snapshot{%
+  \ifx\tikz@fig@name\@empty\else
+    \pgfkeysgetvalue{/tikz/physics debug/anchors}\tikzphysics@debug@value
+    \ifx\tikzphysics@debug@value\tikzphysics@debug@false
+      \pgfkeysgetvalue{/tikz/physics debug/keys}\tikzphysics@debug@value
+    \fi
+    \ifx\tikzphysics@debug@value\tikzphysics@debug@false
+      %% Nothing to draw; forget an earlier node of the same name.
+      \ifcsname tikzphysics@debug@saved@\tikz@fig@name @anchors\endcsname
+        \global\expandafter\let\csname tikzphysics@debug@saved@\tikz@fig@name @anchors\endcsname\@undefined
+      \fi
+    \else
+      \@for\tikzphysics@debug@prop:=\tikzphysics@debug@properties\do{%
+        \pgfkeysgetvalue{/tikz/physics debug/\tikzphysics@debug@prop}{\tikzphysics@debug@value}%
+        \expandafter\global\expandafter\let
+          \csname tikzphysics@debug@saved@\tikz@fig@name @\tikzphysics@debug@prop\endcsname
+          \tikzphysics@debug@value
+      }%
+    \fi
+  \fi
+}
+\def\tikzphysics@debug@false{false}
+\def\tikzphysics@debug@emit#1{%
+  \begingroup
+    \global\expandafter\let\csname tikzphysics@debug@labeltop@#1\endcsname\@undefined
+    \ifcsname tikzphysics@debug@saved@#1@anchors\endcsname
+      \@for\tikzphysics@debug@prop:=\tikzphysics@debug@properties\do{%
+        \expandafter\let\expandafter\tikzphysics@debug@value
+          \csname tikzphysics@debug@saved@#1@\tikzphysics@debug@prop\endcsname
+        \pgfkeyslet{/tikz/physics debug/\tikzphysics@debug@prop}{\tikzphysics@debug@value}%
+      }%
+      \csname tikzphysics@debug@anchors\pgfkeysvalueof{/tikz/physics debug/anchors}\endcsname
+      \csname tikzphysics@debug@keys\pgfkeysvalueof{/tikz/physics debug/keys}\endcsname
+      \tikzset{physics debug/all=false}%
+      \def\tikzphysics@debug@visible{0}%
+      \iftikzphysics@debug@anchors\def\tikzphysics@debug@visible{1}\fi
+      \iftikzphysics@debug@keys\def\tikzphysics@debug@visible{1}\fi
+      \ifnum\tikzphysics@debug@visible=1
+      \begin{pgfonlayer}{tikzphysicsdebug}%
+        \iftikzphysics@debug@anchors\tikzphysics@debug@drawanchors{#1}\fi
+        \iftikzphysics@debug@keys\tikzphysics@debug@drawkeys{#1}\fi
+      \end{pgfonlayer}%
+      \fi
+    \fi
+  \endgroup
+}
+
+%% ---- shape resolver ----
+%% Return the shape name to use for debug lookup.  Prefers
+%% physics logical shape (set by physics* styles on composite shapes)
+%% over pgf's raw shape name.  Result goes to \tikzphysics@debug@shape.
+\newcommand{\tikzphysics@debug@resolveshape}[1]{%
+  \expandafter\ifcsname tikzphysics@logical@shape@#1\endcsname
+    \edef\tikzphysics@debug@shape{\csname tikzphysics@logical@shape@#1\endcsname}%
+  \else
+    \expandafter\ifcsname pgf@sh@ns@#1\endcsname
+      \edef\tikzphysics@debug@shape{\csname pgf@sh@ns@#1\endcsname}%
+    \else
+      \let\tikzphysics@debug@shape\@empty
+    \fi
+  \fi
+}
+
+%% ---- drawer: anchors ----
+%% For node #1, resolve its shape, then mark each distinct anchor position
+%% once and list every anchor in a two-pair table. Coincident anchors share
+%% a marker number in the table instead of piling number strings on the node.
+\newcounter{tikzphysics@debug@anchorcount}
+\newcounter{tikzphysics@debug@markercount}
+\newdimen\tikzphysics@debug@centerx
+\newdimen\tikzphysics@debug@centery
+\newdimen\tikzphysics@debug@miny
+\newdimen\tikzphysics@debug@tableoffset
+\newdimen\tikzphysics@debug@dx
+\newdimen\tikzphysics@debug@dy
+\newdimen\tikzphysics@debug@labelx
+\newdimen\tikzphysics@debug@labely
+\newdimen\tikzphysics@debug@labeltop
+\newcount\tikzphysics@debug@labeltries
+\newcommand{\tikzphysics@debug@drawanchors}[1]{%
+  \begingroup
+    \tikzphysics@debug@resolveshape{#1}%
+    \ifx\tikzphysics@debug@shape\@empty\else
+      \expandafter\ifcsname tikzphysics@anchors@\tikzphysics@debug@shape\endcsname
+        \edef\tikzphysics@debug@list{\csname tikzphysics@anchors@\tikzphysics@debug@shape\endcsname}%
+        \def\tikzphysics@debug@auto{auto}%
+        \edef\tikzphysics@debug@selection{\pgfkeysvalueof{/tikz/physics debug/anchor list}}%
+        \ifx\tikzphysics@debug@selection\tikzphysics@debug@auto
+          \ifcsname tikzphysics@reference@anchors@\tikzphysics@debug@shape\endcsname
+            \edef\tikzphysics@debug@list{\csname tikzphysics@reference@anchors@\tikzphysics@debug@shape\endcsname}%
+          \fi
+        \else
+          \let\tikzphysics@debug@list\tikzphysics@debug@selection
+        \fi
+        \edef\tikzphysics@debug@families{\pgfkeysvalueof{/tikz/physics debug/anchor families}}%
+        \edef\tikzphysics@debug@samples{\pgfkeysvalueof{/tikz/physics debug/anchor samples}}%
+        \def\tikzphysics@debug@all{all}%
+        \ifx\tikzphysics@debug@families\tikzphysics@debug@all
+          \ifcsname tikzphysics@reference@families@\tikzphysics@debug@shape\endcsname
+            \edef\tikzphysics@debug@families{\csname tikzphysics@reference@families@\tikzphysics@debug@shape\endcsname}%
+          \else\let\tikzphysics@debug@families\@empty\fi
+        \fi
+        %% Expand native foreach ranges such as 0,1,...,100 before combining
+        %% them with family names. The resulting list is local to this drawer.
+        \gdef\tikzphysics@debug@expanded{}%
+        \foreach \tikzphysics@debug@sample in \tikzphysics@debug@samples{%
+          \ifx\tikzphysics@debug@expanded\@empty
+            \xdef\tikzphysics@debug@expanded{\tikzphysics@debug@sample}%
+          \else
+            \xdef\tikzphysics@debug@expanded{\tikzphysics@debug@expanded,\tikzphysics@debug@sample}%
+          \fi
+        }%
+        \let\tikzphysics@debug@samples\tikzphysics@debug@expanded
+
+        \@for\tikzphysics@debug@family:=\tikzphysics@debug@families\do{%
+          \@for\tikzphysics@debug@sample:=\tikzphysics@debug@samples\do{%
+            \ifx\tikzphysics@debug@list\@empty
+              \edef\tikzphysics@debug@list{\tikzphysics@debug@family-\tikzphysics@debug@sample}%
+            \else
+              \edef\tikzphysics@debug@list{\tikzphysics@debug@list,\tikzphysics@debug@family-\tikzphysics@debug@sample}%
+            \fi
+          }%
+        }%
+
+        \edef\tikzphysics@debug@dotcolor{\pgfkeysvalueof{/tikz/physics debug/anchor dot color}}%
+        \edef\tikzphysics@debug@dotradius{\pgfkeysvalueof{/tikz/physics debug/anchor dot radius}}%
+        \edef\tikzphysics@debug@labelcolor{\pgfkeysvalueof{/tikz/physics debug/anchor label color}}%
+        \pgf@process{\pgfpointanchor{#1}{center}}%
+        \tikzphysics@debug@centerx=\pgf@x
+        \tikzphysics@debug@centery=\pgf@y
+        \tikzphysics@debug@miny=\pgf@y
+        %% One marker per position; coincident anchors share its table number.
+        \setcounter{tikzphysics@debug@anchorcount}{0}%
+        \setcounter{tikzphysics@debug@markercount}{0}%
+        \def\tikzphysics@debug@clusters{}%
+        \@for\tikzphysics@debug@a:=\tikzphysics@debug@list\do{%
+          \stepcounter{tikzphysics@debug@anchorcount}%
+          \pgf@process{\pgfpointanchor{#1}{\tikzphysics@debug@a}}%
+          \ifdim\pgf@y<\tikzphysics@debug@miny
+            \tikzphysics@debug@miny=\pgf@y
+          \fi
+          \edef\tikzphysics@debug@px{\the\pgf@x}%
+          \edef\tikzphysics@debug@py{\the\pgf@y}%
+          %% Compare distances instead of rounded grid cells: equivalent
+          %% formulae may land on opposite sides of a rounding boundary.
+          \def\tikzphysics@debug@cluster{}%
+          \@for\tikzphysics@debug@previous:=\tikzphysics@debug@clusters\do{%
+            \tikzphysics@debug@dx=\tikzphysics@debug@px\relax
+            \advance\tikzphysics@debug@dx by-\csname tikzphysics@debug@px@\tikzphysics@debug@previous\endcsname\relax
+            \tikzphysics@debug@dy=\tikzphysics@debug@py\relax
+            \advance\tikzphysics@debug@dy by-\csname tikzphysics@debug@py@\tikzphysics@debug@previous\endcsname\relax
+            \ifdim\tikzphysics@debug@dx<0pt\tikzphysics@debug@dx=-\tikzphysics@debug@dx\fi
+            \ifdim\tikzphysics@debug@dy<0pt\tikzphysics@debug@dy=-\tikzphysics@debug@dy\fi
+            \ifdim\tikzphysics@debug@dx<.1pt\ifdim\tikzphysics@debug@dy<.1pt
+              \let\tikzphysics@debug@cluster\tikzphysics@debug@previous
+            \fi\fi}%
+          \ifx\tikzphysics@debug@cluster\@empty
+            \edef\tikzphysics@debug@cluster{\arabic{tikzphysics@debug@anchorcount}}%
+            \expandafter\edef\csname tikzphysics@debug@px@\tikzphysics@debug@cluster\endcsname{\tikzphysics@debug@px}%
+            \expandafter\edef\csname tikzphysics@debug@py@\tikzphysics@debug@cluster\endcsname{\tikzphysics@debug@py}%
+          \fi
+          \ifcsname tikzphysics@debug@cluster@\tikzphysics@debug@cluster\endcsname
+            \edef\tikzphysics@debug@marker{\csname tikzphysics@debug@cluster@\tikzphysics@debug@cluster\endcsname}%
+          \else
+            \stepcounter{tikzphysics@debug@markercount}%
+            \edef\tikzphysics@debug@marker{\arabic{tikzphysics@debug@markercount}}%
+            \expandafter\edef\csname tikzphysics@debug@cluster@\tikzphysics@debug@cluster\endcsname{\tikzphysics@debug@marker}%
+            \expandafter\edef\csname tikzphysics@debug@location@\tikzphysics@debug@cluster\endcsname{\tikzphysics@debug@a}%
+            \ifx\tikzphysics@debug@clusters\@empty
+              \let\tikzphysics@debug@clusters\tikzphysics@debug@cluster
+            \else
+              \edef\tikzphysics@debug@clusters{\tikzphysics@debug@clusters,\tikzphysics@debug@cluster}%
+            \fi
+          \fi
+          \expandafter\edef\csname tikzphysics@debug@markerfor@\arabic{tikzphysics@debug@anchorcount}\endcsname{\tikzphysics@debug@marker}%
+        }%
+        \tikzphysics@debug@tableoffset=\tikzphysics@debug@miny
+        \advance\tikzphysics@debug@tableoffset by -\tikzphysics@debug@centery
+        \def\tikzphysics@debug@placedlabels{}%
+        \tikzphysics@debug@labeltop=\tikzphysics@debug@centery
+        \@for\tikzphysics@debug@cluster:=\tikzphysics@debug@clusters\do{%
+          \edef\tikzphysics@debug@a{\csname tikzphysics@debug@location@\tikzphysics@debug@cluster\endcsname}%
+          \edef\tikzphysics@debug@marker{\csname tikzphysics@debug@cluster@\tikzphysics@debug@cluster\endcsname}%
+          \pgf@process{\pgfpointanchor{#1}{\tikzphysics@debug@a}}%
+          \ifdim\pgf@x<\tikzphysics@debug@centerx
+            \def\tikzphysics@debug@labelanchor{east}%
+            \def\tikzphysics@debug@labelshift{-2pt}%
+          \else
+            \def\tikzphysics@debug@labelanchor{west}%
+            \def\tikzphysics@debug@labelshift{2pt}%
+          \fi
+          \pgf@process{\pgfpointanchor{#1}{\tikzphysics@debug@a}}%
+          \edef\tikzphysics@debug@markery{\the\pgf@y}%
+          \tikzphysics@debug@labelx=\pgf@x
+          \advance\tikzphysics@debug@labelx by\tikzphysics@debug@labelshift
+          \tikzphysics@debug@labely=\pgf@y
+          \tikzphysics@debug@labeltries=0
+          \def\tikzphysics@debug@retry{1}%
+          \loop
+            \def\tikzphysics@debug@retry{0}%
+            \@for\tikzphysics@debug@previous:=\tikzphysics@debug@placedlabels\do{%
+              \tikzphysics@debug@dx=\tikzphysics@debug@labelx
+              \advance\tikzphysics@debug@dx by-\csname tikzphysics@debug@lx@\tikzphysics@debug@previous\endcsname\relax
+              \tikzphysics@debug@dy=\tikzphysics@debug@labely
+              \advance\tikzphysics@debug@dy by-\csname tikzphysics@debug@ly@\tikzphysics@debug@previous\endcsname\relax
+              \ifdim\tikzphysics@debug@dx<0pt\tikzphysics@debug@dx=-\tikzphysics@debug@dx\fi
+              \ifdim\tikzphysics@debug@dy<0pt\tikzphysics@debug@dy=-\tikzphysics@debug@dy\fi
+              \ifdim\tikzphysics@debug@dx<12pt\ifdim\tikzphysics@debug@dy<7pt
+                \def\tikzphysics@debug@retry{1}%
+              \fi\fi}%
+            \ifnum\tikzphysics@debug@retry=1
+              \advance\tikzphysics@debug@labely by7pt
+            \fi
+            \advance\tikzphysics@debug@labeltries by1
+            \ifnum\tikzphysics@debug@labeltries>\value{tikzphysics@debug@markercount}
+              \def\tikzphysics@debug@retry{0}%
+            \fi
+          \ifnum\tikzphysics@debug@retry=1\repeat
+          \expandafter\edef\csname tikzphysics@debug@lx@\tikzphysics@debug@cluster\endcsname{\the\tikzphysics@debug@labelx}%
+          \expandafter\edef\csname tikzphysics@debug@ly@\tikzphysics@debug@cluster\endcsname{\the\tikzphysics@debug@labely}%
+          \ifx\tikzphysics@debug@placedlabels\@empty
+            \let\tikzphysics@debug@placedlabels\tikzphysics@debug@cluster
+          \else
+            \edef\tikzphysics@debug@placedlabels{\tikzphysics@debug@placedlabels,\tikzphysics@debug@cluster}%
+          \fi
+          \tikzphysics@debug@dy=\tikzphysics@debug@labely
+          \advance\tikzphysics@debug@dy by-\tikzphysics@debug@markery
+          \edef\tikzphysics@debug@labelyshift{\the\tikzphysics@debug@dy}%
+          \ifdim\tikzphysics@debug@labely>\tikzphysics@debug@labeltop
+            \tikzphysics@debug@labeltop=\tikzphysics@debug@labely
+          \fi
+          \ifdim\tikzphysics@debug@dy>0pt
+            \draw[\tikzphysics@debug@dotcolor,line width=.2pt]
+              (#1.\tikzphysics@debug@a)--++(0,\tikzphysics@debug@labelyshift);%
+          \fi
+          \fill[\tikzphysics@debug@dotcolor] (#1.\tikzphysics@debug@a)
+            circle (\tikzphysics@debug@dotradius);%
+          \node[\tikzphysics@debug@dotcolor,font=\tiny\bfseries,
+                inner sep=.4pt,fill=white,fill opacity=.9,text opacity=1,
+                anchor=\tikzphysics@debug@labelanchor,
+                xshift=\tikzphysics@debug@labelshift,
+                yshift=\tikzphysics@debug@labelyshift]
+            at (#1.\tikzphysics@debug@a)
+            {\tikzphysics@debug@marker};%
+        }%
+        \expandafter\xdef\csname tikzphysics@debug@labeltop@#1\endcsname{\the\tikzphysics@debug@labeltop}%
+        %% Pass 2: put every anchor in a numbered, two-pair table.
+        \setcounter{tikzphysics@debug@anchorcount}{0}%
+        \gdef\tikzphysics@debug@legendrows{}%
+        \foreach \tikzphysics@debug@a in \tikzphysics@debug@list {%
+          \stepcounter{tikzphysics@debug@anchorcount}%
+          \edef\tikzphysics@debug@marker{\csname tikzphysics@debug@markerfor@\arabic{tikzphysics@debug@anchorcount}\endcsname}%
+          %% Odd entries start a new row; even entries end it.
+          \ifodd\value{tikzphysics@debug@anchorcount}%
+            %% Add row separator before odd entries (except the first)
+            \ifnum\value{tikzphysics@debug@anchorcount}>1
+              \expandafter\xdef\expandafter\tikzphysics@debug@legendrows\expandafter{%
+                \tikzphysics@debug@legendrows \noexpand\\
+                \tikzphysics@debug@marker \noexpand& \tikzphysics@debug@a}%
+            \else
+              \expandafter\xdef\expandafter\tikzphysics@debug@legendrows\expandafter{%
+                \tikzphysics@debug@legendrows
+                \tikzphysics@debug@marker \noexpand& \tikzphysics@debug@a}%
+            \fi
+          \else
+            \expandafter\xdef\expandafter\tikzphysics@debug@legendrows\expandafter{%
+              \tikzphysics@debug@legendrows \noexpand&
+              \tikzphysics@debug@marker \noexpand& \tikzphysics@debug@a}%
+          \fi
+        }%
+        %% Keep the marker/anchor pairs together in a readable reference card.
+        \node[\tikzphysics@debug@labelcolor,
+              font=\pgfkeysvalueof{/tikz/physics debug/anchor label font},
+              anchor=north west,
+              inner sep=2pt,
+              fill=white,
+              fill opacity=0.9,
+              text opacity=1,
+              draw=\tikzphysics@debug@dotcolor,
+              draw opacity=0.3,
+              line width=0.2pt,
+              rounded corners=1pt,
+              xshift=\pgfkeysvalueof{/tikz/physics debug/anchor legend xshift},
+              yshift=\the\tikzphysics@debug@tableoffset,
+              yshift=\pgfkeysvalueof{/tikz/physics debug/anchor legend yshift}]
+          at (#1.center)
+          {\begin{tabular}{@{}r@{\enspace}l@{\qquad}r@{\enspace}l@{}}
+            \multicolumn{4}{@{}l}{\bfseries Anchors}\tabularnewline[2pt]
+            \# & Name & \# & Name\tabularnewline\hline
+            \tikzphysics@debug@legendrows
+           \end{tabular}};%
+      \fi
+    \fi
+  \endgroup
+}
+
+
+%% Reference content is generated from module declarations. This is an API
+%% reference, explicitly labelled as defaults rather than live node values.
+\newcommand{\tikzphysics@debug@drawkeys}[1]{%
+  \begingroup
+    \tikzphysics@debug@resolveshape{#1}%
+    \ifcsname tikzphysics@reference@body@\tikzphysics@debug@shape\endcsname
+      \pgf@process{\pgfpointanchor{#1}{center}}%
+      \edef\tikzphysics@debug@panelx{\the\pgf@x}%
+      \tikzphysics@debug@miny=\pgf@y
+      \edef\tikzphysics@debug@list{\csname tikzphysics@reference@anchors@\tikzphysics@debug@shape\endcsname}%
+      \@for\tikzphysics@debug@a:=\tikzphysics@debug@list\do{%
+        \pgf@process{\pgfpointanchor{#1}{\tikzphysics@debug@a}}%
+        \ifdim\pgf@y>\tikzphysics@debug@miny
+          \tikzphysics@debug@miny=\pgf@y
+        \fi}%
+      \ifcsname tikzphysics@debug@labeltop@#1\endcsname
+        \tikzphysics@debug@dy=\csname tikzphysics@debug@labeltop@#1\endcsname\relax
+        \ifdim\tikzphysics@debug@dy>\tikzphysics@debug@miny
+          \tikzphysics@debug@miny=\tikzphysics@debug@dy
+        \fi
+      \fi
+      \edef\tikzphysics@debug@panely{\the\tikzphysics@debug@miny}%
+      \node[physics debug/all=false,anchor=south west,fill=white,
+        draw=gray!50,inner sep=4pt,align=left,text width=8cm,
+        font=\pgfkeysvalueof{/tikz/physics debug/key label font},
+        text=\pgfkeysvalueof{/tikz/physics debug/key label color},
+        xshift=\pgfkeysvalueof{/tikz/physics debug/key panel xshift},
+        yshift=\pgfkeysvalueof{/tikz/physics debug/key panel yshift}]
+        at (\tikzphysics@debug@panelx,\tikzphysics@debug@panely)
+        {\csname tikzphysics@reference@body@\tikzphysics@debug@shape\endcsname};
+    \fi
+  \endgroup
+}
+
+%% Standalone reference card, usable inside a tikzpicture for nodes, paths,
+%% and pics alike. Ordinary node options position/style the card.
+\newcommand{\physicshelp}[2][]{%
+  \begingroup
+    \ifcsname tikzphysics@reference@lookup@#2\endcsname
+      \edef\tikzphysics@debug@shape{\csname tikzphysics@reference@lookup@#2\endcsname}%
+      \node[physics debug/all=false,draw=gray!50,fill=white,
+        rounded corners=2pt,inner sep=6pt,align=left,text width=9cm,
+        font=\scriptsize\ttfamily,#1]
+        {\csname tikzphysics@reference@body@\tikzphysics@debug@shape\endcsname};
+    \else
+      \PackageError{tikzphysics}{Unknown reference topic `#2'}%
+        {Use a public style name such as wedge, spring, pulley, or pendulum.}%
+    \fi
+  \endgroup
+}
+\let\tikzphysicshelp\physicshelp
+
+
+
+
+
+%% BEGIN NATIVE COMPONENT EXTENSIONS
+%% Common component helpers. Length scalars are centimetres; the node state
+%% stores resolved values, so later keys cannot alter an earlier instance.
+\def\tikzphysics@component@length#1#2{%
+ \pgfmathparse{\pgfkeysvalueof{/tikz/#2}}%
+ \ifpgfmathunitsdeclared
+  \pgfmathsetlength\pgf@x{\pgfmathresult pt}%
+ \else\pgfmathsetlength\pgf@x{\pgfmathresult cm}\fi%
+ \pgfmathsetmacro#1{\pgf@x/1cm}%
+}
+\def\tikzphysics@component@check#1#2{%
+ \pgfmathtruncatemacro\tikzphysics@component@valid{#1}%
+ \ifnum\tikzphysics@component@valid=1\else
+  \PackageError{tikzphysics}{#2}{See the native components guide for valid dimensions.}%
+ \fi
+}
+%% ---- Checked values ----
+%% A bad value gives one error that names the key, the value and what is
+%% allowed, and a safe value replaces it.  Errors about a relation between keys
+%% are dropped once a value of the same object was replaced.
+\def\tikzphysics@component@clean{1}
+%% \tikzphysics@component@badvalue{<key>}{<what is allowed>}
+\def\tikzphysics@component@badvalue#1#2{%
+ \def\tikzphysics@component@clean{0}%
+ \pgfkeysgetvalue{/tikz/#1}\tikzphysics@component@tmp
+ \PackageError{tikzphysics}%
+  {Bad value `\expandafter\detokenize\expandafter{\tikzphysics@component@tmp}'
+   for #1: use #2}%
+  {A safe value is used instead, so the drawing is not the one you asked for.}}
+%% The value of a key; see \tikzphysics@value@parse.
+\def\tikzphysics@component@parse#1{%
+ \tikzphysics@value@parse{\pgfkeysvalueof{/tikz/#1}}}
+%% Is \pgfmathresult a plain number, and its size?  It is tested as text.
+\def\tikzphysics@component@size#1.#2.#3\@nil{%
+ \edef\tikzphysics@component@tmp{\detokenize{#1}}%
+ \expandafter\tikzphysics@component@digits\tikzphysics@component@tmp
+  {}{}{}{}{}{}{}\@nil
+ \def\tikzphysics@component@tmp{#3}%
+ \ifx\tikzphysics@component@tmp\@empty\else
+  \ifx\tikzphysics@component@tmp\tikzphysics@component@dot\else
+   \gdef\tikzphysics@component@fault{1}%
+  \fi
+ \fi}
+\def\tikzphysics@component@dot{.}
+%% The part before the point: a sign, then at most five digits.  A list such as
+%% 1,5 or a quoted text leaves something else there.
+\def\tikzphysics@component@digits#1#2#3#4#5#6#7\@nil{%
+ \ifx-#1\tikzphysics@component@digits#2#3#4#5#6#7{}{}{}{}{}{}{}\@nil
+ \else\ifx\relax#6\relax
+  \if!\ifnum9<1#1#2#3#4#50!\else_\fi
+   \ifnum0#1#2#3#4#5>16383 \gdef\tikzphysics@component@fault{2}\fi
+  \else\gdef\tikzphysics@component@fault{1}\fi
+ \else\gdef\tikzphysics@component@fault{2}\fi\fi}
+%% \tikzphysics@component@readnumber<macro>{<key>}{<condition>}{<allowed>}{<safe>}
+\def\tikzphysics@component@readnumber#1#2#3#4#5{%
+ \tikzphysics@component@parse{#2}%
+ \let#1\pgfmathresult
+ \edef\tikzphysics@component@unit{\ifpgfmathunitsdeclared 1\else 0\fi}%
+ \ifnum\tikzphysics@component@unit=1 \tikzphysics@component@checkunit{#2}\fi
+ \ifnum\tikzphysics@component@fault=0
+  \tikzphysics@component@test{#3}%
+ \fi
+ \ifnum\tikzphysics@component@fault=0 \else
+  \tikzphysics@component@badvalue{#2}{#4}%
+  \pgfmathsetmacro#1{#5}%
+  \pgfkeyslet{/tikz/#2}#1%
+ \fi}
+%% A number with a unit such as 4cm is an error; a quotient of lengths is not.
+\def\tikzphysics@component@checkunit#1{%
+ \def\tikzphysics@component@unit{2}%
+ \pgfutil@for\tikzphysics@component@token:={/,(,*}\do{%
+  \edef\tikzphysics@component@tmp{\noexpand\pgfutil@in@{\tikzphysics@component@token}%
+   {\pgfkeysvalueof{/tikz/#1}}}\tikzphysics@component@tmp
+  \ifpgfutil@in@\def\tikzphysics@component@unit{1}\fi}%
+ \ifnum\tikzphysics@component@unit=2 \gdef\tikzphysics@component@fault{1}\fi}
+\def\tikzphysics@component@test#1{%
+ \tikzphysics@math@silent{\pgfmathparse{#1}}%
+ \ifnum\tikzphysics@component@fault=0
+  \ifdim\pgfmathresult pt=1pt \else\gdef\tikzphysics@component@fault{1}\fi
+ \fi}
+%% \tikzphysics@component@readlength<macro>{<key>}{<safe, cm>}: positive lengths
+%% \tikzphysics@component@limited{<key>,...}: lengths that are doubled or taken
+%% times a small number while drawing, such as radii.  They may be 250cm, all
+%% others 575cm, the largest length of TeX.
+\def\tikzphysics@component@limited#1{%
+ \pgfutil@for\tikzphysics@tmp:={#1}\do{%
+  \expandafter\let\csname tikzphysics@component@limit@\tikzphysics@tmp\endcsname\@empty}}
+\def\tikzphysics@component@limit#1{%
+ \ifcsname tikzphysics@component@limit@#1\endcsname250\else575\fi}
+\def\tikzphysics@component@readlength#1#2#3{%
+ \tikzphysics@component@parse{#2}%
+ \ifnum\tikzphysics@component@fault=0
+  \ifpgfmathunitsdeclared\else
+   \ifdim\ifdim\pgfmathresult pt<0pt -\fi\pgfmathresult pt>575pt \gdef\tikzphysics@component@fault{2}\fi
+  \fi
+ \fi
+ \edef\tikzphysics@component@max{\tikzphysics@component@limit{#2}}%
+ \ifnum\tikzphysics@component@fault=0
+  \pgf@x=\pgfmathresult\ifpgfmathunitsdeclared pt\else cm\fi\relax
+  \pgfmathsetmacro#1{\pgf@x/1cm}%
+  \ifdim#1pt>0pt \else\gdef\tikzphysics@component@fault{1}\fi
+  \ifdim#1pt>\tikzphysics@component@max pt \gdef\tikzphysics@component@fault{2}\fi
+ \fi
+ \ifnum\tikzphysics@component@fault=0 \else
+  \tikzphysics@component@badvalue{#2}{a positive length\ifnum
+   \tikzphysics@component@fault=2 \space up to \tikzphysics@component@max cm\fi\space
+   (a bare number means cm)}%
+  \edef#1{#3}%
+  \pgfkeyssetvalue{/tikz/#2}{#3cm}%
+ \fi}
+%% Whole numbers, see \tikzphysics@value@count.
+\def\tikzphysics@component@readcount#1#2#3#4#5{%
+ \tikzphysics@value@count#1{\pgfkeysvalueof{/tikz/#2}}{#2}{#3}{#4}{#5}%
+ \ifnum\tikzphysics@component@fault=0 \else\pgfkeyslet{/tikz/#2}#1\fi}
+%% \tikzphysics@component@relate{<condition>}{<key>}{<allowed>}{<repair code>}
+\def\tikzphysics@component@relate#1#2#3#4{%
+ \tikzphysics@component@test{#1}%
+ \ifnum\tikzphysics@component@fault=0 \else
+  \ifnum\tikzphysics@component@clean=1
+   \tikzphysics@component@badvalue{#2}{#3}%
+  \fi
+  \def\tikzphysics@component@clean{0}%
+  #4%
+ \fi}
+%% ---- Borders of arbitrary outlines ----
+%% \tikzphysics@outlineborder{<centre>}{<n>}{<vertex>} for \anchorborder.
+%% The outline is the closed polygon of the n points \<vertex>{0}, ...,
+%% \<vertex>{n-1}; <centre> and \<vertex>{i} set \pgf@x and \pgf@y in shape
+%% coordinates (a curve is sampled). On entry \pgf@x and \pgf@y hold the
+%% direction seen from the centre. With u the unit vector of that direction,
+%% each vertex p gets its distance along the ray, a = u.p, and beside it,
+%% b = u x p. An edge meets the ray where b changes sign; the farthest such
+%% meeting is the border. A ray that misses the outline, possible when the
+%% centre lies outside it, takes the vertex farthest along u.
+\newdimen\tikzphysics@ob@a\newdimen\tikzphysics@ob@b
+\newdimen\tikzphysics@ob@pa\newdimen\tikzphysics@ob@pb
+\newdimen\tikzphysics@ob@best\newdimen\tikzphysics@ob@far
+\newcount\tikzphysics@ob@i
+\def\tikzphysics@outlineborder#1#2#3{%
+  \tikzphysics@borderdirection
+  \pgf@process{#1}%
+  \edef\tikzphysics@ob@cx{\the\pgf@x}\edef\tikzphysics@ob@cy{\the\pgf@y}%
+  \tikzphysics@ob@best=0pt \tikzphysics@ob@far=-16000pt
+  \tikzphysics@ob@vertex{#3}{\numexpr#2-1\relax}%
+  \tikzphysics@ob@i=0
+  \loop\ifnum\tikzphysics@ob@i<#2\relax
+    \tikzphysics@ob@pa=\tikzphysics@ob@a \tikzphysics@ob@pb=\tikzphysics@ob@b
+    \tikzphysics@ob@vertex{#3}{\tikzphysics@ob@i}%
+    \tikzphysics@ob@edge
+    \advance\tikzphysics@ob@i by1
+  \repeat
+  \ifdim\tikzphysics@ob@best>0pt
+    \pgf@x=\tikzphysics@ob@ux\tikzphysics@ob@best
+    \pgf@y=\tikzphysics@ob@uy\tikzphysics@ob@best
+    \advance\pgf@x by\tikzphysics@ob@cx\relax
+    \advance\pgf@y by\tikzphysics@ob@cy\relax
+  \else
+    \pgf@x=\tikzphysics@ob@farx\relax \pgf@y=\tikzphysics@ob@fary\relax
+  \fi}
+%% \tikzphysics@ob@ux and \tikzphysics@ob@uy: unit vector along \pgf@x, \pgf@y.
+\def\tikzphysics@borderdirection{%
+  \pgf@process{\pgfpointnormalised{}}%
+  \edef\tikzphysics@ob@ux{\pgf@sys@tonumber\pgf@x}%
+  \edef\tikzphysics@ob@uy{\pgf@sys@tonumber\pgf@y}}
+\def\tikzphysics@ob@vertex#1#2{%
+  \edef\tikzphysics@ob@n{\number#2}%
+  \pgf@process{\expandafter#1\expandafter{\tikzphysics@ob@n}}%
+  \edef\tikzphysics@ob@vx{\the\pgf@x}\edef\tikzphysics@ob@vy{\the\pgf@y}%
+  \advance\pgf@x by-\tikzphysics@ob@cx\relax
+  \advance\pgf@y by-\tikzphysics@ob@cy\relax
+  \tikzphysics@ob@a=\tikzphysics@ob@ux\pgf@x
+  \advance\tikzphysics@ob@a by\tikzphysics@ob@uy\pgf@y
+  \tikzphysics@ob@b=\tikzphysics@ob@ux\pgf@y
+  \advance\tikzphysics@ob@b by-\tikzphysics@ob@uy\pgf@x
+  \ifdim\tikzphysics@ob@a>\tikzphysics@ob@far
+    \tikzphysics@ob@far=\tikzphysics@ob@a
+    \let\tikzphysics@ob@farx\tikzphysics@ob@vx
+    \let\tikzphysics@ob@fary\tikzphysics@ob@vy
+  \fi}
+\def\tikzphysics@ob@edge{%
+  \edef\tikzphysics@ob@s{%
+    \ifdim\tikzphysics@ob@pb<0pt 0\else1\fi\ifdim\tikzphysics@ob@b<0pt 0\else1\fi}%
+  \ifnum\ifnum\tikzphysics@ob@s=1 1\else\ifnum\tikzphysics@ob@s=10 1\else0\fi\fi=1
+    \pgf@xa=\tikzphysics@ob@pb \advance\pgf@xa by-\tikzphysics@ob@b
+    \pgfmathdivide@{\pgf@sys@tonumber\tikzphysics@ob@pb}{\pgf@sys@tonumber\pgf@xa}%
+    \pgf@xa=\tikzphysics@ob@a \advance\pgf@xa by-\tikzphysics@ob@pa
+    \pgf@xa=\pgfmathresult\pgf@xa \advance\pgf@xa by\tikzphysics@ob@pa
+    \ifdim\pgf@xa>\tikzphysics@ob@best \tikzphysics@ob@best=\pgf@xa\fi
+  \fi}
+%% \tikzphysics@saveoutersep in \pgfdeclareshape saves the outer sep, and
+%% \tikzphysics@addoutersep at the end of the \anchorborder moves the point out
+%% by it, along the direction read by \tikzphysics@outlineborder.  A branch
+%% of the \anchorborder without \tikzphysics@outlineborder must begin with
+%% \tikzphysics@borderdirection, while \pgf@x and \pgf@y are the direction.
+\def\tikzphysics@saveoutersep{%
+  \savedmacro{\tikzphysics@ob@outerx}{%
+    \pgfmathsetlength{\@tempdima}{\pgfkeysvalueof{/pgf/outer xsep}}%
+    \edef\tikzphysics@ob@outerx{\the\@tempdima}}%
+  \savedmacro{\tikzphysics@ob@outery}{%
+    \pgfmathsetlength{\@tempdima}{\pgfkeysvalueof{/pgf/outer ysep}}%
+    \edef\tikzphysics@ob@outery{\the\@tempdima}}}
+\def\tikzphysics@addoutersep{%
+  \advance\pgf@x by\tikzphysics@ob@ux\dimexpr\tikzphysics@ob@outerx\relax
+  \advance\pgf@y by\tikzphysics@ob@uy\dimexpr\tikzphysics@ob@outery\relax}
+%% ---- Colour of decorations ----
+%% The strokes added in \beforebackgroundpath take the colour of the node's
+%% outline.  TikZ applies `draw=<colour>' to the background path only.  A
+%% bare colour (`red') or `color=red' leaves \tikz@strokecolor alone or
+%% empties it, so in that case the node's options are replayed in a box that
+%% is thrown away and the resulting pen colour is taken over.  The options
+%% take effect in the order given, as in any TikZ node.
+%% \tikzphysics@pen@name names the same colour for text.
+\def\tikzphysics@pen@use{%
+ \ifx\tikz@textcolor\pgfutil@empty
+  \ifx\tikz@strokecolor\pgfutil@empty
+   \let\tikzphysics@pen@name\tikzphysics@pen@black
+  \else
+   \let\tikzphysics@pen@name\tikz@strokecolor
+   \pgfsetcolor{\tikz@strokecolor}%
+  \fi
+ \else
+  \tikzphysics@pen@replay
+  \tikzphysics@pen@set
+ \fi}
+\def\tikzphysics@pen@black{black}
+\def\tikzphysics@pen@defaulthatch{\tikzphysics@pen@black}
+%% Black that nobody asked for is marked, so that hatching can follow the
+%% lines while `pattern color=black' stays black.  Both pattern libraries set
+%% the default anew when they are loaded, which may be after \begin{document}.
+\def\tikzphysics@pen@markdefault{%
+  \ifx\tikz@pattern@color\tikzphysics@pen@black
+    \let\tikz@pattern@color\tikzphysics@pen@defaulthatch
+  \fi}
+\AtBeginDocument{\tikzphysics@pen@markdefault}
+\pgfutil@ifundefined{AddToHook}{}{%
+  \AddToHook{file/tikzlibrarypatterns.meta.code.tex/after}{\tikzphysics@pen@markdefault}%
+  \AddToHook{file/tikzlibrarypatterns.code.tex/after}{\tikzphysics@pen@markdefault}}
+%% \pgfscope restores PGF's global line width and colours, and keeps the
+%% count of open groups right in SVG output.
+\def\tikzphysics@pen@replay{%
+ \begingroup
+  %% xxcolor's mixins are left to \tikzphysics@pen@set.
+  \let\applycolormixins\pgfutil@gobble
+  \setbox0=\hbox{\pgfscope\tikz@options
+   \global\let\tikzphysics@pen@color\pgf@strokecolor@global
+   \endpgfscope}%
+ \endgroup}
+%% Stroke and fill with the colour stored in \tikzphysics@pen@color.
+\def\tikzphysics@pen@set{%
+ \expandafter\let\csname\string\color@tikzphysics@pen@color\endcsname\tikzphysics@pen@color
+ \expandafter\tikzphysics@pen@check\tikzphysics@pen@color
+ \def\tikzphysics@pen@name{tikzphysics@pen@color}%
+ \pgfsetcolor{tikzphysics@pen@color}}
+%% \xcolor@{<class>}{<driver code>}{<model>}{<values>}.  In DVI mode PGF's own
+%% colours have a class, and their driver code is a PostScript name that is
+%% never defined.  Text needs real driver code.
+\def\tikzphysics@pen@check#1#2#3#4#5{%
+ \def\tikzphysics@pen@tmp{#2}%
+ \ifx\tikzphysics@pen@tmp\pgfutil@empty\else
+  \pgfutil@definecolor{tikzphysics@pen@color}{#4}{#5}%
+ \fi}
+%% `tikzphysics white backing' is fill=white that a bare colour does not
+%% repaint, so that signs, crosses and needles stay visible.  The marker it
+%% leaves in \tikz@mode is run when the path is about to be painted.  If the
+%% user gave no fill after it, white is set once more after all options.
+\tikzset{
+ tikzphysics white backing/.code={%
+  \pgfkeysalso{/tikz/fill=white}%
+  \tikz@addmode{\tikzphysics@pen@backing}},
+ tikzphysics white backing/.value forbidden,
+}
+\def\tikzphysics@pen@backing{%
+ \ifx\tikz@textcolor\pgfutil@empty\else
+  \expandafter\tikzphysics@pen@afterbacking\tikz@mode\@nil
+  \ifpgfutil@in@\else\tikz@addoption{\pgfsetfillcolor{white}}\fi
+ \fi}
+%% Is there a user's fill after the last marker?
+\def\tikzphysics@pen@afterbacking#1\tikzphysics@pen@backing#2\@nil{%
+ \pgfutil@in@{\tikzphysics@pen@backing}{#2}%
+ \ifpgfutil@in@
+  \def\tikzphysics@pen@next{\tikzphysics@pen@afterbacking#2\@nil}%
+ \else
+  \pgfutil@in@{\tikz@mode@filltrue}{#2}%
+  \let\tikzphysics@pen@next\relax
+ \fi
+ \tikzphysics@pen@next}
+%% \tikzphysics@pen@current names the stroke colour in force right now, for
+%% code inside a path picture or a pic: \tikzphysics@pen@name is `black' or
+%% the name of a copy.
+\def\tikzphysics@pen@current{%
+ \let\tikzphysics@pen@name\tikzphysics@pen@black
+ \ifx\pgf@strokecolor@global\pgfutil@undefined\else
+  \expandafter\ifx\csname\string\color@black\endcsname\pgf@strokecolor@global\else
+   \let\tikzphysics@pen@color\pgf@strokecolor@global
+   \tikzphysics@pen@take
+  \fi
+ \fi}
+%% Name the colour stored in \tikzphysics@pen@color.
+\def\tikzphysics@pen@take{%
+ \expandafter\let\csname\string\color@tikzphysics@pen@color\endcsname\tikzphysics@pen@color
+ \expandafter\tikzphysics@pen@check\tikzphysics@pen@color
+ \def\tikzphysics@pen@name{tikzphysics@pen@color}}
+%% ---- Patterns, bare colours and arrow tips in pics ----
+%% PGF fills an arrow tip with the current fill if that has the pen colour, and
+%% a pattern then hides the tip.  Every path style of a pic that has tips, such
+%% as the arrows of a flow, includes `tikzphysics solid tips'.  The tips get
+%% the pen colour; `fill', `color' and `open' of a tip still work.
+%% A bare colour, as in pattern=dots,red, replaces the pattern by a solid
+%% area.  `tikzphysics keep pattern' after the user's options, in the style of a
+%% pic or in its scope, sets the pattern once more unless the user's last word
+%% was a fill.  A node or path runs \tikzphysics@pen@keeppattern from \tikz@mode:
+%% \tikz@addmode{\tikzphysics@pen@keeppattern}.
+\tikzset{
+ tikzphysics solid tips/.code={\def\pgf@arrows@fill@color{pgfstrokecolor}},
+ tikzphysics solid tips/.value forbidden,
+ tikzphysics keep pattern/.code={\tikzphysics@pen@keeppattern},
+ tikzphysics keep pattern/.value forbidden,
+}
+\def\tikzphysics@pen@keeppattern{%
+ \ifx\tikz@textcolor\pgfutil@empty\else
+  \expandafter\pgfutil@in@\expandafter\pgfsetfillpattern\expandafter{\tikz@options}%
+  \ifpgfutil@in@
+   \expandafter\tikzphysics@pen@afterpattern\tikz@options\@nil
+   \expandafter\pgfutil@in@\expandafter\pgfsetfillcolor\expandafter{\tikzphysics@pen@tail}%
+   \ifpgfutil@in@\else
+    \expandafter\tikzphysics@pen@hatchagain\expandafter{\tikz@pattern}%
+   \fi
+  \fi
+ \fi}
+%% `tikzphysics hatching=<pattern>' fills the body with a pattern in the
+%% colour of the outline. The colour `tikzphysics@hatch' stands for `not
+%% chosen by the user' and is black until the marker in \tikz@mode is run.
+%% A bare colour given later would replace the pattern by a solid area, so the
+%% pattern is then set once more after all options, unless the user's last
+%% word was a fill.
+\pgfutil@colorlet{tikzphysics@hatch}{black}
+\tikzset{
+ tikzphysics hatching/.code={%
+  \pgfkeysalso{/tikz/pattern={#1}}%
+  \ifx\tikz@pattern@color\tikzphysics@pen@defaulthatch
+   \pgfkeysalso{/tikz/pattern color=tikzphysics@hatch}\fi
+  \tikz@addoption{\tikzphysics@pen@hatchoption}%
+  \tikz@addmode{\tikzphysics@pen@hatch}},
+ tikzphysics hatching/.value required,
+}
+\let\tikzphysics@pen@hatchoption\pgfutil@empty
+\def\tikzphysics@pen@hatch{%
+ \@tempswatrue
+ \ifx\tikz@textcolor\pgfutil@empty
+  \ifx\tikz@strokecolor\pgfutil@empty\@tempswafalse\fi
+  \ifx\tikz@strokecolor\tikzphysics@pen@black\@tempswafalse\fi
+ \fi
+ \if@tempswa
+  \expandafter\tikzphysics@pen@afterhatch\tikz@options\@nil
+  \expandafter\pgfutil@in@\expandafter\pgfsetfillpattern\expandafter{\tikzphysics@pen@tail}%
+  \ifpgfutil@in@
+   \expandafter\tikzphysics@pen@afterpattern\tikzphysics@pen@tail\@nil
+   \expandafter\pgfutil@in@\expandafter\pgfsetfillcolor\expandafter{\tikzphysics@pen@tail}%
+  \else
+   \expandafter\tikzphysics@pen@afterhatchmode\tikz@mode\@nil
+  \fi
+  \ifpgfutil@in@\else
+   %% As in \tikzphysics@pen@use, but without setting a colour.
+   \ifx\tikz@textcolor\pgfutil@empty
+    \let\tikzphysics@pen@name\tikz@strokecolor
+   \else
+    \tikzphysics@pen@replay
+    \tikzphysics@pen@take
+    %% The replay's \pgfscope has emptied the path.
+    \pgfsyssoftpath@setcurrentpath\tikz@actions@path
+    \tikz@restorepathsize
+   \fi
+   \pgfutil@colorlet{tikzphysics@hatch}{\tikzphysics@pen@name}%
+   \expandafter\tikzphysics@pen@hatchagain\expandafter{\tikz@pattern}%
+  \fi
+ \fi}
+\def\tikzphysics@pen@hatchagain#1{%
+ \tikz@addoption{\pgfsetfillpattern{#1}{\tikz@pattern@color}}}
+%% What follows the last default hatching, the last pattern, the last marker.
+\def\tikzphysics@pen@afterhatch#1\tikzphysics@pen@hatchoption#2\@nil{%
+ \pgfutil@in@{\tikzphysics@pen@hatchoption}{#2}%
+ \ifpgfutil@in@
+  \def\tikzphysics@pen@next{\tikzphysics@pen@afterhatch#2\@nil}%
+ \else
+  \def\tikzphysics@pen@tail{#2}\let\tikzphysics@pen@next\relax
+ \fi
+ \tikzphysics@pen@next}
+\def\tikzphysics@pen@afterpattern#1\pgfsetfillpattern#2\@nil{%
+ \pgfutil@in@{\pgfsetfillpattern}{#2}%
+ \ifpgfutil@in@
+  \def\tikzphysics@pen@next{\tikzphysics@pen@afterpattern#2\@nil}%
+ \else
+  \def\tikzphysics@pen@tail{#2}\let\tikzphysics@pen@next\relax
+ \fi
+ \tikzphysics@pen@next}
+\def\tikzphysics@pen@afterhatchmode#1\tikzphysics@pen@hatch#2\@nil{%
+ \pgfutil@in@{\tikzphysics@pen@hatch}{#2}%
+ \ifpgfutil@in@
+  \def\tikzphysics@pen@next{\tikzphysics@pen@afterhatchmode#2\@nil}%
+ \else
+  \pgfutil@in@{\tikz@mode@filltrue}{#2}%
+  \let\tikzphysics@pen@next\relax
+ \fi
+ \tikzphysics@pen@next}
+%% ---- Fill of open outlines ----
+%% An apparatus drawn with open wall lines has no inside that TikZ can fill.
+%%   \tikzphysics@regionfill{<closed path code, empty for no region>}
+%% before the wall lines inside \backgroundpath makes fill, pattern, shade and
+%% path picture paint that region; the lines after it are only stroked.  A
+%% preaction or postaction (a shadow is one) that fills is split the same way.
+\def\tikzphysics@regionfill#1{%
+ \tikzphysics@region@testfill
+ \let\tikzphysics@region@mainfilled\tikzphysics@region@filled
+ \def\tikzphysics@region@actfilled{0}%
+ \begingroup
+  \let\tikz@extra@preaction\tikzphysics@region@testaction
+  \let\tikz@extra@postaction\tikzphysics@region@testaction
+  \tikz@preactions
+  \tikz@postactions
+  \global\let\tikzphysics@region@filled\tikzphysics@region@actfilled
+ \endgroup
+ \let\tikzphysics@region@actfilled\tikzphysics@region@filled
+ \ifnum\tikzphysics@region@mainfilled\tikzphysics@region@actfilled>0
+  \def\tikzphysics@region@region{#1}%
+  \ifx\tikzphysics@region@region\@empty\else
+   \begingroup
+    \tikz@addmode{\tikz@mode@drawfalse\tikz@mode@clipfalse\tikz@mode@boundaryfalse}%
+    \tikzphysics@region@splitactions\tikzphysics@region@fillaction
+    \tikz@decoratepathfalse
+    #1%
+    \pgfutil@tempdima=\pgflinewidth
+    {\begingroup\tikz@finish}%
+    \global\pgflinewidth=\pgfutil@tempdima
+   \endgroup
+  \fi
+  \tikz@addmode{\tikzphysics@region@nofill}%
+ \fi
+ \ifnum\tikzphysics@region@actfilled>0
+  \tikzphysics@region@splitactions\tikzphysics@region@lineaction
+ \fi}
+\def\tikzphysics@region@nofill{\tikz@mode@fillfalse\tikz@mode@shadefalse
+ \let\tikz@path@picture\pgfutil@empty}
+%% \tikzphysics@region@filled becomes 1 if the current options paint a region.
+\def\tikzphysics@region@testfill{%
+ \begingroup
+  \tikzphysics@region@nofill
+  \tikz@mode
+  \gdef\tikzphysics@region@filled{1}%
+  \iftikz@mode@fill\else\iftikz@mode@shade\else
+   \ifx\tikz@path@picture\pgfutil@empty\gdef\tikzphysics@region@filled{0}\fi
+  \fi\fi
+ \endgroup}
+%% The same for the options of one extra action; \...@actfilled collects.
+\def\tikzphysics@region@testaction#1{%
+ \begingroup
+  \let\tikz@mode\pgfutil@empty
+  \let\tikz@options\pgfutil@empty
+  \tikzset{#1}%
+  \tikzphysics@region@testfill
+ \endgroup
+ \ifnum\tikzphysics@region@filled=1 \def\tikzphysics@region@actfilled{1}\fi}
+%% Send every extra action of this node through #1.  TikZ's own macros are back
+%% inside the action, so a node in a path picture keeps its actions.
+\def\tikzphysics@region@splitactions#1{%
+ \edef\tikz@preactions{\noexpand\tikzphysics@region@wrapactions\noexpand#1%
+  {\unexpanded\expandafter{\tikz@preactions}}}%
+ \edef\tikz@postactions{\noexpand\tikzphysics@region@wrapactions\noexpand#1%
+  {\unexpanded\expandafter{\tikz@postactions}}}}
+\def\tikzphysics@region@wrapactions#1#2{%
+ \begingroup
+  \let\tikzphysics@region@preaction\tikz@extra@preaction
+  \let\tikzphysics@region@postaction\tikz@extra@postaction
+  \def\tikz@extra@preaction{#1\tikzphysics@region@preaction}%
+  \def\tikz@extra@postaction{#1\tikzphysics@region@postaction}%
+  #2%
+ \endgroup}
+\def\tikzphysics@region@plainaction#1#2{%
+ \begingroup
+  \let\tikz@extra@preaction\tikzphysics@region@preaction
+  \let\tikz@extra@postaction\tikzphysics@region@postaction
+  #1{#2}%
+ \endgroup}
+%% Region pass: only actions that fill, without their lines.
+\def\tikzphysics@region@fillaction#1#2{%
+ \tikzphysics@region@testaction{#2}%
+ \ifnum\tikzphysics@region@filled=1
+  \tikzphysics@region@plainaction#1{#2,/utils/exec=\tikz@addmode{\tikz@mode@drawfalse}}%
+ \fi}
+%% Line pass: every action, without its fill.
+\def\tikzphysics@region@lineaction#1#2{%
+ \tikzphysics@region@plainaction#1{#2,/utils/exec=\tikz@addmode{\tikzphysics@region@nofill}}}
+%% ---- Defaults of an object ----
+%% An object style writes its defaults as
+%%   physics defaults=true,<key>=<value>,...,physics defaults=false
+%% For a key registered with \tikzphysics@guardkeys, a default only fills a
+%% gap: a value set earlier by the user (on the picture, a scope, \pic[...]
+%% or before the object name) stays. The mark is local to the TeX group.
+\newif\iftikzphysics@defaults
+\tikzset{physics defaults/.is if=tikzphysics@defaults}
+\def\tikzphysics@guardkeys#1{\pgfutil@for\tikzphysics@guard@key:=#1\do{%
+  \expandafter\tikzphysics@guardkey\expandafter{\tikzphysics@guard@key}}}
+\def\tikzphysics@guardkey#1{%
+  \pgfkeysgetvalue{/tikz/#1/.@cmd}\tikzphysics@guard@raw
+  \expandafter\let\csname tikzphysics@raw@#1\endcsname\tikzphysics@guard@raw
+  \pgfkeysdef{/tikz/#1}{\tikzphysics@guarded{#1}{##1}}}
+\def\tikzphysics@guarded#1#2{%
+  \iftikzphysics@defaults
+    \ifcsname tikzphysics@user@#1\endcsname\else\csname tikzphysics@raw@#1\endcsname#2\pgfeov\fi
+  \else
+    \tikzphysics@own@macro{pgfk@/tikz/#1}%
+    \tikzphysics@own@macro{tikzphysics@user@#1}%
+    \tikzphysics@own@rerun{#1}%
+    \expandafter\def\csname tikzphysics@user@#1\endcsname{#2}%
+    \csname tikzphysics@raw@#1\endcsname#2\pgfeov
+  \fi}
+%% \tikzphysics@markuser{<key>}: treat <key> as set by the user, because he set
+%% another one that replaces it.  Such a mark is \relax.
+\def\tikzphysics@markuser#1{%
+  \ifcsname tikzphysics@user@#1\endcsname\else
+    \tikzphysics@own@macro{tikzphysics@user@#1}%
+    \expandafter\let\csname tikzphysics@user@#1\endcsname\relax
+  \fi}
+%% ---- Pictures in the text of a node ----
+%% What a node sets for itself ends at its text: an object in a picture there
+%% sees the values of the enclosing picture and scopes, as if it stood beside
+%% the node.  A key that stores its value in the macro \<name> calls
+%%   \tikzphysics@own@macro{<name>}
+%% before it changes that macro (the value of the pgf key /tikz/<key> is the
+%% macro named pgfk@/tikz/<key>).  In the options of a node this keeps the old
+%% meaning and restores it at the start of the node text; elsewhere it does
+%% nothing.  Keys of \tikzphysics@guardkeys, \tikzphysics@value@sizekey and
+%% \tikzphysics@keys@storekey do this already.  For other keys a module says
+%%   \tikzphysics@own@state{<key>,...}{<name>,...}
+%% The keys may change the macros \tikzphysics@<name>, ...
+\def\tikzphysics@own@nodelevel{-1}
+\let\tikzphysics@own@list\pgfutil@empty
+\expandafter\def\expandafter\tikz@node@reset@hook\expandafter{%
+  \tikz@node@reset@hook
+  \edef\tikzphysics@own@nodelevel{\the\currentgrouplevel}%
+  \let\tikzphysics@own@list\pgfutil@empty}
+\def\tikzphysics@own@macro#1{%
+  \ifnum\currentgrouplevel=\tikzphysics@own@nodelevel\relax
+    \expandafter\ifx\csname tikzphysics@own@kept@#1\endcsname\tikzphysics@own@nodelevel\else
+      \expandafter\let\csname tikzphysics@own@kept@#1\endcsname\tikzphysics@own@nodelevel
+      \ifcsname#1\endcsname
+        \pgfutil@namelet{tikzphysics@own@old@#1}{#1}%
+        \tikzphysics@own@add{\tikzphysics@own@restore{#1}}%
+      \else
+        \tikzphysics@own@add{\tikzphysics@own@undefine{#1}}%
+      \fi
+    \fi
+  \fi}
+\def\tikzphysics@own@state#1#2{%
+  \let\tikzphysics@tmpa\@empty
+  \pgfutil@for\tikzphysics@tmp:={#2}\do{%
+    \edef\tikzphysics@tmpa{\unexpanded\expandafter{\tikzphysics@tmpa}%
+      \noexpand\tikzphysics@own@macro{tikzphysics@\tikzphysics@tmp}}}%
+  \pgfutil@for\tikzphysics@tmp:={#1}\do{%
+    \edef\tikzphysics@tmp{\noexpand\tikzset{\tikzphysics@tmp/.prefix code=%
+      {\unexpanded\expandafter{\tikzphysics@tmpa}}}}%
+    \tikzphysics@tmp}}
+\def\tikzphysics@own@add#1{%
+  \ifx\tikzphysics@own@list\pgfutil@empty
+    \expandafter\def\expandafter\tikz@atbegin@node\expandafter{%
+      \expandafter\tikzphysics@own@leave\tikz@atbegin@node}%
+  \fi
+  \expandafter\def\expandafter\tikzphysics@own@list\expandafter{\tikzphysics@own@list#1}}
+\def\tikzphysics@own@leave{%
+  \def\tikzphysics@own@nodelevel{-1}%
+  \tikzphysics@own@list
+  \let\tikzphysics@own@list\pgfutil@empty}
+\def\tikzphysics@own@restore#1{\pgfutil@namelet{#1}{tikzphysics@own@old@#1}}
+\def\tikzphysics@own@undefine#1{\expandafter\let\csname#1\endcsname\tikzphysics@own@undefined}
+%% The code of a guarded key may store its value anywhere, so a value from
+%% outside is set anew.  Without one the defaults of the object do that.
+\def\tikzphysics@own@rerun#1{%
+  \ifnum\currentgrouplevel=\tikzphysics@own@nodelevel\relax
+    \ifcsname tikzphysics@user@#1\endcsname
+      \expandafter\ifx\csname tikzphysics@own@kept@raw@#1\endcsname\tikzphysics@own@nodelevel\else
+        \expandafter\let\csname tikzphysics@own@kept@raw@#1\endcsname\tikzphysics@own@nodelevel
+        \tikzphysics@own@add{\tikzphysics@own@setagain{#1}}%
+      \fi
+    \fi
+  \fi}
+\def\tikzphysics@own@setagain#1{%
+  \expandafter\ifx\csname tikzphysics@user@#1\endcsname\relax\else
+    \edef\tikzphysics@tmp{\noexpand\tikzset{#1={\unexpanded
+      \expandafter\expandafter\expandafter{\csname tikzphysics@user@#1\endcsname}}}}%
+    \tikzphysics@tmp
+  \fi}
+%% Many objects keep a size in TikZ's own minimum width, height or size, which
+%% every node style sets anew. The user's value is therefore also stored under
+%% the name of its key, and the style asks for it:
+%%   \tikzphysics@value@sizekey{<native key>}{<value>}{<key>}   in the key
+%%   physics default size={<native key>}{<default>}{<key>,...}  in the style
+%% The first <key> with a stored value supplies the size.
+%% On a picture or scope the value is only stored: it is meant for one kind of
+%% object and must not widen the other nodes.
+\def\tikzphysics@value@sizekey#1#2#3{%
+  \tikzphysics@value@rawlength{\tikzphysics@length@tmpdim}{#2}%
+  \ifdim\tikzphysics@length@tmpdim>0pt\relax
+    \tikzphysics@own@macro{tikzphysics@size@#3}%
+    \expandafter\edef\csname tikzphysics@size@#3\endcsname{\the\tikzphysics@length@tmpdim}%
+    \ifnum\currentgrouplevel=\tikzphysics@keys@level\relax
+      \edef\tikzphysics@length@call{%
+        \noexpand\pgfkeysalso{#1=\the\tikzphysics@length@tmpdim}}%
+      \tikzphysics@length@call
+    \fi
+  \else
+    \PackageError{tikzphysics}{#3 must \tikzphysics@value@rule{be greater than zero}, not `#2'}{The key is ignored.}%
+  \fi}
+%% Forget the stored values, for an object that is part of another one.
+\def\tikzphysics@size@forget#1{\pgfutil@for\tikzphysics@size@key:={#1}\do{%
+  \edef\tikzphysics@tmp{\noexpand\tikzphysics@own@macro{tikzphysics@size@\tikzphysics@size@key}}%
+  \tikzphysics@tmp
+  \expandafter\let\csname tikzphysics@size@\tikzphysics@size@key\endcsname\relax}}
+\tikzset{physics default size/.code n args={3}{%
+  \def\tikzphysics@size@value{#2}%
+  \let\tikzphysics@size@found\@empty
+  \pgfutil@for\tikzphysics@size@key:={#3}\do{%
+    \ifx\tikzphysics@size@found\@empty
+      \expandafter\let\expandafter\tikzphysics@size@found
+        \csname tikzphysics@size@\tikzphysics@size@key\endcsname
+      \ifx\tikzphysics@size@found\relax\let\tikzphysics@size@found\@empty\fi
+    \fi}%
+  \ifx\tikzphysics@size@found\@empty\else
+    \let\tikzphysics@size@value\tikzphysics@size@found
+  \fi
+  \edef\tikzphysics@size@call{\noexpand\pgfkeysalso{#1=\tikzphysics@size@value}}%
+  \tikzphysics@size@call}}
+%% ---- Component geometry ----
+\def\tikzphysics@component@point#1#2{%
+ \tikzphysics@component@cm\pgf@x{#1}\tikzphysics@component@cm\pgf@y{#2}\ignorespaces}
+%% #1 := (#2)cm.  A plain decimal is assigned without the PGF parser.
+\def\tikzphysics@component@cm#1#2{%
+ \edef\tikzphysics@cm@expr{#2}%
+ \expandafter\tikzphysics@cm@sign\tikzphysics@cm@expr\@nil
+ \iftikzphysics@cm@number #1=\tikzphysics@cm@expr cm\relax
+ \else\pgfmathsetlength#1{(\tikzphysics@cm@expr)*1cm}\fi}
+\newif\iftikzphysics@cm@number
+\def\tikzphysics@cm@sign#1#2\@nil{%
+ \ifx-#1\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+ {\tikzphysics@cm@digits#2\@nil}{\tikzphysics@cm@digits#1#2\@nil}}
+\def\tikzphysics@cm@digits#1{%
+ \ifx\@nil#1\tikzphysics@cm@numbertrue\let\tikzphysics@cm@next\relax
+ \else\ifcsname tikzphysics@digit@\string#1\endcsname\let\tikzphysics@cm@next\tikzphysics@cm@digits
+ \else\tikzphysics@cm@numberfalse\let\tikzphysics@cm@next\tikzphysics@cm@flush\fi\fi
+ \tikzphysics@cm@next}
+\def\tikzphysics@cm@flush#1\@nil{}
+\@tfor\tikzphysics@cm@expr:=0123456789.\do{%
+ \expandafter\let\csname tikzphysics@digit@\tikzphysics@cm@expr\endcsname\@empty}
+\def\tikzphysics@component@move#1#2{\pgfpathmoveto{\tikzphysics@component@point{#1}{#2}}}
+\def\tikzphysics@component@line#1#2{\pgfpathlineto{\tikzphysics@component@point{#1}{#2}}}
+\def\tikzphysics@component@ellipse#1#2#3#4{%
+ \pgfpathellipse{\tikzphysics@component@point{#1}{#2}}%
+ {\tikzphysics@component@point{#3}{0}}{\tikzphysics@component@point{0}{#4}}}
+%% Box anchors shared by component shapes.  Use inside \pgfdeclareshape:
+%%   \tikzphysics@component@boxanchors{<state>}{<half width>}{<half height>}
+%% declares center, the eight compass anchors and text.  The half sizes are
+%% expressions in centimetres that may use the macros <state> restores.
+%% scripts/generate_reference.py expands this helper to the same anchor list.
+\def\tikzphysics@component@boxanchors#1#2#3{%
+ \anchor{center}{#1\tikzphysics@component@point{0}{0}}%
+ \anchor{north}{#1\tikzphysics@component@point{0}{#3}}%
+ \anchor{south}{#1\tikzphysics@component@point{0}{-(#3)}}%
+ \anchor{east}{#1\tikzphysics@component@point{#2}{0}}%
+ \anchor{west}{#1\tikzphysics@component@point{-(#2)}{0}}%
+ \anchor{north east}{#1\tikzphysics@component@point{#2}{#3}}%
+ \anchor{north west}{#1\tikzphysics@component@point{-(#2)}{#3}}%
+ \anchor{south east}{#1\tikzphysics@component@point{#2}{-(#3)}}%
+ \anchor{south west}{#1\tikzphysics@component@point{-(#2)}{-(#3)}}%
+ \anchor{text}{\pgf@x=-.5\wd\pgfnodeparttextbox\pgf@y=-.5\ht\pgfnodeparttextbox
+  \advance\pgf@y by.5\dp\pgfnodeparttextbox}%
+}
+%% \tikzphysics@component@sidefamilies{<state>}{<width>}{<height>} inside
+%% \pgfdeclareshape declares the percentage families bottom, right, top and left
+%% of a centred box, each running anticlockwise.  Sizes as above.
+\def\tikzphysics@component@sidefamilies#1#2#3{%
+ \tikzphysics@declarepercentanchors{bottom}{#1}{(-#2/2+\tikzphysics@percent*#2)*1cm}{(-#3/2)*1cm}%
+ \tikzphysics@declarepercentanchors{right}{#1}{(#2/2)*1cm}{(-#3/2+\tikzphysics@percent*#3)*1cm}%
+ \tikzphysics@declarepercentanchors{top}{#1}{(#2/2-\tikzphysics@percent*#2)*1cm}{(#3/2)*1cm}%
+ \tikzphysics@declarepercentanchors{left}{#1}{(-#2/2)*1cm}{(#3/2-\tikzphysics@percent*#3)*1cm}%
+}
+%% Rectangular border of half size <half width> x <half height> (cm).
+%%   \tikzphysics@component@rectborder{<state>}{<half width>}{<half height>}
+\def\tikzphysics@component@rectborder#1#2#3{%
+ \anchorborder{\edef\cpx{\the\pgf@x}\edef\cpy{\the\pgf@y}#1%
+  \pgfpointborderrectangle{\pgfpoint{\cpx}{\cpy}}%
+   {\tikzphysics@component@point{#2}{#3}}}%
+}
+%% END NATIVE COMPONENT EXTENSIONS
+\makeatother
+\usetikzlibrary{tikzphysics.keys}
+\usetikzlibrary{tikzphysics.catalog}
+\endinput

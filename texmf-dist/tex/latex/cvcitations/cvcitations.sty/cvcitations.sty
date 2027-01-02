@@ -1,0 +1,289 @@
+%%
+%% cvcitations.sty -- citation count and h-index in a CV, by ORCID iD
+%%
+%% Copyright (C) 2026 Frontier (O-mega Enterprise, Inc.), hello@frontierresearch.co
+%%
+%% This work may be distributed and/or modified under the conditions of the
+%% LaTeX Project Public License, either version 1.3c of this license or (at
+%% your option) any later version. The latest version of this license is in
+%%   https://www.latex-project.org/lppl.txt
+%% This work has the LPPL maintenance status `maintained'.
+%% The Current Maintainer of this work is Frontier (hello@frontierresearch.co).
+%%
+%% https://github.com/founden-bot/cvcitations
+%%
+\NeedsTeXFormat{LaTeX2e}[2020/10/01]
+\ProvidesPackage{cvcitations}[2026/12/29 v1.3
+  Citation count and h-index in a CV, by ORCID iD]
+\RequirePackage{l3keys2e}
+
+\ExplSyntaxOn
+
+\tl_new:N  \l__cvcit_orcid_tl
+\tl_new:N  \l__cvcit_list_tl
+\tl_new:N  \l__cvcit_file_tl
+\tl_new:N  \l__cvcit_fetch_tl
+\int_new:N \l__cvcit_maxage_int
+\tl_new:N  \l__cvcit_id_tl
+\tl_new:N  \l__cvcit_url_tl
+\seq_new:N \l__cvcit_match_seq
+\bool_new:N \l__cvcit_stale_bool
+
+\keys_define:nn { cvcitations }
+  {
+    % whose record: an ORCID iD, or the address it has at orcid.org
+    orcid  .tl_set:N   = \l__cvcit_orcid_tl ,
+    % which papers: those on the ORCID record, or all that OpenAlex lists
+    list   .choices:nn = { orcid , all }
+      { \tl_set_eq:NN \l__cvcit_list_tl \l_keys_choice_tl } ,
+    % the file the figures are kept in
+    file   .tl_set:N   = \l__cvcit_file_tl ,
+    % auto: fetch when shell escape is on and the file is old or missing
+    fetch  .choices:nn = { auto , always , never }
+      { \tl_set_eq:NN \l__cvcit_fetch_tl \l_keys_choice_tl } ,
+    fetch  .initial:n  = auto ,
+    % how many days a file is good for
+    maxage .int_set:N  = \l__cvcit_maxage_int ,
+    maxage .initial:n  = 7 ,
+  }
+\ProcessKeysOptions { cvcitations }
+
+\msg_new:nnnn { cvcitations } { no-id }
+  { No~ORCID~iD~given. }
+  { Load~the~package~as~\token_to_str:N \usepackage [orcid=0000-0002-1825-0097] {cvcitations}. }
+\msg_new:nnnn { cvcitations } { bad-id }
+  { '#1'~is~not~an~ORCID~iD. }
+  { An~iD~is~four~groups~of~four~digits,~the~last~of~which~may~be~an~X. }
+\msg_new:nnn { cvcitations } { no-file }
+  {
+    The~figures~are~not~here~yet,~so~'??'~stands~in~their~place.\\
+    Either~compile~with~-shell-escape,~or~save~\\ \l__cvcit_url_tl \\
+    as~#1~beside~this~document.~On~Overleaf:~New~File,~From~External~URL.\\
+    An~iD~that~was~never~asked~for~before~is~counted~in~a~minute~or~two.
+  }
+\msg_new:nnn { cvcitations } { no-figures }
+  {
+    There~are~no~figures~in~#1,~so~'??'~stands~in~their~place.\\
+    Since~version~1.3~the~package~reads~the~plain~text~file~\\ \l__cvcit_url_tl
+  }
+\msg_new:nnn { cvcitations } { fetched }
+  { Fetched~#1~from~\l__cvcit_url_tl }
+
+% Days since some fixed day, so that two dates can be subtracted.
+\cs_new:Npn \__cvcit_day:nnn #1#2#3
+  {
+    \__cvcit_day_aux:eee
+      { \int_eval:n { #1 - \int_div_truncate:nn { 14 - #2 } { 12 } } }
+      { \int_eval:n { #2 + 12 * \int_div_truncate:nn { 14 - #2 } { 12 } - 3 } }
+      {#3}
+  }
+\cs_new:Npn \__cvcit_day_aux:nnn #1#2#3
+  {
+    \int_eval:n
+      {
+        #3 + \int_div_truncate:nn { 153 * #2 + 2 } { 5 } + 365 * #1
+        + \int_div_truncate:nn {#1} { 4 }
+        - \int_div_truncate:nn {#1} { 100 }
+        + \int_div_truncate:nn {#1} { 400 }
+      }
+  }
+\cs_generate_variant:Nn \__cvcit_day_aux:nnn { eee }
+\cs_generate_variant:Nn \str_range:nnn { V }
+\cs_generate_variant:Nn \sys_shell_now:n { e }
+
+% Whether the file is missing, or older than maxage days.
+\cs_new_protected:Npn \__cvcit_age:n #1
+  {
+    \bool_set_true:N \l__cvcit_stale_bool
+    \file_if_exist:nT {#1}
+      {
+        \tl_set:Ne \l_tmpa_tl { \file_timestamp:n {#1} }
+        \tl_if_blank:VF \l_tmpa_tl
+          {
+            \int_compare:nNnT
+              {
+                \__cvcit_day:nnn { \c_sys_year_int } { \c_sys_month_int } { \c_sys_day_int }
+                - % the engine gives a file's date as D:20261225193355+01'00'
+                \__cvcit_day:nnn
+                  { \str_range:Vnn \l_tmpa_tl { 3 } { 6 } }
+                  { \str_range:Vnn \l_tmpa_tl { 7 } { 8 } }
+                  { \str_range:Vnn \l_tmpa_tl { 9 } { 10 } }
+              } < { \l__cvcit_maxage_int }
+              { \bool_set_false:N \l__cvcit_stale_bool }
+          }
+      }
+  }
+\prg_generate_conditional_variant:Nnn \tl_if_blank:n { V } { F }
+
+% curl is part of macOS, Linux and Windows 10 and later. With -f it writes no
+% file when the answer is an error, so the last good figures stay.
+\cs_new_protected:Npn \__cvcit_fetch:n #1
+  {
+    \sys_shell_now:e
+      { curl~-fsSL~--proto~\c__cvcit_quote_str =https \c__cvcit_quote_str \c_space_tl
+        --max-filesize~10000~-m~20~-A~cvcitations~-o~\c__cvcit_quote_str #1 \c__cvcit_quote_str \c_space_tl
+        \c__cvcit_quote_str \l__cvcit_url_tl \c__cvcit_quote_str }
+    \msg_info:nnn { cvcitations } { fetched } {#1}
+  }
+\str_const:Nn \c__cvcit_quote_str { " }
+\cs_generate_variant:Nn \__cvcit_age:n { V }
+\cs_generate_variant:Nn \__cvcit_fetch:n { V }
+
+% The file is read as text, line by line, and never as TeX: a line counts only
+% when it is "name = value" with one of the names below and a value made of
+% digits, or a date. Whatever else a file holds is skipped, and none of it can
+% become a command.
+\ior_new:N  \g__cvcit_ior
+\prop_new:N \l__cvcit_figures_prop
+\seq_new:N  \l__cvcit_line_seq
+\regex_const:Nn \c__cvcit_line_regex
+  {
+    \A ( citations | hindex | i10index | papers | independent | countries
+       | top10 | fwci | year | yearcitations | date ) \ * = \ *
+    ( \d{1,3}(?:,\d{3})*(?:\.\d{1,4})? | \d{4} | \d{1,2}\ [A-Z][a-z]{2}\ \d{4} | n/a )
+    \s* \Z
+  }
+\cs_new_protected:Npn \__cvcit_read:n #1
+  {
+    \prop_clear:N \l__cvcit_figures_prop
+    \ior_open:Nn \g__cvcit_ior {#1}
+    \ior_str_map_inline:Nn \g__cvcit_ior { \__cvcit_line:n {##1} }
+    \ior_close:N \g__cvcit_ior
+  }
+\cs_new_protected:Npn \__cvcit_line:n #1
+  {
+    \regex_extract_once:NnNT \c__cvcit_line_regex {#1} \l__cvcit_line_seq
+      {
+        \prop_put:Nee \l__cvcit_figures_prop
+          { \seq_item:Nn \l__cvcit_line_seq { 2 } } { \seq_item:Nn \l__cvcit_line_seq { 3 } }
+      }
+  }
+\cs_generate_variant:Nn \__cvcit_read:n { V }
+
+% Every command exists, whether or not the figures are there, and degrades cleanly in PDF bookmarks.
+\cs_new:Npn \__cvcit_unknown:
+  {
+    \ifdefined\texorpdfstring
+      \texorpdfstring { \textbf { ?? } } { ?? }
+    \else
+      \textbf { ?? }
+    \fi
+  }
+\clist_map_inline:nn
+  {
+    cvcitations , cvhindex , cvitenindex , cvpapers , cvindependentcitations ,
+    cvcitingcountries , cvcitationyear , cvcitationsinyear , cvcitationsdate ,
+    cvtoppapers , cvfwci , cvcitationline , cvgrantline
+  }
+  { \exp_args:Nc \providecommand {#1} { \__cvcit_unknown: } }
+
+% The commands, from the figures read. All of them hold plain characters.
+\cs_new_protected:Npn \__cvcit_command:nn #1#2
+  {
+    \prop_get:NnNF \l__cvcit_figures_prop {#2} \l_tmpa_tl { \tl_set:Nn \l_tmpa_tl { n/a } }
+    \tl_set_eq:cN {#1} \l_tmpa_tl
+  }
+% One part of a ready-made line: {name}{before}{after when it is 1}{after}.
+% A figure that is missing or zero is left out.
+\seq_new:N \l__cvcit_parts_seq
+\cs_new_protected:Npn \__cvcit_part:nnnn #1#2#3#4
+  {
+    \prop_get:NnNT \l__cvcit_figures_prop {#1} \l_tmpa_tl
+      {
+        \str_case:VnF \l_tmpa_tl
+          {
+            { n/a } { }
+            { 0 }   { }
+            { 1 }   { \seq_put_right:Nn \l__cvcit_parts_seq { #2 1 #3 } }
+          }
+          { \seq_put_right:Ne \l__cvcit_parts_seq { \exp_not:n {#2} \l_tmpa_tl \exp_not:n {#4} } }
+      }
+  }
+\cs_new_protected:Npn \__cvcit_line:nn #1#2
+  {
+    \seq_clear:N \l__cvcit_parts_seq
+    #2
+    \seq_if_empty:NTF \l__cvcit_parts_seq
+      { \tl_set:cn {#1} { n/a } }
+      {
+        \tl_set:ce {#1}
+          {
+            \seq_use:Nn \l__cvcit_parts_seq { ,~ } \c_space_tl
+            ( OpenAlex ,~ \prop_item:Nn \l__cvcit_figures_prop { date } )
+          }
+      }
+  }
+\cs_new_protected:Npn \__cvcit_define:
+  {
+    \__cvcit_command:nn { cvcitations }            { citations }
+    \__cvcit_command:nn { cvhindex }               { hindex }
+    \__cvcit_command:nn { cvitenindex }            { i10index }
+    \__cvcit_command:nn { cvpapers }               { papers }
+    \__cvcit_command:nn { cvindependentcitations } { independent }
+    \__cvcit_command:nn { cvcitingcountries }      { countries }
+    \__cvcit_command:nn { cvtoppapers }            { top10 }
+    \__cvcit_command:nn { cvfwci }                 { fwci }
+    \__cvcit_command:nn { cvcitationyear }         { year }
+    \__cvcit_command:nn { cvcitationsinyear }      { yearcitations }
+    \__cvcit_command:nn { cvcitationsdate }        { date }
+    \__cvcit_line:nn { cvcitationline }
+      {
+        \__cvcit_part:nnnn { citations } { } { ~citation } { ~citations }
+        \__cvcit_part:nnnn { hindex } { h-index~ } { } { }
+      }
+    \__cvcit_line:nn { cvgrantline }
+      {
+        \__cvcit_part:nnnn { citations } { } { ~citation } { ~citations }
+        \__cvcit_part:nnnn { independent } { }
+          { ~citing~paper~by~independent~authors } { ~citing~papers~by~independent~authors }
+        \__cvcit_part:nnnn { countries } { } { ~citing~country } { ~citing~countries }
+        \__cvcit_part:nnnn { hindex } { h-index~ } { } { }
+      }
+  }
+
+\tl_if_empty:NTF \l__cvcit_orcid_tl
+  { \msg_error:nn { cvcitations } { no-id } }
+  {
+    % Only what matches goes into an address or a command line.
+    \regex_extract_once:nVNTF
+      { (?:\d{4}-){3}\d{3}[\dX] | A\d{6,12}(?:\+A\d{6,12})* }
+      \l__cvcit_orcid_tl \l__cvcit_match_seq
+      { \seq_get_left:NN \l__cvcit_match_seq \l__cvcit_id_tl }
+      { \msg_error:nnV { cvcitations } { bad-id } \l__cvcit_orcid_tl }
+  }
+
+\tl_if_empty:NF \l__cvcit_id_tl
+  {
+    \tl_set:Ne \l__cvcit_url_tl
+      {
+        https://frontierresearch.co/api/figure/ \l__cvcit_id_tl .txt
+        \tl_if_empty:NF \l__cvcit_list_tl { ?list= \l__cvcit_list_tl }
+      }
+    \tl_if_empty:NT \l__cvcit_file_tl
+      {
+        \tl_set:Ne \l__cvcit_file_tl
+          { cvcitations- \l__cvcit_id_tl \tl_if_empty:NF \l__cvcit_list_tl { - \l__cvcit_list_tl } .txt }
+      }
+    \sys_if_shell_unrestricted:T
+      {
+        \str_case:Vn \l__cvcit_fetch_tl
+          {
+            { always } { \__cvcit_fetch:V \l__cvcit_file_tl }
+            { auto }
+              {
+                \__cvcit_age:V \l__cvcit_file_tl
+                \bool_if:NT \l__cvcit_stale_bool { \__cvcit_fetch:V \l__cvcit_file_tl }
+              }
+          }
+      }
+    \file_if_exist:VTF \l__cvcit_file_tl
+      {
+        \__cvcit_read:V \l__cvcit_file_tl
+        \prop_if_empty:NTF \l__cvcit_figures_prop
+          { \msg_warning:nnV { cvcitations } { no-figures } \l__cvcit_file_tl }
+          { \__cvcit_define: }
+      }
+      { \msg_warning:nnV { cvcitations } { no-file } \l__cvcit_file_tl }
+  }
+\ExplSyntaxOff
+\endinput

@@ -1,0 +1,1071 @@
+%%
+%% This is file `osgdoc.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osgdoc.dtx  (with options: `pkg')
+%% 
+%% ========================================================================
+%%  osgdoc tools - support for documentation
+%% 
+%%  (C) 2022-2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+\NeedsTeXFormat{LaTeX2e}[2022/06/01]
+\ProvidesExplPackage
+{osgdoc}
+{2026-12-21}
+{v0.6.0}
+{small tools for documentation}
+\newif\ifosgdoc@readprov
+\DeclareOption{readprov}{\osgdoc@readprovtrue}
+\ProcessOptions\relax
+\ifosgdoc@readprov
+  \RequirePackage{readprov}
+\fi
+\RequirePackage{tcolorbox}
+\newtcolorbox{warnbox}[1]{
+  colback=red!5!white,
+  colframe=red!75!black,fonttitle=\bfseries,
+  title={#1}
+}
+\newtcolorbox{infobox}[1]{
+  colback=cnltxformalblue!5!white,
+  colframe=cnltxformalblue,fonttitle=\bfseries,
+  title={#1}
+}
+\newbool{osgdocimpl}
+\booltrue{osgdocimpl}
+\NewDocumentCommand{\OnlyDescription}{}{
+  \boolfalse{osgdocimpl}
+}
+\NewDocumentCommand{\MaybeStop}{+m}{
+  \ifbool{osgdocimpl}{
+    \def\osgterminate{\relax}
+  }{
+    #1
+    \def\osgterminate{\end{document}\endinput}
+  }
+\osgterminate
+}
+\@ifclassloaded{osgdoc}{}{
+  \RequirePackage[example,names]{cnltx}
+}
+\mdfdefinestyle{cnltxmdframed}{
+  backgroundcolor = cnltxbg ,
+  linecolor = cnltx ,
+  roundcorner = 5pt
+}
+\newcommand\osgdoc@example@pre{%
+ \begin{mdframed}[
+    backgroundcolor=white,
+    hidealllines=true,
+    innerleftmargin=0pt,
+    innerrightmargin=0pt,
+    innertopmargin=0pt,
+    innerbottommargin=0pt
+  ]
+}
+\newcommand\osgdoc@example@after{%
+  \end{mdframed}
+}
+\AddToHook{env/example/begin}{
+  \setcnltx{
+    pre-output   = \osgdoc@example@pre,
+    after-output = \osgdoc@example@after,
+  }%
+}
+\setcnltx{
+  color-scheme=blue
+}
+\renewcommand{\packageformat}{\color{cnltxformalblue}\sffamily}
+\renewcommand{\classformat}{\color{cnltxformalblue}\sffamily}
+\renewcommand{\bundleformat}{\color{cnltxformalblue}\sffamily}
+
+\newcommand*{\filefomat}{\color{cnltxformalblue}\ttfamily}
+\newcommand{\File}[1]{{\filefomat#1}}
+\ExplSyntaxOn
+\let \ifLuaTF=\sys_if_engine_luatex:TF
+\ExplSyntaxOff
+\def\odnext{\relax}
+\ifLuaTF{
+  \RequirePackage{luacode}
+}{
+  \NewDocumentCommand{\AutoDocInput}{O{tex} m m}{
+    \textcolor{red}{For use \string\AutoDocInput, you have to translate this document with Lua\LaTeX.}
+  }
+  \ifosgdoc@readprov\else
+    \NewDocumentCommand{\UseVersionOf}{m}{
+      \textcolor{red}{For use \string\UseVersionOf, you have to translate this document with Lua\LaTeX.}
+    }
+    \NewDocumentCommand{\UseDateOf}{m}{
+      \textcolor{red}{For use \string\UseDateOf, you have to translate this document with Lua\LaTeX.}
+    }
+  \fi
+  \let\odnext\endinput
+}
+\odnext
+
+\RequirePackage{fvextra}
+\fvset{formatcom=\color{blue},numbers=left, breaklines, breakafter=~\{\ }
+\begin{luacode*}
+  function texassert(v, msg)
+    if v then
+      return v
+    end
+    tex.error("Error", {msg or "assertion failed"})
+  end
+\end{luacode*}
+\NewDocumentCommand{\AutoDocInput}{O{tex} m m}{
+  \directlua{
+    autodoc.autodoc_process(
+      \luastring{#2},
+      \luastring{#3},
+      \luastring{#1}
+    )
+  }
+}
+
+\begin{luacode*}
+autodoc = autodoc or {}
+
+local verbtempfiles = {}
+-- TODO: mode auto?
+local function get_syntax(mode)
+  mode = mode or "tex"
+  local fields = {}
+
+  for field in (mode .. "/"):gmatch("(.-)/") do
+    fields[#fields + 1] = field
+  end
+
+  local function invalid(message)
+    tex.error(
+      "AutoDocInput: invalid syntax mode `" .. tostring(mode) .. "'",
+      {
+        message,
+        "Expected: guard/comment/format",
+        "Guard and comment syntax: tex or lua",
+        "Text format: tex or ascii",
+      }
+    )
+
+    return {
+      guard_prefix = "%%",
+      comment_kind = "tex",
+      documentation_format = "tex",
+    }
+  end
+
+  if #fields > 3 then
+    return invalid("A syntax mode has at most three fields.")
+  end
+
+  local guard_kind = fields[1]
+  if guard_kind == nil or guard_kind == "" then
+    guard_kind = "tex"
+  end
+
+  local comment_kind = fields[2]
+  if comment_kind == nil or comment_kind == "" then
+    comment_kind = guard_kind
+  end
+
+  local documentation_format = fields[3]
+  if documentation_format == nil or documentation_format == "" then
+    documentation_format = "tex"
+  end
+
+  if guard_kind ~= "tex" and guard_kind ~= "lua" then
+    return invalid("Unknown guard syntax `" .. guard_kind .. "'.")
+  end
+
+  if comment_kind ~= "tex" and comment_kind ~= "lua" then
+    return invalid("Unknown comment syntax `" .. comment_kind .. "'.")
+  end
+
+  if documentation_format ~= "tex" and documentation_format ~= "ascii" then
+    return invalid(
+      "Unknown documentation text format `" .. documentation_format .. "'."
+    )
+  end
+
+  return {
+    guard_prefix = guard_kind == "tex" and "%%" or "%-%-",
+    comment_kind = comment_kind,
+    documentation_format = documentation_format,
+  }
+end
+
+local function quote_pattern(text)
+  return (text:gsub("(%W)", "%%%1"))
+end
+
+local function guard_contains_symbol(expression, symbol)
+  if not expression then
+    return false
+  end
+
+  local atomchars = "%w_%-"
+  local quoted_symbol = quote_pattern(symbol)
+
+  local pattern =
+    "%f[" .. atomchars .. "]"
+    .. quoted_symbol
+    .. "%f[^" .. atomchars .. "]"
+
+  return expression:find(pattern) ~= nil
+end
+
+local function guard_expression(line, syntax, guard_kind)
+  local operator
+
+  if guard_kind == "open" then
+    operator = "%*"
+  elseif guard_kind == "close" then
+    operator = "/"
+  else
+    error("Unknown guard kind: " .. tostring(guard_kind))
+  end
+
+  return line:match(
+    "^%s*"
+    .. syntax.guard_prefix
+    .. "%s*<%s*"
+    .. operator
+    .. "%s*(.-)%s*>%s*$"
+  )
+end
+
+local function is_opening_guard(line, syntax, symbol)
+  local expression = guard_expression(line, syntax, "open")
+  return guard_contains_symbol(expression, symbol)
+end
+
+local function is_closing_guard(line, syntax, symbol)
+  local expression = guard_expression(line, syntax, "close")
+  return guard_contains_symbol(expression, symbol)
+end
+
+local function tex_comment_text(line)
+  -- A guard is not a documentation comment.
+  if line:match("^%s*%%%s*<") then
+    return nil
+  end
+
+  local markers, text = line:match("^%s*(%%+)%s?(.*)$")
+
+  if markers == "%" then
+    return text
+  end
+
+  return nil
+end
+
+autodoc.tex_comment_text = tex_comment_text
+
+local function lua_line_comment_text(line)
+  -- Again: a Lua guard is not a documentation comment.
+  if line:match("^%s*%-%-%s*<") then
+    return nil
+  end
+
+  if line:match("^%s*%-%-%[(=*)%[") then
+    return nil
+  end
+
+  if line:match("^%s*%-%-%[%s*$") then
+    return nil
+  end
+
+  return line:match("^%s*%-%-+%s?(.*)$")
+end
+
+local function comment_text(line, syntax)
+  if syntax.comment_kind == "tex" then
+    return tex_comment_text(line)
+  end
+
+  return lua_line_comment_text(line)
+end
+
+
+local function lua_long_comment_start(line)
+  local equals, rest =
+    line:match("^%s*%-%-%[(=*)%[%s?(.*)$")
+
+  if equals ~= nil then
+    return {
+      pseudo = false,
+      equals = equals,
+      text = rest,
+    }
+  end
+
+  local rest_pseudo =
+    line:match("^%s*%-%-%[%s?(.*)$")
+
+  if rest_pseudo ~= nil then
+    return {
+      pseudo = true,
+      equals = "",
+      text = rest_pseudo,
+    }
+  end
+
+  return nil
+end
+
+local function lua_long_comment_line(line, long_comment)
+  if long_comment.pseudo then
+    local text = line:match("^(.-)%s*%-%-%]%s*$")
+
+    if text ~= nil then
+      return text, true
+    end
+
+    return line, false
+  end
+
+  local delimiter =
+    "%]"
+    .. quote_pattern(long_comment.equals)
+    .. "%]"
+
+  local text =
+    line:match("^(.-)%s*" .. delimiter .. "%s*$")
+
+  if text ~= nil then
+    return text, true
+  end
+
+  return line, false
+end
+
+local function is_escaped(text, position)
+  local backslashes = 0
+  local index = position - 1
+
+  while index >= 1 and text:sub(index, index) == "\\" do
+    backslashes = backslashes + 1
+    index = index - 1
+  end
+
+  return backslashes % 2 == 1
+end
+
+local function skip_spaces(text, position)
+  while position <= #text and text:sub(position, position):match("%s") do
+    position = position + 1
+  end
+
+  return position
+end
+
+local function skip_balanced(text, position, opening, closing)
+  local depth = 0
+
+  for index = position, #text do
+    local character = text:sub(index, index)
+
+    if not is_escaped(text, index) then
+      if character == opening then
+        depth = depth + 1
+      elseif character == closing then
+        depth = depth - 1
+
+        if depth == 0 then
+          return index + 1
+        end
+      end
+    end
+  end
+
+  return nil
+end
+
+local function escape_cs_underscores(text)
+  local result = {}
+  local cursor = 1
+  local search = 1
+
+  while search <= #text do
+    local command_start, after_name = text:find("\\cs", search, true)
+
+    if command_start == nil then
+      break
+    end
+
+    local following = text:sub(after_name + 1, after_name + 1)
+
+    if is_escaped(text, command_start)
+      or following:match("[%a@]")
+    then
+      search = after_name + 1
+    else
+      local position = skip_spaces(text, after_name + 1)
+
+      if text:sub(position, position) == "*" then
+        position = skip_spaces(text, position + 1)
+      end
+
+      if text:sub(position, position) == "[" then
+        position = skip_balanced(text, position, "[", "]")
+
+        if position == nil then
+          break
+        end
+
+        position = skip_spaces(text, position)
+      end
+
+      if text:sub(position, position) ~= "{" then
+        search = after_name + 1
+      else
+        local argument_end = skip_balanced(text, position, "{", "}")
+
+        if argument_end == nil then
+          break
+        end
+
+        result[#result + 1] = text:sub(cursor, position)
+
+        for index = position + 1, argument_end - 2 do
+          local character = text:sub(index, index)
+
+          if character == "_" and not is_escaped(text, index) then
+            result[#result + 1] = "\\"
+          end
+
+          result[#result + 1] = character
+        end
+
+        result[#result + 1] = "}"
+        cursor = argument_end
+        search = argument_end
+      end
+    end
+  end
+
+  result[#result + 1] = text:sub(cursor)
+  return table.concat(result)
+end
+
+local function ascii_escape_text(text)
+  local replacements = {
+    ["#"] = "\\#",
+    ["$"] = "\\$",
+    ["%"] = "\\%",
+    ["&"] = "\\&",
+    ["{"] = "\\{",
+    ["}"] = "\\}",
+    ["~"] = "\\textasciitilde{}",
+    ["^"] = "\\textasciicircum{}",
+    ["_"] = "\\_",
+  }
+
+  return (text:gsub("[#%$%%&{}~^_]", replacements))
+end
+
+local function ascii_escape_code(text)
+  local replacements = {
+    ["\\"] = "\\textbackslash{}",
+    ["#"] = "\\#",
+    ["$"] = "\\$",
+    ["%"] = "\\%",
+    ["&"] = "\\&",
+    ["{"] = "\\{",
+    ["}"] = "\\}",
+    ["~"] = "\\textasciitilde{}",
+    ["^"] = "\\textasciicircum{}",
+    ["_"] = "\\_",
+  }
+
+  return (text:gsub("[\\#%$%%&{}~^_]", replacements))
+end
+
+local function ascii_delimiter_can_open(text, position, marker)
+  if marker == "`" then
+    return true
+  end
+
+  local before = text:sub(position - 1, position - 1)
+  local after = text:sub(position + 1, position + 1)
+  return not before:match("[%w_]") and not after:match("%s")
+end
+
+local function ascii_delimiter_can_close(text, position, marker)
+  if marker == "`" then
+    return true
+  end
+
+  local before = text:sub(position - 1, position - 1)
+  local after = text:sub(position + 1, position + 1)
+  return not before:match("%s") and not after:match("[%w_]")
+end
+
+local function ascii_find_closing(text, marker, start)
+  local position = start
+
+  while true do
+    position = text:find(marker, position, true)
+
+    if position == nil then
+      return nil
+    end
+
+    if not is_escaped(text, position)
+      and ascii_delimiter_can_close(text, position, marker)
+    then
+      return position
+    end
+
+    position = position + 1
+  end
+end
+
+local function ascii_inline_to_tex(text)
+  local result = {}
+  local plain = {}
+  local position = 1
+
+  local function flush_plain()
+    if #plain > 0 then
+      result[#result + 1] = ascii_escape_text(table.concat(plain))
+      plain = {}
+    end
+  end
+
+  while position <= #text do
+    local character = text:sub(position, position)
+
+    if character == "\\" then
+      local following = text:sub(position + 1, position + 1)
+      local name = text:sub(position + 1):match("^([%a@_:][%w@_:]*)")
+
+      if name ~= nil then
+        flush_plain()
+        result[#result + 1] = "\\cs{" .. name .. "}"
+        position = position + #name + 1
+      elseif following == "`" or following == "*" or following == "_" then
+        flush_plain()
+        if following == "_" then
+          result[#result + 1] = "\\_"
+        elseif following == "`" then
+          result[#result + 1] = "\\textasciigrave{}"
+        else
+          result[#result + 1] = following
+        end
+        position = position + 2
+      else
+        flush_plain()
+        result[#result + 1] = "\\textbackslash{}"
+        position = position + 1
+      end
+
+    elseif (character == "`" or character == "*" or character == "_")
+      and ascii_delimiter_can_open(text, position, character)
+    then
+      local closing = ascii_find_closing(text, character, position + 1)
+
+      if closing ~= nil and closing > position + 1 then
+        local contents = text:sub(position + 1, closing - 1)
+        flush_plain()
+
+        if character == "`" then
+          local cs_name = contents:match("^\\([%a@_:][%w@_:]*)$")
+
+          if cs_name ~= nil then
+            result[#result + 1] = "\\cs{" .. cs_name .. "}"
+          else
+            result[#result + 1] = "\\code{" .. ascii_escape_code(contents) .. "}"
+          end
+        elseif character == "*" then
+          result[#result + 1] = "\\textbf{" .. ascii_inline_to_tex(contents) .. "}"
+        else
+          result[#result + 1] = "\\emph{" .. ascii_inline_to_tex(contents) .. "}"
+        end
+
+        position = closing + 1
+      else
+        plain[#plain + 1] = character
+        position = position + 1
+      end
+
+    else
+      plain[#plain + 1] = character
+      position = position + 1
+    end
+  end
+
+  flush_plain()
+  return table.concat(result)
+end
+
+autodoc.ascii_inline_to_tex = ascii_inline_to_tex
+
+local function unique_temp_name()
+  local name = string.format(
+    "osgdoc-%s-%04d.tmp",
+    tex.jobname,
+    #verbtempfiles + 1
+  )
+  verbtempfiles[#verbtempfiles + 1] = name
+  return name
+end
+
+function autodoc.autodoc_process(filename, guard, mode)
+  local syntax = get_syntax(mode)
+  local first = true
+  local input = io.open(filename, "r")
+
+  if not input then
+    tex.error(
+      "AutoDocInput: cannot open `" .. filename .. "'"
+    )
+    return
+  end
+  local OUTSIDE = 0
+  local OUTSIDE_VERBATIM = 1
+  local START = 2
+  local VERBATIM = 3
+  local COMMENT = 4
+  local LONG_COMMENT = 5
+
+  local state = OUTSIDE
+
+  local long_comment = nil
+  local long_comment_return_state = nil
+
+  local verbatim_file = nil
+  local verbatim_filename = nil
+
+  local line_number = 0
+  local documentation_list_open = false
+
+  local function warn(message)
+    tex.warning(
+      string.format(
+        "AutoDocInput: %s in %s:%d",
+        message,
+        filename,
+        line_number
+      )
+    )
+  end
+
+  local function close_documentation_list()
+    if documentation_list_open then
+      tex.print("\\end{itemize}")
+      documentation_list_open = false
+    end
+  end
+
+  local function print_documentation(text)
+    text = text or ""
+
+    if syntax.documentation_format ~= "ascii" then
+      tex.print(escape_cs_underscores(text))
+      return
+    end
+
+    local heading_marks, heading = text:match("^%s*(##?)%s+(.+)%s*$")
+
+    if heading ~= nil then
+      close_documentation_list()
+      local command = heading_marks == "#" and "section" or "subsection"
+      tex.print(
+        "\\" .. command .. "{"
+          .. escape_cs_underscores(ascii_inline_to_tex(heading))
+          .. "}"
+      )
+      return
+    end
+
+    local item = text:match("^%s*[%-%*]%s+(.+)$")
+
+    if item ~= nil then
+      if not documentation_list_open then
+        tex.print("\\begin{itemize}")
+        documentation_list_open = true
+      end
+
+      tex.print("\\item " .. escape_cs_underscores(ascii_inline_to_tex(item)))
+      return
+    end
+
+    close_documentation_list()
+
+    if text:match("^%s*===+%s*$") then
+      tex.print("\\par\\smallskip\\noindent\\hrule\\smallskip")
+    else
+      tex.print(escape_cs_underscores(ascii_inline_to_tex(text)))
+    end
+  end
+
+  local function open_verbatim(first_line)
+    if verbatim_file ~= nil then
+      tex.error(
+        "AutoDocInput: internal error",
+        {
+          string.format(
+            "Attempt to open a second verbatim file in %s:%d.",
+            filename,
+            line_number
+          )
+        }
+      )
+      return false
+    end
+
+    verbatim_filename = unique_temp_name()
+
+    verbatim_file = io.open(verbatim_filename, "w")
+
+    if not verbatim_file then
+      tex.error(
+        "AutoDocInput: cannot open temporary file",
+        {verbatim_filename}
+      )
+      verbatim_filename = nil
+      return false
+    end
+
+    verbatim_file:write(first_line, "\n")
+    return true
+  end
+
+  local function write_verbatim(line)
+    if verbatim_file == nil then
+      tex.error(
+        "AutoDocInput: internal parser error",
+        {
+          string.format(
+            "VERBATIM state without an open file in %s:%d.",
+            filename,
+            line_number
+          )
+        }
+      )
+      return false
+    end
+
+    verbatim_file:write(line, "\n")
+    return true
+  end
+
+  local function close_verbatim()
+    if verbatim_file == nil then
+      return
+    end
+
+    verbatim_file:close()
+    verbatim_file = nil
+
+    if first then
+      tex.print(
+        "\\VerbatimInput[firstnumber=1]{"
+          .. verbatim_filename
+          .. "}"
+      )
+      first = false
+    else
+      tex.print(
+        "\\VerbatimInput[firstnumber=last]{"
+          .. verbatim_filename
+          .. "}"
+      )
+    end
+    verbatim_filename = nil
+  end
+
+  local function begin_long_comment(start, return_state)
+    long_comment = start
+    long_comment_return_state = return_state
+    state = LONG_COMMENT
+
+    if start.text == "" then
+      return
+    end
+
+    local text, finished =
+      lua_long_comment_line(start.text, long_comment)
+
+    print_documentation(text)
+
+    if finished then
+      state = long_comment_return_state
+      long_comment_return_state = nil
+      long_comment = nil
+    end
+  end
+
+  for line in input:lines() do
+    line_number = line_number + 1
+
+    if state == LONG_COMMENT then
+      local text, finished =
+        lua_long_comment_line(line, long_comment)
+
+      print_documentation(text)
+
+      if finished then
+        state = long_comment_return_state
+        long_comment_return_state = nil
+        long_comment = nil
+      end
+
+    else
+      local opening =
+        is_opening_guard(line, syntax, guard)
+
+      local closing =
+        is_closing_guard(line, syntax, guard)
+
+      local documentation =
+        comment_text(line, syntax)
+
+      local long_start = nil
+
+      if syntax.comment_kind == "lua" then
+        long_start = lua_long_comment_start(line)
+      end
+
+      if state == OUTSIDE then
+        if opening then
+          state = START
+        end
+
+      elseif state == OUTSIDE_VERBATIM then
+        if opening then
+          if verbatim_file == nil then
+            tex.error(
+              "AutoDocInput: internal parser error",
+              {
+                string.format(
+                  "OUTSIDE_VERBATIM without an open file in %s:%d.",
+                  filename,
+                  line_number
+                )
+              }
+            )
+            state = START
+          else
+            state = VERBATIM
+          end
+        end
+
+      elseif state == START then
+        if closing then
+          close_documentation_list()
+          -- Leerer Guard-Bereich; es wurde keine Datei geöffnet.
+          state = OUTSIDE
+
+        elseif opening then
+          warn("cascading opening guards")
+
+        elseif long_start then
+          begin_long_comment(long_start, COMMENT)
+
+        elseif documentation ~= nil then
+          print_documentation(documentation)
+          state = COMMENT
+
+        else
+          close_documentation_list()
+          if open_verbatim(line) then
+            state = VERBATIM
+          else
+            state = OUTSIDE
+          end
+        end
+
+      elseif state == VERBATIM then
+        if closing then
+          state = OUTSIDE_VERBATIM
+
+        elseif opening then
+          warn("cascading opening guards")
+
+        elseif long_start then
+          close_verbatim()
+          begin_long_comment(long_start, COMMENT)
+
+        elseif documentation ~= nil then
+          close_verbatim()
+          print_documentation(documentation)
+          state = COMMENT
+
+        else
+          write_verbatim(line)
+        end
+
+      elseif state == COMMENT then
+        if closing then
+          close_documentation_list()
+          state = OUTSIDE
+
+        elseif opening then
+          warn("cascading opening guards")
+
+        elseif long_start then
+          begin_long_comment(long_start, COMMENT)
+
+        elseif documentation ~= nil then
+          print_documentation(documentation)
+
+        else
+          close_documentation_list()
+          if open_verbatim(line) then
+            state = VERBATIM
+          else
+            state = OUTSIDE
+          end
+        end
+
+      else
+        tex.error(
+          "AutoDocInput: invalid parser state",
+          {
+            string.format(
+              "Invalid state %s in %s:%d.",
+              tostring(state),
+              filename,
+              line_number
+            )
+          }
+        )
+        break
+      end
+    end
+  end
+
+  if state == LONG_COMMENT then
+    warn("unterminated Lua long comment")
+  end
+
+  close_documentation_list()
+
+  -- A file can be open in both, VERBATIM or OUTSIDE_VERBATIM
+  if verbatim_file ~= nil then
+    close_verbatim()
+  end
+
+  input:close()
+end
+
+luatexbase.add_to_callback(
+  "stop_run",
+  function()
+    for _, filename in ipairs(verbtempfiles) do
+      os.remove(filename)
+    end
+  end,
+  "cleanup osgdoc verbatim temporary files"
+)
+\end{luacode*}
+
+\ifosgdoc@readprov\else
+  \NewExpandableDocumentCommand{\UseVersionOf}{m}{%
+    \directlua{fileinfo.useversion(\luastring{#1})}%
+  }
+
+  \NewExpandableDocumentCommand{\UseDateOf}{m}{%
+    \directlua{fileinfo.usedate(\luastring{#1})}%
+  }
+\fi
+
+\begin{luacode*}
+fileinfo = fileinfo or {}
+
+fileinfo.data = {}
+
+function fileinfo.getinfo(filename)
+   local cached = fileinfo.data[filename]
+   if cached ~= nil then
+      return cached
+   end
+
+   local resolved_filename = kpse.find_file(filename)
+   local f = texassert(
+      resolved_filename and io.open(resolved_filename, "r"),
+      "Can't read '" .. filename .. "'"
+   )
+   local s = f:read("*a")
+   f:close()
+   local ftype = nil
+   local name,date,version,descr = s:match(
+      "\\ProvidesExplPackage%s*{([^}]*)}%s*{([^}]*)}%s*{([^}]*)}%s*{([^}]*)}")
+   ftype = "package"
+   if name == nil then
+      name,date,descr = s:match(
+ "\\ProvidesPackage{([^}]*)}%s*%[(%d%d%d%d[%-/]%d%d[%-/]%d%d)%s?([^%]]*)%]")
+      if name ~= nil then
+ descr = descr or "??"
+ version = descr:match("^v?(%d+[%p%d]*%l*)%s")
+      end
+   end
+
+   if name == nil then
+      name,date,version,descr = s:match(
+ "\\ProvidesExplClass%s*{([^}]*)}%s*{([^}]*)}%s*{([^}]*)}%s*{([^}]*)}")
+      ftype = "class"
+      if name == nil then
+ name,date,descr = s:match(
+    "\\ProvidesClass{([^}]*)}%s*%[(%d%d%d%d[%-/]%d%d[%-/]%d%d)%s?([^%]]*)%]")
+ if name ~= nil then
+    descr = descr or "??"
+    version = descr:match("^v?(%d+(%p%d+)*%l*)%s")
+ end
+      end
+   end
+   if name == nil then
+      name,date,version,descr = s:match(
+ "\\ProvidesExplFile%s*{([^}]*)}%s*{([^}]*)}%s*{([^}]*)}%s*{([^}]*)}")
+      ftype = "file"
+      if name == nil then
+ name,date,descr = s:match(
+    "\\ProvidesFile{([^}]*)}%s*%[(%d%d%d%d[%-/]%d%d[%-/]%d%d)%s?([^%]]*)%]")
+ if name ~= nil then
+    descr = descr or "??"
+    version = descr:match("^v?(%d+(%p%d+)*%l*)%s")
+ end
+      end
+   end
+   if name ~= nil then
+      date = date or "??"
+      version = version or "??"
+      cached = {
+         name = name,
+         date = date,
+         version = version,
+         descr = descr,
+         type = ftype,
+      }
+      fileinfo.data[filename] = cached
+   end
+
+   return cached
+end
+
+function fileinfo.useversion(filename)
+   local info = fileinfo.getinfo(filename)
+   tex.sprint(info and info.version or "??")
+end
+
+function fileinfo.usedate(filename)
+   local info = fileinfo.getinfo(filename)
+   tex.sprint(info and info.date or "??")
+end
+\end{luacode*}
+
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `osgdoc.sty'.

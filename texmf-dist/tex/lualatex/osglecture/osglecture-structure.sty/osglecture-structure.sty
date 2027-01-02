@@ -1,0 +1,256 @@
+%%
+%% This is file `osglecture-structure.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osglecture.dtx  (with options: `structure')
+%% 
+%% ========================================================================
+%%  osglecture - profile-driven lecture documents
+%% 
+%%  (C) 2022-2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+
+\NeedsTeXFormat{LaTeX2e}[2024/06/01]
+\ProvidesExplPackage
+  {osglecture-structure}
+  {2026-12-21}
+  {v0.7.0}
+  {Logical unit structure and build-result export for osglecture}
+
+\ExplSyntaxOn
+
+\tl_new:N \g__osglecture_unit_id_tl
+\tl_new:N \g__osglecture_unit_title_tl
+\tl_new:N \g__osglecture_unit_short_title_tl
+\tl_new:N \g__osglecture_deployment_chapter_tl
+\bool_new:N \g__osglecture_unit_declared_bool
+\bool_new:N \g__osglecture_unit_valid_bool
+\iow_new:N \g__osglecture_result_iow
+
+\tl_new:N \g__osglecture_handout_layout_tl
+\tl_gset:Nx \g__osglecture_handout_layout_tl {1\c_space_tl on\c_space_tl1}
+\cs_new_protected:Npn \__osglecture_handout_layout_setup:n #1
+  { \tl_gset:Nn \g__osglecture_handout_layout_tl {#1} }
+\DeclareOsgLectureModeSetupArea{layout}
+  {\__osglecture_handout_layout_setup:n}
+
+\tl_new:N \g__osglecture_presenter_setup_tl
+\cs_new_protected:Npn \__osglecture_presenter_setup_store:n #1
+  {
+    \tl_if_empty:NF \g__osglecture_presenter_setup_tl
+      { \tl_gput_right:Nn \g__osglecture_presenter_setup_tl { , } }
+    \tl_gput_right:Nn \g__osglecture_presenter_setup_tl {#1}
+  }
+\DeclareOsgLectureModeSetupArea{presenter}
+  {\__osglecture_presenter_setup_store:n}
+
+\cs_new:Npn \__osglecture_tagging_active_tl:
+  {
+    \cs_if_exist:NTF \tag_if_active:TF
+      { \tag_if_active:TF {true} {false} }
+      {false}
+  }
+
+\msg_new:nnnn { osglecture-structure } { invalid-unit }
+  { Invalid~logical~unit~identifier~'#1'. }
+  { Unit~identifiers~must~not~contain~whitespace,~comma,~equals,~or~'...'. }
+\msg_new:nnnn { osglecture-structure } { duplicate-unit }
+  { The~document~declares~more~than~one~lecture/unit. }
+  { A~series~unit~must~contain~exactly~one~canonical~lecture~declaration. }
+\msg_new:nnnn { osglecture-structure } { missing-unit }
+  { This~series~build~does~not~declare~a~logical~unit. }
+  { Add~\token_to_str:N\lecture[short]\{title\}\{unit-id\}. }
+\msg_new:nnnn { osglecture-structure } { unit-mismatch }
+  { Declared~unit~'#1'~does~not~match~the~known~build~unit~'#2'. }
+  { Keep~the~explicit~unit-id~stable~or~remove~the~stale~osgdocmk~state. }
+
+\bool_gset_true:N \g__osglecture_unit_valid_bool
+\NewHook{osglecture/lecture/before}
+\NewHook{osglecture/lecture/after}
+
+\cs_new_protected:Npn \__osglecture_unit_validate:n #1
+  {
+    \regex_match:nnTF { \A [^\s,=]+ \Z } {#1}
+      {
+        \tl_if_in:nnT {#1} {...}
+          {
+            \bool_gset_false:N \g__osglecture_unit_valid_bool
+            \msg_error:nnn {osglecture-structure}{invalid-unit}{#1}
+          }
+      }
+      {
+        \bool_gset_false:N \g__osglecture_unit_valid_bool
+        \msg_error:nnn {osglecture-structure}{invalid-unit}{#1}
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_unit_declare:nnn #1#2#3
+  {
+    \bool_if:NTF \g__osglecture_unit_declared_bool
+      {
+        \bool_gset_false:N \g__osglecture_unit_valid_bool
+        \msg_error:nn {osglecture-structure}{duplicate-unit}
+      }
+      {
+        \__osglecture_unit_validate:n {#3}
+        \tl_gset:Nn \g__osglecture_unit_short_title_tl {#1}
+        \tl_gset:Nn \g__osglecture_unit_title_tl {#2}
+        \tl_gset:Nn \g__osglecture_unit_id_tl {#3}
+        \bool_gset_true:N \g__osglecture_unit_declared_bool
+        \OsgLectureBuildLoadedTF
+          {
+            \tl_set:Ne \l_tmpa_tl { \OsgLectureBuildValue{unit-id} }
+            \tl_if_empty:NF \l_tmpa_tl
+              {
+                \str_if_eq:VnF \l_tmpa_tl {#3}
+                  {
+                    \bool_gset_false:N \g__osglecture_unit_valid_bool
+                    \msg_error:nnnn {osglecture-structure}{unit-mismatch}
+                      {#3}{\l_tmpa_tl}
+                  }
+              }
+          }
+          { }
+      }
+  }
+
+\cs_new_protected:Npn \__osglecture_lecture:nnn #1#2#3
+  {
+    \__osglecture_unit_declare:nnn {#1}{#2}{#3}
+    \UseHook{osglecture/lecture/before}
+    \osglecture_adapter_lecture:nnn {#1}{#2}{#3}
+    \UseHook{osglecture/lecture/after}
+    % \ldeen*{Fängt die von der Basisklasse beim @1-Aufruf tatsächlich
+    % vergebene Kapitelnummer ab (falls vorhanden), damit sie unten in
+    % \code{osgresult.aux} exportiert werden kann. \cs{OsgLectureDeploymentChapter}
+    % erlaubt es, diesen Wert manuell zu überschreiben, falls die Basisklasse
+    % keinen \cs{thechapter}-Zähler kennt oder ein anderer Wert
+    % maßgeblich ist.}{Captures the chapter number actually assigned by
+    % the base class's @1 call (if any), so it can be exported below in
+    % \code{osgresult.aux}. \cs{OsgLectureDeploymentChapter} allows this
+    % value to be overridden manually when the base class has no
+    % \cs{thechapter} counter, or a different value is
+    % authoritative.}{\cs{lecture}}
+    % \ldeen{Eine von Hand gesetzte, ganzzahlige Nummer wird in den
+    % Zähler zurückgeschrieben, damit die Fortsetzung in der nächsten
+    % Einheit von ihr aus weiterzählt und nicht von dem Wert, den der
+    % Zähler zufällig hatte.}{A number set by hand, if it is an integer, is
+    % written back to the counter, so that continuation in the next unit
+    % counts on from it rather than from whatever value the counter
+    % happened to have.}
+    \tl_if_empty:NTF \g__osglecture_deployment_chapter_tl
+      {
+        \cs_if_exist:NT \thechapter
+          { \tl_gset:Ne \g__osglecture_deployment_chapter_tl {\thechapter} }
+      }
+      {
+        \cs_if_exist:NT \c@chapter
+          {
+            \regex_match:nVT { \A-?\d+\Z } \g__osglecture_deployment_chapter_tl
+              {
+                \int_gset:Nn \c@chapter
+                  { \g__osglecture_deployment_chapter_tl }
+              }
+          }
+      }
+  }
+
+\NewDocumentCommand \OsgLectureDeploymentChapter { m }
+  { \tl_gset:Nn \g__osglecture_deployment_chapter_tl {#1} }
+
+\cs_if_exist:NTF \lecture
+  { \RenewDocumentCommand \lecture { O{} m m }
+      { \__osglecture_lecture:nnn {#1}{#2}{#3} } }
+  { \NewDocumentCommand \lecture { O{} m m }
+      { \__osglecture_lecture:nnn {#1}{#2}{#3} } }
+
+\cs_new_protected:Npn \__osglecture_result_write:
+  {
+    \OsgLectureBuildLoadedTF
+      {
+        \tl_set:Ne \l_tmpa_tl { \OsgLectureBuildValue{generation-id} }
+        \tl_if_empty:NF \l_tmpa_tl
+          {
+            \str_if_eq:eeF
+              { \OsgLectureUnitRole } {i}
+              {
+                \bool_if:NF \g__osglecture_unit_declared_bool
+                  {
+                    \bool_gset_false:N \g__osglecture_unit_valid_bool
+                    \msg_error:nn {osglecture-structure}{missing-unit}
+                  }
+              }
+            \bool_if:NT \g__osglecture_unit_valid_bool
+              {
+                \tl_set:Ne \l_tmpb_tl { \OsgLectureSeriesOrdinal }
+                % \ldeen*{Integrationsunits (Rolle @1) haben keine eigene
+                % logische Unit-Id, kein eigenes Kapitel und keine eigene
+                % Serienposition -- sie bündeln nur andere Units. Diese
+                % Felder werden deshalb vor dem Export geleert statt die
+                % zuletzt deklarierte reguläre Unit fälschlich
+                % mitzuschleppen.}{Integration units (role @1) have no
+                % logical unit id, chapter, or series position of their
+                % own -- they only bundle other units. These fields are
+                % therefore cleared before export instead of incorrectly
+                % carrying over the last regular unit
+                % declared.}{\code{i}}
+                \str_if_eq:eeT
+                  { \OsgLectureUnitRole } {i}
+                  {
+                    \tl_gclear:N \g__osglecture_unit_id_tl
+                    \tl_gclear:N \g__osglecture_deployment_chapter_tl
+                    \tl_clear:N \l_tmpb_tl
+                  }
+                \iow_open:Nn \g__osglecture_result_iow
+                  {\jobname.osgresult.aux}
+                \iow_now:Ne \g__osglecture_result_iow
+                  {
+                        \token_to_str:N \OsgLectureResult
+                        {\OsgLectureBuildValue{schema}}
+                        {\OsgLectureBuildValue{generation-id}}
+                        {\OsgLectureBuildValue{job-id}}
+                        {\OsgLectureBuildValue{series-id}}
+                        {\exp_not:V \g__osglecture_unit_id_tl}
+                        {\OsgLectureUnitPhysicalUnit}
+                        {\OsgLectureUnitRole}
+                        {\OsgLectureBuildValue{doctype}}
+                        {\OsgLectureBuildValue{language}}
+                  }
+                \iow_now:Ne \g__osglecture_result_iow
+                  {
+                    \token_to_str:N \OsgLectureDeploymentResult
+                    {\exp_not:V \g__osglecture_deployment_chapter_tl}
+                    {\exp_not:V \l_tmpb_tl}
+                  }
+                \iow_now:Ne \g__osglecture_result_iow
+                  {
+                    \token_to_str:N \OsgLectureHandoutResult
+                    {\exp_not:V \g__osglecture_handout_layout_tl}
+                    {\__osglecture_tagging_active_tl:}
+                  }
+                \iow_close:N \g__osglecture_result_iow
+              }
+            }
+      }
+      { }
+  }
+
+\NewExpandableDocumentCommand \OsgLectureUnitId { }
+  { \tl_use:N \g__osglecture_unit_id_tl }
+
+\AddToHook{enddocument/afterlastpage}[osglecture-structure/result]
+  { \__osglecture_result_write: }
+
+\ExplSyntaxOff
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `osglecture-structure.sty'.

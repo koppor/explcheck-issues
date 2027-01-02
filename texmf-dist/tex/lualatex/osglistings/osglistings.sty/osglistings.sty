@@ -1,0 +1,837 @@
+%%
+%% This is file `osglistings.sty',
+%% generated with the docstrip utility.
+%%
+%% The original source files were:
+%%
+%% osglistings.dtx  (with options: `package')
+%% 
+%% ========================================================================
+%%  osglistings - Code-listing front end for osglecture, built on minted.
+%% 
+%%  (C) 2026 Matthias Werner
+%%  E-mail: matthias.werner@informatik.tu-chemnitz.de
+%% 
+%%  Released under the LaTeX Project Public License v1.3c or later
+%%  See http://www.latex-project.org/lppl.txt
+%% ========================================================================
+%% 
+\NeedsTeXFormat{LaTeX2e}[2022-06-01]
+\ProvidesExplPackage{osglistings}{2026-12-21}{v0.2.0}
+  {Code-listing front end for osglecture, built on minted}
+\ExplSyntaxOff
+
+\RequirePackage{xcolor}
+\RequirePackage{tikz}
+\usetikzlibrary{positioning,calc,shapes.geometric,decorations.pathreplacing,decorations.pathmorphing,fit}
+\RequirePackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+\RequirePackage{fontawesome5}
+\RequirePackage{hyperref}
+\RequirePackage{qrcode}
+\RequirePackage{l3keys2e}
+\ExplSyntaxOn
+\tl_new:N \l__osglistings_mintedopts_tl
+\tl_set:Nn \l__osglistings_mintedopts_tl { newfloat, highlightmode=immediate }
+\bool_new:N \l__osglistings_cacheignoresfilecontents_given_bool
+\tl_new:N \l__osglistings_cacheignoresfilecontents_tl
+\keys_define:nn { osglistings/options }
+  {
+    cache .choices:nn = { true, false }
+      { \tl_put_right:Nx \l__osglistings_mintedopts_tl { , cache = \l_keys_choice_tl } },
+    cache .default:n = true,
+    cachedir .code:n =
+      { \tl_put_right:Nx \l__osglistings_mintedopts_tl { , cachedir = {#1} } },
+    frozencache .choices:nn = { true, false }
+      { \tl_put_right:Nx \l__osglistings_mintedopts_tl { , frozencache = \l_keys_choice_tl } },
+    frozencache .default:n = true,
+    cacheignoresfilecontents .choices:nn = { true, false }
+      {
+        \bool_set_true:N \l__osglistings_cacheignoresfilecontents_given_bool
+        \tl_set:Nx \l__osglistings_cacheignoresfilecontents_tl { \l_keys_choice_tl }
+      },
+    cacheignoresfilecontents .default:n = true,
+  }
+\ProcessKeysPackageOptions { osglistings/options }
+\tl_new:N \l__osglistings_mintedload_tl
+\tl_set:Nx \l__osglistings_mintedload_tl
+  { \exp_not:N \RequirePackage [ \l__osglistings_mintedopts_tl ] { minted } }
+\l__osglistings_mintedload_tl
+\bool_if:NT \l__osglistings_cacheignoresfilecontents_given_bool
+  {
+    \ifcsname ifminted@cacheignoresfilecontents\endcsname
+      \str_if_eq:eeTF { \l__osglistings_cacheignoresfilecontents_tl } { true }
+        { \booltrue{minted@cacheignoresfilecontents} }
+        { \boolfalse{minted@cacheignoresfilecontents} }
+    \else
+      \PackageWarningNoLine{osglistings}
+        { The~option~'cacheignoresfilecontents'~requires~a~newer~version~
+          of~minted~than~the~one~currently~loaded;~ignoring~it }
+    \fi
+  }
+\ExplSyntaxOff
+\setminted{style=default}
+\RequirePackage{fontspec}
+\IfFontExistsTF{DejaVu Sans Mono}
+  { \newfontfamily\osglistingsmonofont{DejaVu Sans Mono} }
+  {
+    \PackageWarning{osglistings}
+      {Font~"DejaVu~Sans~Mono"~not~found;~falling~back~to~ttfamily.\MessageBreak
+       Multi-byte~UTF-8~source~(Cyrillic,~symbols,~...)~may~lose~glyphs}
+    \let\osglistingsmonofont\ttfamily
+  }
+\let\myFont\osglistingsmonofont
+\setminted{fontfamily=myFont}
+\makeatletter
+\ExplSyntaxOn
+
+\prop_new:N \g__osglistings_palette_data_prop
+\clist_const:Nn \c__osglistings_palette_slots_clist
+  {
+    background, frame, titlebar-bg, titlebar-fg,
+    keyword, string, comment, number, operator, directive, emph,
+    linenumber, fail-icon
+  }
+\tl_new:N \g_osglistings_active_palette_tl
+\tl_new:N \l__osglistings_slot_model_tl
+\tl_new:N \l__osglistings_slot_value_tl
+\tl_new:N \l__osglistings_slot_alias_tl
+\tl_new:N \l__osglistings_tmp_tl
+\tl_new:N \l__osglistings_tmp_two_tl
+\tl_new:N \l__osglistings_active_lookup_tl
+
+\keys_define:nn { osglistings/paletteslot }
+  {
+    model .tl_set:N = \l__osglistings_slot_model_tl,
+    model .initial:n = { },
+    value .tl_set:N = \l__osglistings_slot_value_tl,
+    value .initial:n = { },
+    alias .tl_set:N = \l__osglistings_slot_alias_tl,
+    alias .initial:n = { },
+  }
+\tl_new:N \l__osglistings_palette_name_tl
+
+\cs_new_protected:Npn \__osglistings_palette_slot:nn #1 #2
+  {
+    \__osglistings_slot_spec_set:n {#2}
+    \tl_set:Nx \l__osglistings_tmp_tl
+      { \l__osglistings_palette_name_tl / #1 }
+    \tl_set:Nx \l__osglistings_tmp_two_tl
+      {
+        model = \l__osglistings_slot_model_tl,
+        value = \l__osglistings_slot_value_tl,
+        alias = \l__osglistings_slot_alias_tl,
+      }
+    \exp_args:NNVV \prop_gput:Nnn \g__osglistings_palette_data_prop
+      \l__osglistings_tmp_tl \l__osglistings_tmp_two_tl
+  }
+\clist_map_inline:Nn \c__osglistings_palette_slots_clist
+  {
+    \keys_define:nn { osglistings/palette }
+      { #1 .code:n = \__osglistings_palette_slot:nn {#1} {##1} }
+  }
+
+\msg_new:nnn { osglistings } { unknown-palette }
+  { Palette~"#1"~is~not~declared.~Use~\token_to_str:N\DeclareOsgListingsPalette~before~using~it. }
+\msg_new:nnn { osglistings } { alias-too-deep }
+  { Slot~"#2"~of~palette~"#1"~is~an~alias~chain~longer~than~two~levels;~falling~back~to~black. }
+
+\cs_new_protected:Npn \DeclareOsgListingsPalette #1 #2
+  {
+    \tl_set:Nn \l__osglistings_palette_name_tl {#1}
+    \str_if_eq:eeF {#1} { osglistings-default }
+      {
+        \clist_map_inline:Nn \c__osglistings_palette_slots_clist
+          {
+            \prop_get:NnNTF \g__osglistings_palette_data_prop
+              { osglistings-default / ##1 } \l__osglistings_tmp_tl
+              {
+                \prop_gput:NnV \g__osglistings_palette_data_prop
+                  { #1 / ##1 } \l__osglistings_tmp_tl
+              }
+              { }
+          }
+      }
+    \keys_set:nn { osglistings/palette } {#2}
+  }
+
+\cs_new_protected:Npn \__osglistings_slot_spec_set:n #1
+  {
+    \tl_clear:N \l__osglistings_slot_model_tl
+    \tl_clear:N \l__osglistings_slot_value_tl
+    \tl_clear:N \l__osglistings_slot_alias_tl
+    \exp_args:Nnx \keys_set:nn { osglistings/paletteslot } {#1}
+  }
+\cs_new_protected:Npn \__osglistings_palette_resolve:nn #1 #2
+  {
+    \tl_set:Nx \l__osglistings_tmp_two_tl { #1 / #2 }
+    \exp_args:NNV \prop_get:NnNTF \g__osglistings_palette_data_prop
+      \l__osglistings_tmp_two_tl
+      \l__osglistings_tmp_tl
+      {
+        \__osglistings_slot_spec_set:n { \l__osglistings_tmp_tl }
+        \tl_if_empty:NTF \l__osglistings_slot_alias_tl
+          {
+            \definecolor { osglistings@color@#2 }
+              { \l__osglistings_slot_model_tl } { \l__osglistings_slot_value_tl }
+          }
+          {
+            \tl_set:Nx \l__osglistings_tmp_two_tl
+              { #1 / \l__osglistings_slot_alias_tl }
+            \exp_args:NNV \prop_get:NnNTF \g__osglistings_palette_data_prop
+              \l__osglistings_tmp_two_tl
+              \l__osglistings_tmp_tl
+              {
+                \__osglistings_slot_spec_set:n { \l__osglistings_tmp_tl }
+                \tl_if_empty:NTF \l__osglistings_slot_alias_tl
+                  {
+                    \definecolor { osglistings@color@#2 }
+                      { \l__osglistings_slot_model_tl } { \l__osglistings_slot_value_tl }
+                  }
+                  { \msg_warning:nnnn { osglistings } { alias-too-deep } {#1} {#2}
+                    \definecolor { osglistings@color@#2 } { rgb } { 0,0,0 } }
+              }
+              { \definecolor { osglistings@color@#2 } { rgb } { 0,0,0 } }
+          }
+      }
+      { \definecolor { osglistings@color@#2 } { rgb } { 0,0,0 } }
+  }
+
+\cs_new_protected:Npn \UseOsgListingsPalette #1
+  {
+    \tl_set:Nx \l__osglistings_active_lookup_tl {#1}
+    \tl_set:Nx \l__osglistings_tmp_tl
+      { \l__osglistings_active_lookup_tl / background }
+    \exp_args:NNV \prop_get:NnNTF \g__osglistings_palette_data_prop
+      \l__osglistings_tmp_tl
+      \l__osglistings_tmp_two_tl
+      {
+        \clist_map_inline:Nn \c__osglistings_palette_slots_clist
+          {
+            \exp_args:NV \__osglistings_palette_resolve:nn
+              \l__osglistings_active_lookup_tl {##1}
+          }
+        \tl_gset:Nx \g_osglistings_active_palette_tl { \l__osglistings_active_lookup_tl }
+      }
+      { \msg_error:nnx { osglistings } { unknown-palette } { \l__osglistings_active_lookup_tl } }
+  }
+
+\cs_new:Npn \OsgListingsColor #1 { osglistings@color@#1 }
+
+\DeclareOsgListingsPalette { osglistings-default }
+  {
+    background  = { model=gray,  value=1 },
+    frame       = { model=gray,  value=0.6 },
+    titlebar-bg = { model=gray,  value=0.9 },
+    titlebar-fg = { model=gray,  value=0 },
+    keyword     = { model=HTML,  value=1B5E20 },
+    string      = { model=HTML,  value=0000CD },
+    comment     = { model=HTML,  value=00CDCD },
+    number      = { model=gray,  value=0.5 },
+    operator    = { model=gray,  value=0.3 },
+    directive   = { model=HTML,  value=8B008B },
+    emph        = { model=HTML,  value=CC6600 },
+    linenumber  = { model=gray,  value=0.5 },
+    fail-icon   = { model=HTML,  value=CC0000 },
+  }
+\UseOsgListingsPalette { osglistings-default }
+
+\cs_new_protected:Npn \__osglistings_pyg_settc:n #1
+  { \tex_def:D \PYG@tc ##1 { \textcolor { \OsgListingsColor{#1} } {##1} } }
+\cs_new_protected:Npn \__osglistings_pygments_tok:nn #1 #2
+  {
+    \tex_global:D \exp_args:Nc \tex_def:D { PYG@tok@#1 }
+      { \__osglistings_pyg_settc:n {#2} }
+  }
+\cs_new_protected:Npn \__osglistings_pyg_seterr:
+  {
+    \tex_def:D \PYG@bc ##1
+      { { \fboxsep=-\fboxrule
+          \fcolorbox { \OsgListingsColor{fail-icon} } { osglistings@color@background }
+            { \strut ##1 } } }
+  }
+\cs_new_protected:Npn \__osglistings_patch_pygments_colors:
+  {
+    \clist_map_inline:nn { k,kd,kn,kt,kp,kc,kr,bp }
+      { \__osglistings_pygments_tok:nn {##1} { keyword } }
+    \clist_map_inline:nn { s,sd,sh,s1,s2,sx,ss,si,se,sr }
+      { \__osglistings_pygments_tok:nn {##1} { string } }
+    \clist_map_inline:nn { c,c1,cm,cs,cp }
+      { \__osglistings_pygments_tok:nn {##1} { comment } }
+    \clist_map_inline:nn { m,mi,mf,mh,mo,il }
+      { \__osglistings_pygments_tok:nn {##1} { number } }
+    \clist_map_inline:nn { o,ow }
+      { \__osglistings_pygments_tok:nn {##1} { operator } }
+    \clist_map_inline:nn { nd,na }
+      { \__osglistings_pygments_tok:nn {##1} { directive } }
+    \tex_global:D \tex_def:D \PYG@tok@err { \__osglistings_pyg_seterr: }
+  }
+\cs_if_exist:NT \minted@patch@PygmentsStyledef
+  { \g@addto@macro \minted@patch@PygmentsStyledef \__osglistings_patch_pygments_colors: }
+
+\prop_new:N \g__osglistings_lang_icon_prop
+\prop_new:N \g__osglistings_lang_url_prop
+\prop_new:N \g__osglistings_lang_gisturl_prop
+\keys_define:nn { osglistings/language }
+  {
+    % \ldeen{\code{.code:n} liefert den Slotnamen unexpandiert -- ohne
+    %   \cs{exp\_args:NNx} wäre der gespeicherte Schlüssel das
+    %   \emph{Makro} \cs{l\_\_osglistings\_lang\_name\_tl} selbst, nicht
+    %   sein Wert, sodass alle Sprachen denselben (falschen) Eintrag
+    %   überschreiben würden.}{\code{.code:n} leaves the slot name
+    %   unexpanded -- without \cs{exp\_args:NNx} the stored key would be
+    %   the \emph{macro} \cs{l\_\_osglistings\_lang\_name\_tl} itself, not
+    %   its value, so every language would overwrite the same (wrong)
+    %   entry.}
+    icon .code:n = \exp_args:NNx \prop_gput:Nnn \g__osglistings_lang_icon_prop { \l__osglistings_lang_name_tl } {#1},
+    editor-url .code:n = \exp_args:NNx \prop_gput:Nnn \g__osglistings_lang_url_prop { \l__osglistings_lang_name_tl } {#1},
+    % \ldeen{Eigene, bevorzugte Vorlage für Gist-Quellen (typischerweise
+    %   mit \code{\{GIST\_ID\}} statt \code{\{CODE\}}, z.\,B.\ Rust
+    %   Playgrounds \code{gist=}-Parameter) -- \code{editor-url} bleibt
+    %   der Fallback für alle anderen Quellen.}{Own, preferred template for
+    %   gist sources (typically using \code{\{GIST\_ID\}} instead of
+    %   \code{\{CODE\}}, e.g.\ Rust Playground's \code{gist=} parameter) --
+    %   \code{editor-url} remains the fallback for every other source.}
+    editor-url-gist .code:n = \exp_args:NNx \prop_gput:Nnn \g__osglistings_lang_gisturl_prop { \l__osglistings_lang_name_tl } {#1},
+  }
+\tl_new:N \l__osglistings_lang_name_tl
+\cs_new_protected:Npn \DeclareOsgListingsLanguage #1 #2
+  {
+    \tl_set:Nn \l__osglistings_lang_name_tl {#1}
+    \keys_set:nn { osglistings/language } {#2}
+  }
+\NewDocumentCommand \osglistingshextile { m }
+  {
+    \tikz[baseline=-0.5ex]{
+      \node[regular~polygon, draw, regular~polygon~sides=6,
+        shape~border~rotate=30, inner~sep=.5pt, fill=black,
+        text=white, font=\tiny\bfseries\sffamily] {#1};
+    }
+  }
+\DeclareOsgListingsLanguage { rust }   { icon = \faRust,   editor-url = { https://play.rust-lang.org/?version=stable\&mode=debug\&edition=2021\&code={CODE} }, editor-url-gist = { https://play.rust-lang.org/?version=stable\&mode=debug\&edition=2021\&gist={GIST_ID} } }
+\DeclareOsgListingsLanguage { python } { icon = \faPython, editor-url = { https://trinket.io/python3?code={CODE} } }
+\DeclareOsgListingsLanguage { c }      { icon = \osglistingshextile{C}, editor-url = { https://code.livegap.com/?l=c\&code={CODE} } }
+\DeclareOsgListingsLanguage { cpp }    { icon = \osglistingshextile{\smash{\raisebox{1pt}{\scalebox{.7}{C++}}}}, editor-url = { https://code.livegap.com/?l=cpp\&code={CODE} } }
+
+\cs_new:Npn \__osglistings_lang_icon:n #1
+  {
+    \prop_item:Nn \g__osglistings_lang_icon_prop {#1}
+  }
+
+\cs_new_protected:Npn \__osglistings_tag_struct_begin:n #1
+  { \cs_if_exist:NT \tagstructbegin { \tagstructbegin{ tag=#1 } } }
+\cs_new_protected:Npn \__osglistings_tag_struct_end:
+  { \cs_if_exist:NT \tagstructend { \tagstructend } }
+\cs_if_exist:NT \NewStructureName
+  {
+    \NewStructureName{ osglistings/code }
+    \AssignStructureRole{ osglistings/code }{ Code }
+  }
+
+\tl_new:N \l__osglistings_style_tl
+\tl_new:N \l__osglistings_title_tl
+\tl_new:N \l__osglistings_langicon_tl
+\tl_new:N \l__osglistings_link_tl
+\tl_new:N \l__osglistings_linkdisplay_tl
+\tl_new:N \l__osglistings_palette_tl
+\bool_new:N \l__osglistings_tag_bool
+\tl_new:N \l__osglistings_tagname_tl
+\tl_new:N \l__osglistings_extra_tl
+\tl_new:N \l__osglistings_cache_tl
+\tl_new:N \l__osglistings_remotecheck_tl
+\bool_new:N \l__osglistings_remoterefresh_bool
+\tl_new:N \l__osglistings_marks_tl
+\tl_new:N \l__osglistings_marksescape_tl
+
+\keys_define:nn { osglistings }
+  {
+    style .choices:nn = { plain, paper, editor }
+      { \tl_set:Nx \l__osglistings_style_tl { \l_keys_choice_tl } },
+    title .tl_set:N = \l__osglistings_title_tl,
+    lang-icon .tl_set:N = \l__osglistings_langicon_tl,
+    link .tl_set:N = \l__osglistings_link_tl,
+    link-display .choices:nn = { titlebar, label, none, qrcode }
+      { \tl_set:Nx \l__osglistings_linkdisplay_tl { \l_keys_choice_tl } },
+    palette .tl_set:N = \l__osglistings_palette_tl,
+    % \ldeen{Nur für \cs{osglistinginput} relevant; siehe Abschnitt
+    %   \glqq Zeichengenaue Markierungen\grqq.}{Only relevant for
+    %   \cs{osglistinginput}; see the \glqq Character-level marks\grqq{}
+    %   section.}
+    marks .tl_set:N = \l__osglistings_marks_tl,
+    marks-escape .tl_set:N = \l__osglistings_marksescape_tl,
+    tag .bool_set:N = \l__osglistings_tag_bool,
+    tag .default:n = true,
+    tag-name .tl_set:N = \l__osglistings_tagname_tl,
+    % \ldeen{Nur für \code{gist:}/\code{github:}-Quellen relevant; steuert,
+    %   ob eine vorhandene, gecachte Fassung wiederverwendet wird.}{Only
+    %   relevant for \code{gist:}/\code{github:} sources; controls whether
+    %   an existing cached copy is reused.}
+    cache .choices:nn = { true, false, refresh }
+      { \tl_set:Nx \l__osglistings_cache_tl { \l_keys_choice_tl } },
+    % \ldeen{Paketweite Option (nicht pro Aufruf): automatischer
+    %   Aktualisierungscheck beim Kompilieren -- bewusst standardmäßig aus,
+    %   siehe Sicherheitshinweis im Abschnitt \glqq Remote-Quellen\grqq.}
+    %   {Package-wide option (not per call): automatic update check on
+    %   compile -- deliberately off by default, see the security note in
+    %   the \glqq Remote sources\grqq{} section.}
+    remote-check .choices:nn = { manual, compile }
+      { \tl_set:Nx \l__osglistings_remotecheck_tl { \l_keys_choice_tl } },
+    remote-refresh .bool_set:N = \l__osglistings_remoterefresh_bool,
+    % \ldeen{@1 statt @2: \cs{l_keys_key_str} ist eine
+    %   gemeinsam genutzte l3keys-Variable, die \pkg*{minted}s eigener
+    %   \cs{keys_set:nn}-Aufruf (beim späteren Verarbeiten von @3)
+    %   selbst wieder überschreibt -- ohne sofortige Expansion würde
+    %   hier nur eine \emph{Referenz} gespeichert, die zum
+    %   Verwendungszeitpunkt längst einen anderen Schlüsselnamen
+    %   trägt. @4 schützt dagegen den Wert @5 selbst vor dieser Expansion:
+    %   Ein Wert wie \cs{tiny} expandiert unter \cs{edef}/@1 zu
+    %   \cs{let}\cs{@currsize}\cs{tiny} -- das erneut lesbare \cs{tiny}
+    %   am Ende expandiert die \cs{edef}-Maschinerie sofort weiter, und
+    %   das wiederholt sich ohne Ende, bis der Eingabestack überläuft.}
+    %   {@1 instead of @2: \cs{l_keys_key_str} is a shared l3keys
+    %   variable that \pkg*{minted}'s own \cs{keys\_set:nn} call (when
+    %   later processing @3) overwrites again itself -- without
+    %   immediate expansion this would only store a \emph{reference},
+    %   which by the time it's used already holds some other key's
+    %   name. @4 in turn protects the value @5 itself from that same
+    %   expansion: a value such as \cs{tiny} expands under \cs{edef}/@1
+    %   to \cs{let}\cs{@currsize}\cs{tiny} -- the freshly re-exposed
+    %   \cs{tiny} at the end gets expanded again immediately by the same
+    %   \cs{edef} machinery, and that repeats without end until the input
+    %   stack overflows.}
+    %   {\cs{tl\_set:Nx}}{\cs{tl\_set:Nn}}{\cs{l\_\_osglistings\_extra\_tl}}
+    %   {\cs{exp\_not:n}}{\code{#1}}
+    unknown .code:n =
+      {
+        \tl_if_empty:NTF \l__osglistings_extra_tl
+          { \tl_set:Nx \l__osglistings_extra_tl { \l_keys_key_str = { \exp_not:n {#1} } } }
+          { \tl_put_right:Nx \l__osglistings_extra_tl { , \l_keys_key_str = { \exp_not:n {#1} } } }
+      },
+  }
+\keys_set:nn { osglistings }
+  {
+    style = plain, title = {}, lang-icon = auto, link = {},
+    link-display = titlebar, palette = {}, tag = true,
+    tag-name = osglistings/code, cache = true,
+    remote-check = manual, remote-refresh = false,
+    marks = {}, marks-escape = §,
+  }
+
+\cs_new_protected:Npn \__osglistings_overlay_langicon:n #1
+  {
+    \tl_if_eq:NnF \l__osglistings_langicon_tl { none }
+      {
+        \node [anchor=north~west, inner~sep=2pt, font=\scriptsize]
+          at (frame.north~west)
+          {
+            \tl_if_eq:NnTF \l__osglistings_langicon_tl { auto }
+              { \__osglistings_lang_icon:n {#1} }
+              { \l__osglistings_langicon_tl }
+          };
+      }
+  }
+\cs_new_protected:Npn \__osglistings_overlay_link:
+  {
+    \tl_if_empty:NF \l__osglistings_link_tl
+      {
+        \tl_if_eq:NnT \l__osglistings_linkdisplay_tl { titlebar }
+          {
+            \node [anchor=north~east, inner~sep=2pt, font=\scriptsize]
+              at (frame.north~east)
+              { \href { \l__osglistings_link_tl } { \faEdit[regular] } };
+          }
+      }
+  }
+\cs_new_protected:Npn \__osglistings_below_link:
+  {
+    \tl_if_empty:NF \l__osglistings_link_tl
+      {
+        \tl_if_eq:NnT \l__osglistings_linkdisplay_tl { label }
+          {
+            \par\noindent\hfill
+            {\scriptsize\href{\l__osglistings_link_tl}{\faLink~\ttfamily\l__osglistings_link_tl}}\par
+          }
+        % \ldeen{Anders als \code{link-display=label} steht der Link hier
+        % nirgends als sichtbarer Text -- der QR-Code ist der einzige Weg
+        % dorthin. Kein lokales \cs{qrset}\Marg{tag=...} nötig: der
+        % zentrale \pkg{qrcode}-Tagging-Hook aus \File{osglecture.dtx}
+        % taggt ihn per Default als \code{Figure} mit der URL als
+        % Alt-Text.}{Unlike \code{link-display=label}, the link appears
+        % nowhere as visible text here -- the QR code is the only way to
+        % it. No local \cs{qrset}\Marg{tag=...} needed: the central
+        % \pkg{qrcode} tagging hook in \File{osglecture.dtx} tags it as a
+        % \code{Figure} by default, with the URL as alt text.}
+        \tl_if_eq:NnT \l__osglistings_linkdisplay_tl { qrcode }
+          {
+            \par\noindent\hfill
+            \qrcode*[height=1.5cm]{\l__osglistings_link_tl}\par
+          }
+      }
+  }
+
+\tcbset
+  {
+    osglistings/plain/.style =
+      {
+        enhanced, breakable,
+        colframe = osglistings@color@frame, colback = osglistings@color@background,
+        boxrule = 0.4pt, arc = 0pt, left=2mm, right=2mm, top=1mm, bottom=1mm,
+        boxsep = .5ex, fontupper = \osglistingsmonofont,
+      },
+    osglistings/paper/.style =
+      {
+        enhanced, breakable = false,
+        colframe = osglistings@color@background, colback = osglistings@color@background,
+        boxrule = 0pt, left=4mm, right=3mm, top=3mm, bottom=3mm,
+        boxsep = .5ex, fontupper = \osglistingsmonofont,
+        frame~code =
+          {
+            \pgfmathsetseed{13}
+            \fill[very~thin, osglistings@color@background, draw=black!30!white,
+              decoration={random~steps,segment~length=3pt,amplitude=1pt,raise=2pt,
+                pre=lineto,post=lineto,pre~length=2pt,post~length=2pt},decorate]
+              (interior.north~west) -- ++(0,2pt) -| (interior.north~east);
+            \fill[very~thin, osglistings@color@background, draw=black!30!white,
+              decoration={random~steps,segment~length=3pt,amplitude=1pt,raise=-2pt,
+                pre=lineto,post=lineto,pre~length=2pt,post~length=2pt},decorate]
+              (interior.south~west) -- ++(0,-2pt) -| (interior.south~east);
+          },
+      },
+    osglistings/editor/.style =
+      {
+        enhanced, breakable,
+        colframe = osglistings@color@frame, colback = osglistings@color@background,
+        coltitle = osglistings@color@titlebar-fg, colbacktitle = osglistings@color@titlebar-bg,
+        title = \l__osglistings_title_tl, center~title, fonttitle = \scriptsize\ttfamily,
+        boxrule = 0.4pt, left=2mm, right=2mm, top=1mm, bottom=1mm,
+        boxsep = .5ex, fontupper = \osglistingsmonofont,
+      },
+  }
+
+\cs_new_protected:Npn \__osglistings_box_begin:n #1
+  {
+    \tl_if_eq:NnTF \l__osglistings_style_tl { paper }
+      {
+        \begin{tcolorbox}[ osglistings/paper,
+          overlay = { \__osglistings_overlay_langicon:n {#1} \__osglistings_overlay_link: } ]
+      }
+      {
+        \tl_if_eq:NnTF \l__osglistings_style_tl { editor }
+          {
+            \begin{tcolorbox}[ osglistings/editor,
+              overlay~first = { \__osglistings_overlay_langicon:n {#1} \__osglistings_overlay_link: },
+              overlay~unbroken = { \__osglistings_overlay_langicon:n {#1} \__osglistings_overlay_link: } ]
+          }
+          {
+            \begin{tcolorbox}[ osglistings/plain,
+              overlay~first = { \__osglistings_overlay_langicon:n {#1} \__osglistings_overlay_link: },
+              overlay~unbroken = { \__osglistings_overlay_langicon:n {#1} \__osglistings_overlay_link: } ]
+          }
+      }
+  }
+\cs_new_protected:Npn \__osglistings_box_end:
+  { \end{tcolorbox} \__osglistings_below_link: }
+
+\ExplSyntaxOff
+\newcommand\osglistingsluainit{%
+  % A missing osglistings.lua (e.g.\ an unfinished local install) must
+  % not turn ordinary package loading into a fatal error -- only actually
+  % using a gist:/github: locator should fail, and only then.
+  \ifdefined\directlua
+    \directlua{local found; found, osglistings = pcall(require, "osglistings"); if not found then osglistings = nil end}%
+  \fi
+}
+\newcommand\osglistingsluafetch[2]{%
+  % \#1 = locator, \#2 = cache mode (true/false/refresh)
+  \directlua{
+    local bs = string.char(92)
+    local locator = "\luaescapestring{#1}"
+    if not osglistings then
+      tex.error("osglistings: the Lua module osglistings.lua was not found; remote sources are unavailable")
+    else
+      local ok, result = pcall(osglistings.fetch, {
+        locator = locator,
+        cache_dir = "\luaescapestring{\jobname}.osglistings-cache",
+        cache = "\luaescapestring{#2}",
+      })
+      if ok then
+        local loc = osglistings.parse_locator(locator)
+        tex.print(bs .. "gdef" .. bs .. "gosglistingsresolvedpath{" .. result .. "}")
+        tex.print(bs .. "gdef" .. bs .. "gosglistingsresolvedkind{" .. loc.kind .. "}")
+        tex.print(bs .. "gdef" .. bs .. "gosglistingsresolvedgistid{" .. (loc.id or "") .. "}")
+      else
+        tex.error("osglistings: could not fetch '" .. locator .. "': " .. tostring(result))
+      end
+    end
+  }%
+}
+\newcommand\osglistingsluabuildlink[2]{%
+  % \#1 = editor-url template (may contain \{CODE\}/\{GIST\_ID\}), \#2 = resolved content path
+  \directlua{
+    local bs = string.char(92)
+    local url = "\luaescapestring{#1}"
+    url = osglistings.replace_once(url, "{GIST_ID}", "\luaescapestring{\gosglistingsresolvedgistid}")
+    if url:find("{CODE}", 1, true) then
+      local f = io.open("\luaescapestring{#2}", "rb")
+      local content = f and f:read("*a") or ""
+      if f then f:close() end
+      url = osglistings.replace_once(url, "{CODE}", osglistings.percent_encode(content))
+    end
+    tex.print(bs .. "gdef" .. bs .. "gosglistingsbuiltlink{" .. url .. "}")
+  }%
+}
+\newcommand\osglistingsluacheckupdates[1]{%
+  % \#1 = "true"/"false" -- refresh stale entries immediately?
+  \directlua{
+    local bs = string.char(92)
+    if osglistings then
+      local ok, report = pcall(osglistings.check_updates,
+        "\luaescapestring{\jobname}.osglistings-cache", { refresh = ("\luaescapestring{#1}" == "true") })
+      if ok then
+        for _, e in ipairs(report) do
+          local refreshed = {}
+          for _, r in ipairs(e.refreshed) do refreshed[r] = true end
+          for _, loc in ipairs(e.stale_files) do
+            if not refreshed[loc] then
+              tex.print(bs .. "osglistingsremotestalewarning{"
+                .. loc .. "}{" .. e.type .. " " .. e.key .. "}")
+            end
+          end
+        end
+      end
+    end
+  }%
+}
+\newcommand\osglistingsluaapplymarks[3]{%
+  % \#1 = source path, \#2 = marks spec, \#3 = escape char (used for both
+  % the escapeinside open and close delimiter)
+  \directlua{
+    local bs = string.char(92)
+    if not osglistings then
+      tex.error("osglistings: the Lua module osglistings.lua was not found; marks are unavailable")
+    else
+      local ok, result = pcall(osglistings.inject_marks, {
+        path = "\luaescapestring{#1}",
+        marks = "\luaescapestring{#2}",
+        escape_open = "\luaescapestring{#3}",
+        escape_close = "\luaescapestring{#3}",
+        cache_dir = "\luaescapestring{\jobname}.osglistings-cache",
+      })
+      if ok then
+        tex.print(bs .. "gdef" .. bs .. "gosglistingsmarkedpath{" .. result .. "}")
+      else
+        tex.error("osglistings: could not apply marks to '" .. "\luaescapestring{#1}" .. "': " .. tostring(result))
+      end
+    end
+  }%
+}
+\ExplSyntaxOn
+
+\osglistingsluainit
+\msg_new:nnn { osglistings } { luatex-required-remote }
+  { Remote~sources~(gist:/github:)~require~LuaLaTeX. }
+\msg_new:nnn { osglistings } { luatex-required-marks }
+  { Character-level~marks~(the~marks~key)~require~LuaLaTeX. }
+\msg_new:nnn { osglistings } { remote-stale }
+  { Cached~source~'#1'~may~be~out~of~date~(#2).~Run~texlua~osglistings-check-updates.lua,~or~set~cache=refresh. }
+\cs_new_protected:Npn \osglistingsremotestalewarning #1 #2
+  { \msg_warning:nnnn { osglistings } { remote-stale } {#1} {#2} }
+\bool_new:N \g__osglistings_was_remote_bool
+\tl_new:N \g__osglistings_remote_kind_tl
+\tl_new:N \g__osglistings_remote_gistid_tl
+\cs_new_protected:Npn \__osglistings_resolve_remote:nN #1 #2
+  {
+    \sys_if_engine_luatex:TF
+      {
+        \osglistingsluafetch{#1}{\l__osglistings_cache_tl}
+        \tl_set:Nx #2 { \gosglistingsresolvedpath }
+        \bool_gset_true:N \g__osglistings_was_remote_bool
+        \tl_gset:Nx \g__osglistings_remote_kind_tl { \gosglistingsresolvedkind }
+        \tl_gset:Nx \g__osglistings_remote_gistid_tl { \gosglistingsresolvedgistid }
+      }
+      { \msg_fatal:nn { osglistings } { luatex-required-remote } }
+  }
+\cs_new_protected:Npn \__osglistings_input_path:nN #1 #2
+  {
+    \bool_gset_false:N \g__osglistings_was_remote_bool
+    \regex_match:nnTF { \A (?: gist | github ) : } {#1}
+      { \__osglistings_resolve_remote:nN {#1} #2 }
+      { \tl_set:Nn #2 {#1} }
+  }
+
+\NewDocumentCommand \osglistingsmark { m }
+  {
+    \tikz[remember~picture,~overlay,~baseline=-0.5ex]
+      \node[inner~sep=0pt,~anchor=base](osgm-#1){\vphantom{Xg}};
+  }
+
+\NewDocumentCommand \osglistingshighlight { O{} m }
+  {
+    \osglistingsartifact
+      {
+        \tikz[remember~picture,~overlay]
+          \node[fill=yellow,~fill~opacity=0.4,~draw=none,~rounded~corners=1pt,
+                inner~sep=1pt,~fit=(osgm-#2-begin)(osgm-#2-end),~#1]{};
+      }
+  }
+
+\NewDocumentCommand \osglistingsartifact { m }
+  {
+    \cs_if_exist:NT \tagstructbegin { \tagstructbegin{ tag=Artifact } }
+    #1
+    \cs_if_exist:NT \tagstructend { \tagstructend }
+  }
+
+\NewDocumentCommand \osglistingsmarkspanbegin { m m }
+  {
+    \osglistingsmark{#1-begin}
+    \cs_if_exist:NT \tagstructbegin
+      {
+        % \tagstructbegin alone only pushes an (empty) structure element;
+        % \tagmcbegin is what actually attaches the following glyphs to
+        % it -- the \alt attribute has to sit on the former, since that's
+        % the one \tagmcbegin's own `alt` key would only stamp onto the
+        % raw MC dictionary, not onto a real child structure element.
+        \tagstructbegin{ tag=Span, alt={#2} }
+        \tagmcbegin{ tag=Span }
+      }
+  }
+\NewDocumentCommand \osglistingsmarkspanend { m }
+  {
+    \cs_if_exist:NT \tagstructbegin
+      {
+        \tagmcend
+        \tagstructend
+      }
+    \osglistingsmark{#1-end}
+  }
+
+\cs_new_protected:Npn \__osglistings_apply_marks:N #1
+  {
+    \tl_if_empty:NF \l__osglistings_marks_tl
+      {
+        \sys_if_engine_luatex:TF
+          {
+            \osglistingsluaapplymarks { #1 } { \l__osglistings_marks_tl } { \l__osglistings_marksescape_tl }
+            \tl_set:Nx #1 { \gosglistingsmarkedpath }
+          }
+          { \msg_fatal:nn { osglistings } { luatex-required-marks } }
+      }
+  }
+
+\cs_new_protected:Npn \__osglistings_maybe_derive_link:n #1 % #1 = language
+  {
+    \bool_if:NT \g__osglistings_was_remote_bool
+      {
+        \tl_if_empty:NT \l__osglistings_link_tl
+          {
+            \tl_clear:N \l__osglistings_tmp_tl
+            \tl_if_eq:NnT \g__osglistings_remote_kind_tl { gist }
+              { \prop_get:NnNTF \g__osglistings_lang_gisturl_prop {#1} \l__osglistings_tmp_tl { } { } }
+            \tl_if_empty:NT \l__osglistings_tmp_tl
+              { \prop_get:NnNTF \g__osglistings_lang_url_prop {#1} \l__osglistings_tmp_tl { } { } }
+            \tl_if_empty:NF \l__osglistings_tmp_tl
+              {
+                \sys_if_engine_luatex:T
+                  {
+                    \osglistingsluabuildlink { \l__osglistings_tmp_tl } { \l__osglistings_input_path_tl }
+                    \tl_set:Nx \l__osglistings_link_tl { \gosglistingsbuiltlink }
+                  }
+              }
+          }
+      }
+  }
+\cs_new_protected:Npn \__osglistings_check_updates_now:
+  {
+    \sys_if_engine_luatex:T
+      { \bool_if:NTF \l__osglistings_remoterefresh_bool { \osglistingsluacheckupdates{true} } { \osglistingsluacheckupdates{false} } }
+  }
+\AtEndDocument{
+  \tl_if_eq:NnT \l__osglistings_remotecheck_tl { compile }
+    { \__osglistings_check_updates_now: }
+}
+
+\cs_new_protected:Npn \__osglistings_setup:n #1
+  {
+    \tl_clear:N \l__osglistings_extra_tl
+    \keys_set:nn { osglistings } {#1}
+    \tl_if_empty:NF \l__osglistings_palette_tl
+      { \UseOsgListingsPalette { \l__osglistings_palette_tl } }
+    \tl_if_empty:NF \l__osglistings_marks_tl
+      {
+        \tl_if_empty:NTF \l__osglistings_extra_tl
+          {
+            \tl_set:Nx \l__osglistings_extra_tl
+              { escapeinside = \l__osglistings_marksescape_tl \l__osglistings_marksescape_tl }
+          }
+          {
+            \tl_put_right:Nx \l__osglistings_extra_tl
+              { , escapeinside = \l__osglistings_marksescape_tl \l__osglistings_marksescape_tl }
+          }
+      }
+  }
+
+\NewDocumentEnvironment { osglisting } { O{} m }
+  {
+    \group_begin:
+    \VerbatimEnvironment
+    \__osglistings_setup:n {#1}
+    \__osglistings_box_begin:n {#2}
+    \bool_if:NT \l__osglistings_tag_bool
+      { \__osglistings_tag_struct_begin:n { \UseStructureName{ \l__osglistings_tagname_tl } } }
+    % \ldeen{@1 statt @2 -- @3 nimmt sein Argument als Kontrollsequenz
+    %   entgegen und würde diese sonst unexpandiert (also den
+    %   Variablennamen statt ihres Inhalts) an \pkg*{pgfkeys}
+    %   weiterreichen.}{@1 instead of @2 -- @3 takes its argument as a
+    %   bare control sequence and would otherwise forward it
+    %   unexpanded (i.e.\ the variable's name rather than its content)
+    %   to \pkg*{pgfkeys}.}{\cs{exp\_args:No}}{a~plain~brace~group}
+    %   {\cs{setminted}}
+    \exp_args:No \setminted { \l__osglistings_extra_tl }
+    \begin{minted}{#2}
+  }
+  {
+    \end{minted}
+    \bool_if:NT \l__osglistings_tag_bool { \__osglistings_tag_struct_end: }
+    \__osglistings_box_end:
+    \group_end:
+  }
+
+\tl_new:N \l__osglistings_input_path_tl
+\NewDocumentCommand \osglistinginput { O{} m m }
+  {
+    \group_begin:
+    \__osglistings_setup:n {#1}
+    \__osglistings_input_path:nN {#3} \l__osglistings_input_path_tl
+    \__osglistings_maybe_derive_link:n {#2}
+    \__osglistings_apply_marks:N \l__osglistings_input_path_tl
+    \__osglistings_box_begin:n {#2}
+    \bool_if:NT \l__osglistings_tag_bool
+      { \__osglistings_tag_struct_begin:n { \UseStructureName{ \l__osglistings_tagname_tl } } }
+    % \ldeen{@1 statt einer eckigen Klammer mit @2 darin -- @2 wäre
+    %   dort nur ein unexpandiertes Token; @3 setzt dieselben
+    %   Optionen global (innerhalb der \cs{group\_begin:}/\cs{group\_end:}
+    %   dieses Aufrufs also effektiv lokal) und wirkt genauso auf das
+    %   folgende, klammerlose @4.}{@1 instead of a bracket option
+    %   holding @2 -- @2 there would be just an unexpanded token; @3
+    %   sets the same options globally (effectively local within this
+    %   call's \cs{group\_begin:}/\cs{group\_end:}) and applies just as
+    %   well to the following, bracket-less @4.}
+    %   {\cs{exp\_args:No}\cs{setminted}}{\cs{l\_\_osglistings\_extra\_tl}}
+    %   {\cs{setminted}}{\cs{inputminted}}
+    \exp_args:No \setminted { \l__osglistings_extra_tl }
+    \inputminted {#2} { \l__osglistings_input_path_tl }
+    \bool_if:NT \l__osglistings_tag_bool { \__osglistings_tag_struct_end: }
+    \__osglistings_box_end:
+    \group_end:
+  }
+
+\NewDocumentCommand \OsgListingsSetup { m } { \keys_set:nn { osglistings } {#1} }
+
+\ExplSyntaxOff
+\makeatother
+%% 
+%%  This work is "maintained" (as per LPPL maintenance status) by
+%%  Matthias Werner.
+%%
+%% End of file `osglistings.sty'.

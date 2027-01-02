@@ -1,0 +1,178 @@
+% Copyright (C) 2026 Daniel E. Doherty
+%
+% This work may be distributed and/or modified under the conditions of the
+% LaTeX Project Public License, either version 1.3c of this license or
+% (at your option) any later version. The latest version of this license is at
+% https://www.latex-project.org/lppl.txt and version 1.3c or later is part of
+% all distributions of LaTeX version 2008/05/04 or later.
+%
+% This work has the LPPL maintenance status "maintained".
+% The Current Maintainer is Daniel E. Doherty <ded@ddoherty.net>.
+% This work consists of the files listed in varvar-manifest.txt.
+% See LICENSE for the full license text.
+
+%% Named text values for form letters and reports.
+%% Declare with \newVar{Name}, assign with \defVar{Name}{value}, use \Name.
+%% Unassigned values print a visible reminder; an explicitly empty value is blank.
+\NeedsTeXFormat{LaTeX2e}[2020-10-01]
+\ProvidesPackage{varvar}[2026/12/16 v0.4 Named document variables and records]
+
+\ExplSyntaxOn
+\msg_new:nnn { varvar } { invalid-name }
+  { Invalid~variable~name~'#1'.~Use~one~or~more~ASCII~letters~only. }
+\msg_new:nnn { varvar } { command-exists }
+  { Cannot~declare~'#1':~command~'#2'~already~exists.~Choose~another~name. }
+\msg_new:nnn { varvar } { undeclared }
+  { Variable~'#1'~has~not~been~declared.~Use~\string\newVar{#1}~first. }
+
+% The robust formatting command survives moving arguments; the text also
+% expands cleanly when hyperref builds PDF bookmarks.
+\cs_new:Npn \__varvar_missing:n #1
+  {
+    \texttt
+      {
+        <{}<~!~Define~#1~with~\c_backslash_str defVar
+        \c_left_brace_str #1\c_right_brace_str
+        \c_left_brace_str <value>\c_right_brace_str \c_space_tl >{}>
+      }
+  }
+
+% Values are stored without expansion; ordinary TeX grouping applies.
+% The getter is expandable when assigned, including when explicitly empty.
+\cs_new:Npn \__varvar_use:n #1
+  {
+    \cs_if_exist:cTF { l__varvar_value_#1_tl }
+      { \tl_use:c { l__varvar_value_#1_tl } }
+      { \__varvar_missing:n {#1} }
+  }
+
+\cs_new_protected:Npn \__varvar_declare:n #1
+  {
+    \regex_match:nnTF { \A [A-Za-z]+ \Z } {#1}
+      {
+        \cs_if_exist:cTF {#1}
+          { \msg_error:nnnn { varvar } { command-exists } {#1} {#1} }
+          {
+            \cs_new:cpn { __varvar_declared_#1: } { }
+            \cs_new:cpn {#1} { \__varvar_use:n {#1} }
+          }
+      }
+      { \msg_error:nnn { varvar } { invalid-name } {#1} }
+  }
+
+
+\msg_new:nnn { varvar } { invalid-field }
+  { Invalid~field~name~'#2'~in~record~'#1'.~Use~ASCII~letters~only. }
+\msg_new:nnn { varvar } { duplicate-field }
+  { Field~'#2'~is~declared~more~than~once~in~record~'#1'. }
+\msg_new:nnn { varvar } { unknown-field }
+  { Unknown~field~'#2'~in~record~'#1'. }
+\msg_new:nnn { varvar } { field-required }
+  { Record~'#1'~requires~a~field:~\string\defVar{#1}[field]{value}. }
+\msg_new:nnn { varvar } { unexpected-field }
+  { Variable~'#1'~is~not~a~record;~omit~the~bracketed~field. }
+
+\seq_new:N \l__varvar_fields_seq
+\seq_new:N \l__varvar_checked_seq
+\tl_new:N \l__varvar_field_tl
+\bool_new:N \l__varvar_valid_bool
+
+\cs_new:Npn \__varvar_record_missing:nn #1#2
+  {
+    \texttt
+      {
+        <{}<~!~Define~#1[#2]~with~\c_backslash_str defVar
+        \c_left_brace_str #1\c_right_brace_str [#2]
+        \c_left_brace_str <value>\c_right_brace_str \c_space_tl >{}>
+      }
+  }
+
+% Separate field slots preserve TeX's local/global semantics independently
+% for each field, including a global update inside a locally modified record.
+\cs_new:Npn \__varvar_record_use:nn #1#2
+  {
+    \cs_if_exist:cTF { __varvar_field_#1_#2: }
+      {
+        \cs_if_exist:cTF { l__varvar_value_#1_#2_tl }
+          { \tl_use:c { l__varvar_value_#1_#2_tl } }
+          { \__varvar_record_missing:nn {#1} {#2} }
+      }
+      { \msg_expandable_error:nnnn { varvar } { unknown-field } {#1} {#2} }
+  }
+
+\cs_new_protected:Npn \__varvar_record_declare:nn #1#2
+  {
+    \regex_match:nnTF { \A [A-Za-z]+ \Z } {#1}
+      {
+        \cs_if_exist:cTF {#1}
+          { \msg_error:nnnn { varvar } { command-exists } {#1} {#1} }
+          {
+            % Validate the entire list before installing any commands.
+            \bool_set_true:N \l__varvar_valid_bool
+            \seq_clear:N \l__varvar_checked_seq
+            \seq_set_split:Nnn \l__varvar_fields_seq { , } {#2}
+            \seq_map_inline:Nn \l__varvar_fields_seq
+              {
+                \tl_set:Nn \l__varvar_field_tl {##1}
+                \tl_trim_spaces:N \l__varvar_field_tl
+                \exp_args:NnV \regex_match:nnTF { \A [A-Za-z]+ \Z }
+                  \l__varvar_field_tl
+                  {
+                    \seq_if_in:NVTF \l__varvar_checked_seq \l__varvar_field_tl
+                      {
+                        \bool_set_false:N \l__varvar_valid_bool
+                        \msg_error:nnnn { varvar } { duplicate-field } {#1} {##1}
+                      }
+                      { \seq_put_right:NV \l__varvar_checked_seq \l__varvar_field_tl }
+                  }
+                  {
+                    \bool_set_false:N \l__varvar_valid_bool
+                    \msg_error:nnnn { varvar } { invalid-field } {#1} {##1}
+                  }
+              }
+            \bool_if:NT \l__varvar_valid_bool
+              {
+                \cs_new:cpn { __varvar_record_#1: } { }
+                \seq_map_inline:Nn \l__varvar_checked_seq
+                  { \cs_new:cpn { __varvar_field_#1_##1: } { } }
+                % Required literal brackets avoid optional-argument lookahead.
+                \cs_new:cpn {#1} [##1] { \__varvar_record_use:nn {#1} {##1} }
+              }
+          }
+      }
+      { \msg_error:nnn { varvar } { invalid-name } {#1} }
+  }
+
+\cs_new_protected:Npn \__varvar_assign:nnn #1#2#3
+  {
+    \IfBooleanTF {#1}
+      { \tl_gset:cn { l__varvar_value_#2_tl } {#3} }
+      { \tl_set:cn { l__varvar_value_#2_tl } {#3} }
+  }
+
+\NewDocumentCommand \newVar { m } { \__varvar_declare:n {#1} }
+\NewDocumentCommand \newRecord { m m } { \__varvar_record_declare:nn {#1} {#2} }
+\NewDocumentCommand \defVar { s m o +m }
+  {
+    \cs_if_exist:cTF { __varvar_record_#2: }
+      {
+        \IfNoValueTF {#3}
+          { \msg_error:nnn { varvar } { field-required } {#2} }
+          {
+            \cs_if_exist:cTF { __varvar_field_#2_#3: }
+              { \__varvar_assign:nnn {#1} {#2_#3} {#4} }
+              { \msg_error:nnnn { varvar } { unknown-field } {#2} {#3} }
+          }
+      }
+      {
+        \cs_if_exist:cTF { __varvar_declared_#2: }
+          {
+            \IfNoValueTF {#3}
+              { \__varvar_assign:nnn {#1} {#2} {#4} }
+              { \msg_error:nnn { varvar } { unexpected-field } {#2} }
+          }
+          { \msg_error:nnn { varvar } { undeclared } {#2} }
+      }
+  }
+\ExplSyntaxOff
+\endinput
